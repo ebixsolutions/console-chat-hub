@@ -1432,34 +1432,6 @@ function isAllocationBreakdown(text: string): boolean {
   return (matches?.length ?? 0) > 1;
 }
 
-/**
- * A room counter is not itself a product-unit counter.  For room-scoped
- * appliances, an explicit "one in each space" allocation is evidence
- * for the requested aggregate; room counts alone are not.  Keep
- * this separate from parseCount so isolated room sizes/counts never become a
- * product quantity, and require both a recognised commerce category and at
- * least one explicitly counted room group.
- */
-export function parseSpaceScopedCommerceQuantity(text: string): number | null {
-  const t = clean(text);
-  if (!t || detectCategories(t).length === 0 || !/(?:各|每).{0,8}(?:一|1)\s*(?:部|台)|one\s+(?:unit|AC|air conditioner)\s+(?:in|for)\s+each/iu.test(t)) return null;
-
-  const countedRoom = t.match(
-    /([一二兩两三四五六七八九十]|\d{1,2})\s*(?:間|间)\s*(?:睡房|臥室|卧室|房間|房间|客房|房)/i,
-  );
-  const base = countedRoom?.[1] ? countTokenValue(countedRoom[1]) : null;
-  if (base === null || base < 1) return null;
-
-  const remainder = t.slice((countedRoom?.index ?? 0) + countedRoom![0].length);
-  const additionalSpaces = [
-    /(?:一\s*(?:個|个|間|间)|(?:個|个))?\s*(?:客廳|客厅|廳|厅)/i,
-    /(?:一\s*(?:個|个|間|间)|(?:個|个))?\s*(?:廚房|厨房)/i,
-    /(?:an?\s+)?(?:living\s+room|lounge|kitchen)/i,
-  ].reduce((sum, pattern) => sum + (pattern.test(remainder) ? 1 : 0), 0);
-
-  return additionalSpaces > 0 ? base + additionalSpaces : null;
-}
-
 function detectCancellation(text: string): boolean {
   text = withoutExcludedLookups(text);
   return /(?:取消|唔要|不要|唔買|不买|不買|唔裝|不裝|不装|cancel|remove it|drop it|not install|won't install|do not install)/i.test(text);
@@ -1482,7 +1454,7 @@ function establishesDurableProductResearch(text: string): boolean {
     !/(?:我位得|位置得|上限|最多|唔好超過|不要超过|at most|maximum)/i.test(t)
   ) return false;
   if (detectExplicitEntityCreationSignal(t)) return true;
-  if (dimensionConstraintCancellation(t) || parseSpaceScopedCommerceQuantity(t) !== null) return true;
+  if (dimensionConstraintCancellation(t)) return true;
   return /(?:想問|想问|問埋|问埋|想要|想揀|想选|想睇|想看|want to (?:choose|select|look at)|我位得|位置|限制|上限|樓下|楼下|以下|接受|照舊|照旧|三門|三门|前置式|\d+\s*kg|買咩|买什么|邊款|哪款|recommend|advice|considering)/i.test(t);
 }
 
@@ -1915,7 +1887,7 @@ function deriveA3RuntimeEvents(
         ? attestedItemQuantity(text,reading.entities[0].name,
             reading.entities[0].quantity,reading.entities[0].unit)
         : corroboratedWeakAdditive
-    : parseSpaceScopedCommerceQuantity(text) ?? parseCount(text);
+    : parseCount(text);
   const constraintCancellation = dimensionConstraintCancellation(text);
   const semanticRejectsLifecycle=Boolean(input.semantic_frame &&
     input.semantic_frame.confidence>=0.72 &&
@@ -1925,13 +1897,6 @@ function deriveA3RuntimeEvents(
     detectCancellation(text) && !constraintCancellation;
   const deferred = !semanticRejectsLifecycle && detectDeferral(text);
   const reactivated = detectEntityReactivation(text);
-  const semanticAuthoritative = Boolean(
-    input.semantic_frame && input.semantic_frame.confidence >= 0.72,
-  );
-  const activeAggregates = previous.entities.filter((entity) =>
-    entity.entity_id.endsWith(":unscoped") &&
-    entity.status !== "cancelled" && entity.status !== "deferred"
-  );
   const additive = detectAdditiveEntityCreationSignal(text);
   const explicitCreation = detectExplicitEntityCreationSignal(text) || establishesDurableProductResearch(text);
   const correction = quantity !== null && detectQuantityCorrectionSignal(text);
@@ -2076,69 +2041,14 @@ function deriveA3RuntimeEvents(
     const existing = previous.entities.find((entity) =>
       entity.entity_id === hint.entity_id
     );
-    const aggregate = previous.entities.find((entity) =>
-      entity.category === hint.category &&
-      entity.entity_id.endsWith(":unscoped") &&
-      entity.status !== "cancelled" && entity.status !== "deferred"
-    );
-    const scopedEntity = hint.entity_id.startsWith(`${hint.category}:`) &&
-      !hint.entity_id.endsWith(":unscoped");
-    const canMaterializeSemanticScope = semanticAuthoritative && !existing &&
-      scopedEntity && activeAggregates.length === 1 &&
-      activeAggregates[0].category === hint.category;
-
-    if ((cancelled || deferred) && canMaterializeSemanticScope) {
+    if (cancelled || deferred) {
+      if (!existing) continue;
       events.push({
-        type: "ENSURE_ENTITY",
-        entity: {
-          entity_id: hint.entity_id,
-          category: hint.category,
-          brand: hint.brand ?? null,
-          model: hint.model ?? null,
-          quantity: hint.quantity ?? 1,
-          status: "tentative",
-          attributes: { ...(hint.attributes ?? {}) },
-          constraints: { ...(hint.constraints ?? {}) },
-          provenance,
-        },
+        type: "SET_ENTITY_STATUS",
+        entity_id: existing.entity_id,
+        status: cancelled ? "cancelled" : "deferred",
+        provenance,
       });
-    }
-
-    if (cancelled) {
-      // A semantic-authoritative mutation may only target a durable entity or
-      // the uniquely materialized scoped entity above. Ambiguous references
-      // stay read-only so downstream clarification remains fail-closed.
-      if (semanticAuthoritative && !existing && !canMaterializeSemanticScope) continue;
-      events.push({ type: "SET_ENTITY_STATUS", entity_id: hint.entity_id, status: "cancelled", provenance });
-      if (!existing && aggregate && aggregate.quantity > 0 && (
-        aggregate.attributes.quantity_basis == null ||
-        Boolean((aggregate.attributes.room_allocation as Record<string,unknown> ?? {})[hint.entity_id.split(":")[1]]) ||
-        (Array.isArray(aggregate.attributes.scoped_customer_updates) && aggregate.attributes.scoped_customer_updates.some((v: {scope?:string;attribute?:string})=>v.attribute === "quantity" && v.scope === hint.entity_id.split(":")[1]))
-      )) {
-        events.push({
-          type: "SET_ENTITY_QUANTITY",
-          entity_id: aggregate.entity_id,
-          quantity: Math.max(0, aggregate.quantity - (hint.quantity ?? 1)),
-          provenance,
-        });
-      }
-      continue;
-    }
-    if (deferred) {
-      if (semanticAuthoritative && !existing && !canMaterializeSemanticScope) continue;
-      events.push({ type: "SET_ENTITY_STATUS", entity_id: hint.entity_id, status: "deferred", provenance });
-      if (!existing && aggregate && aggregate.quantity > 0 && (
-        aggregate.attributes.quantity_basis == null ||
-        Boolean((aggregate.attributes.room_allocation as Record<string,unknown> ?? {})[hint.entity_id.split(":")[1]]) ||
-        (Array.isArray(aggregate.attributes.scoped_customer_updates) && aggregate.attributes.scoped_customer_updates.some((v: {scope?:string;attribute?:string})=>v.attribute === "quantity" && v.scope === hint.entity_id.split(":")[1]))
-      )) {
-        events.push({
-          type: "SET_ENTITY_QUANTITY",
-          entity_id: aggregate.entity_id,
-          quantity: Math.max(0, aggregate.quantity - (hint.quantity ?? 1)),
-          provenance,
-        });
-      }
       continue;
     }
     if (reactivated && existing && ["cancelled", "deferred"].includes(existing.status)) {
@@ -2293,77 +2203,6 @@ export function filterGhostUnscopedHints(
   });
 }
 
-function materializeRoomOnlyReferenceHints(
-  text: string,
-  state: ConversationCommerceState,
-  hints: CommerceTurnEntityHint[],
-  history: CommerceHistoryTurn[] = [],
-): CommerceTurnEntityHint[] {
-  const rooms = detectReferencedRooms(text);
-  const scopedAttributeAssignment = !looksInterrogative(text) &&
-    /(?:\d+(?:\.\d+)?\s*匹|horsepower|\bhp\b)/i.test(text);
-  if (
-    rooms.length === 0 || detectCategories(text).length > 0 ||
-    (!detectCancellation(text) && !detectDeferral(text) &&
-      !detectEntityReactivation(text) && !scopedAttributeAssignment)
-  ) return hints;
-
-  let aggregateCategories = [...new Set(
-    state.entities.filter((entity) =>
-      entity.entity_id.endsWith(":unscoped") &&
-      entity.status !== "cancelled" && entity.status !== "deferred"
-    ).map((entity) => entity.category),
-  )];
-  if (aggregateCategories.length > 1) {
-    for (const turn of history) {
-      if (!["visitor", "user", "customer"].includes(turn.role)) continue;
-      const recent = explicitCategoryKeys(turn.content).filter((category) => aggregateCategories.includes(category));
-      if (recent.length === 1) {
-        aggregateCategories = recent;
-        break;
-      }
-    }
-  }
-  // A room-only reference is resolvable only when the current state supplies
-  // one authoritative aggregate category. Multiple active categories remain
-  // ambiguous and must not be guessed here.
-  if (aggregateCategories.length !== 1) return hints;
-
-  const category = aggregateCategories[0];
-  const canonicalEntityIds = new Set(rooms.map((room) => `${category}:${room.key}`));
-  const roomAliases = rooms.flatMap((room) => room.aliases)
-    .map((alias) => clean(alias, 80).toLowerCase())
-    .filter(Boolean);
-  // A semantic frame can describe the same scoped phrase with a generated
-  // entity id (for example, generic:<room phrase>). Once the aggregate and
-  // room make the reference deterministic, discard that non-persisted shadow
-  // before events are built; otherwise it can fail mutation before the
-  // canonical scoped entity is materialized and leave reply routing unaware
-  // that the requested action was successfully resolved.
-  const next = new Map(hints.filter((hint) => {
-    if (hint.category !== category || canonicalEntityIds.has(hint.entity_id)) return true;
-    if (state.entities.some((entity) => entity.entity_id === hint.entity_id)) return true;
-    return !(hint.aliases ?? []).some((alias) => {
-      const normalized = clean(alias, 80).toLowerCase();
-      return normalized && roomAliases.some((roomAlias) =>
-        normalized.includes(roomAlias) || roomAlias.includes(normalized)
-      );
-    });
-  }).map((hint) => [hint.entity_id, hint]));
-  for (const room of rooms) {
-    const entity_id = `${category}:${room.key}`;
-    if (!next.has(entity_id)) {
-      next.set(entity_id, {
-        entity_id,
-        category,
-        quantity: 1,
-        aliases: [...room.aliases],
-      });
-    }
-  }
-  return [...next.values()];
-}
-
 function enrichExplicitCustomerFacts(input: CommerceRuntimeInput, state: ConversationCommerceState, hints: CommerceTurnEntityHint[]): ConversationCommerceState {
   let reduced = state;
   // Customer-owned, explicitly stated facts bind only to one active product.
@@ -2416,30 +2255,44 @@ function sourceBoundAffirmativeAggregateGoal(
   const text = clean(input.text);
   if (looksInterrogative(text) || isHistoricalOrConditionalCustomerCalculationRequest(text) ||
       /(?:唔|不|無需|无需|不要|唔好|別|别).{0,12}(?:選購|选购|購買|购买|買|买|訂購|订购)|\b(?:do not|don't|never|not)\s+(?:want|need|buy|purchase)\b/iu.test(text)) return null;
-  if (!/(?:我要|我想|我哋|我们|需要|想|\b(?:i|we)\s+(?:want|need)\b).{0,90}?(?:選購|选购|購買|购买|買|买|訂購|订购|purchase|buy|order)/iu.test(text)) return null;
-  const total = text.match(
-    /(?:合共|總共|总共|一共|總數|总数|共計|共计|in\s+total|total(?:\s+of)?)\s*(?:要|需|有|為|为|是|:|：)?\s*([一二兩两三四五六七八九十]|\d{1,4})\s*(部|台|件|個|个|套|份|盒|箱|包|堂|課|课|units?|pieces?|items?|sets?|boxes?|packs?|lessons?|sessions?|seats?|nights?)/iu,
-  );
-  const quantity = total ? countTokenValue(total[1]) : null;
-  const proposed = frame.entities[0];
-  if (quantity === null || quantity <= 0 || proposed.quantity !== quantity ||
-      proposed.confidence < 0.72) return null;
-  // The unit must be literally sourced, not invented from a previous product
-  // or a provider echo. Unknown-unit proposals may use the explicit source.
-  const sourceUnit = total![2].toLowerCase();
-  if (proposed.unit && clean(proposed.unit).toLowerCase() !== sourceUnit) return null;
-  const bound = previous.entities.find(entity =>
-    entity.entity_id === proposed.entity_ref &&
-    entity.provenance.source_type === "customer" &&
+  const proposal = frame.entities[0];
+  const quantity = proposal.quantity;
+  const unit = proposal.unit;
+  if (!input.company_id || !input.conversation_id || !input.source_message_id ||
+      frame.explicit_negations.length || frame.requested_facts.length ||
+      frame.customer_facts?.length || proposal.confidence < 0.72 ||
+      quantity === null || !Number.isSafeInteger(quantity) || quantity <= 0 ||
+      quantity > 100000 || !unit || unit.trim() !== unit ||
+      !/^[\p{L}\p{M}][\p{L}\p{M}\p{N} '/-]{0,63}$/u.test(unit)) return null;
+  const active = previous.entities.filter(entity =>
     !["cancelled", "deferred", "superseded"].includes(entity.status));
-  if (bound && proposed.category_hint && proposed.category_hint !== bound.category) return null;
-  const literalNames: unknown[] = [
-    proposed.name,
-    ...(bound ? [bound.attributes.name, bound.attributes.product_name, bound.model] : []),
-  ];
-  return literalNames.some(name => typeof name === "string" &&
-    name.length > 1 && matchesReferenceLabel(text, name))
-    ? quantity : null;
+  const target = active.find(entity => entity.entity_id === proposal.entity_ref);
+  if (!proposal.entity_ref || (target ? !target.provenance.source_message_id :
+      previous.entities.some(entity => entity.entity_id === proposal.entity_ref)) ||
+      frame.referents.some(ref => ref.source === "persistent_state" &&
+        (ref.ref !== proposal.entity_ref || ref.confidence < 0.72))) return null;
+  const labels = target ? sourceOwnedSubjectLabels(target) : [proposal.name.normalize("NFKC").trim().toLowerCase()].filter(Boolean);
+  const demands = frame.demands ?? [];
+  if (demands.some(demand => demand.ambiguity.is_ambiguous || demand.explicit_negations.length ||
+      demand.requested_facts.length || !demand.source_quote || !input.text.includes(demand.source_quote) ||
+      demand.subject_refs.some(ref => ref !== proposal.entity_ref &&
+        !labels.includes(ref.normalize("NFKC").trim().toLowerCase())))) return null;
+  const escapedUnit = unit.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const counts = new RegExp("(?<![0-9.+-])([0-9]+(?:\\.[0-9]+)?|[零〇一二兩两三四五六七八九十百千萬万億亿兆]+)\\s*" +
+    escapedUnit + "(?![a-zA-Z0-9])", "gu");
+  const parts = input.text.split(/[。；;!?！？\n]+|(?<!\d)\.(?=\s|$)|(?<=\d)\.(?!\d)(?=\s|$)/u);
+  const claims = parts.filter(part => {
+    if (!labels.some(label => matchesReferenceLabel(part, label))) return false;
+    const numbers = [...part.matchAll(counts)];
+    if (numbers.length !== 1 || countTokenValue(numbers[0][1]) !== quantity) return false;
+    const literal = numbers[0];
+    const after = part.slice((literal.index ?? 0) + literal[0].length);
+    if (after && !/^[\s,，、:：()（）]/u.test(after) &&
+        !labels.some(label => after.normalize("NFKC").toLowerCase().startsWith(label))) return false;
+    return active.every(other => other.entity_id === proposal.entity_ref ||
+        !sourceOwnedSubjectLabels(other).some(label => (target || !labels.includes(label)) && matchesReferenceLabel(part, label)));
+  });
+  return claims.length === 1 ? quantity : null;
 }
 
 /** A reading may propose a replacement count/unit; only the current Visitor
@@ -2617,10 +2470,7 @@ function hasSourceBoundQuantityMutation(
   const aggregateGoal = sourceBoundAffirmativeAggregateGoal(input, previous);
   if (target && aggregateGoal !== null && event.quantity === aggregateGoal &&
       input.semantic_frame?.entities[0]?.entity_ref === target.entity_id &&
-      sameCategory.length === 1 &&
-      [target.attributes.name, target.attributes.product_name, target.model]
-        .some(label => typeof label === "string" && label.length > 1 &&
-          matchesReferenceLabel(input.text, label))) return true;
+      target.provenance.source_type === "customer") return true;
   if(target && sameCategory.length>1) {
     const unique=[target.model,target.attributes.sku,target.attributes.product_name]
       .filter((v):v is string=>typeof v==="string"&&v.trim().length>=2)
@@ -2721,7 +2571,7 @@ function hasSourceBoundQuantityMutation(
       /(?:數量|数量|quantity|count).{0,12}(?:不變|不变|唔變|unchanged|same)|(?:keep|leave).{0,50}(?:unchanged|the same)/iu.test(clause)) continue;
     const normalized = normalizeWords(clause);
     const matches = [...normalized.matchAll(countPattern)];
-    const localQuantity = parseSpaceScopedCommerceQuantity(normalized) ?? parseCount(normalized) ??
+    const localQuantity = parseCount(normalized) ??
       (matches.length === 1 ? countTokenValue(matches[0][1]) : null);
     if (localQuantity === null) continue;
     const additive = detectAdditiveEntityCreationSignal(clause);
@@ -2759,10 +2609,9 @@ function hasSourceBoundQuantityMutation(
       .replace(/[\s:：,，.。;；!！?？]+/gu, "");
     if (!residue) return true;
   }
-  // Existing scoped allocation parsing supplies an explicit aggregate. It is
-  // separate from an unrelated numeric customer_facts value.
-  const allocated = parseSpaceScopedCommerceQuantity(input.text);
-  return allocated === event.quantity && fullTargets.length === 1 && fullTargets[0] === event.entity_id;
+  // A per-scope allocation is admitted by the typed contextual reducer.
+  // The scalar fallback has no independent source for a derived sum.
+  return false;
 }
 
 /** A model-suggested action/subject becomes a candidate only after source-owned
@@ -3007,7 +2856,7 @@ function reduceSingleTurn(
   const calculationTurn = !input.trusted_product_topic_focus && affirmativeAggregateGoal === null && detectExplicitCalculationRequest(input.text);
   const proposedHints = calculationTurn
     ? []
-    : materializeRoomOnlyReferenceHints(input.text, previous, rawHints, input.history ?? []);
+    : rawHints;
   // A correction's schema identifier refers to an existing customer entity.
   // A compatibility hint ID is not authority to create a second SKU entity.
   const boundHints = proposedHints.map(hint => {
@@ -3111,7 +2960,7 @@ function reduceSingleTurn(
     runtimeEvents = runtimeEvents.filter(compatible);
   }
   const industryEvent: CommerceStateEvent[] = []; // A legacy caller cannot select an industry.
-  const machineQuantity = parseSpaceScopedCommerceQuantity(input.text) ?? parseCount(input.text);
+  const machineQuantity = parseCount(input.text);
   // A customer count belongs to the source's subject, not automatically to a
   // previously active product. An UPDATE_ITEM can carry typed customer facts
   // ("six tabs", "three people", "four bookings") while the provider also
@@ -3229,7 +3078,8 @@ function reduceSingleTurn(
           (entity.entity_ref===proposedEntity.entity_id ||
            entity.name===proposedEntity.attributes.product_name ||
            (sourcedEntities.length===1 && entity.category_hint===proposedEntity.category)));
-        const attested=candidates.length===1
+        const attested = affirmativeAggregateGoal !== null && sourcedEntities[0]?.entity_ref === proposedEntity.entity_id
+          ? affirmativeAggregateGoal : candidates.length===1
           ?attestedItemQuantity(input.text,candidates[0].name,
              candidates[0].quantity,candidates[0].unit):null;
         event={...event,entity:{...event.entity,quantity:attested??0,
@@ -3251,39 +3101,13 @@ function reduceSingleTurn(
   });
   // An authorized materialization must precede field updates. Unknown targets
   // still throw; no proposed mutation is silently dropped or guessed.
-  const explicitGoalTotal = input.text.match(
-    /(?:合共|總共|总共|一共|總數|总数|共計|共计|in total|total of)\s*(?:要|需|有|為|为|是|:|：)?\s*([一二兩两三四五六七八九十]|\d{1,4})\s*(?:部|台|件|套|份|盒|箱|包|堂|課|课|units?|pieces?|items?|sets?|boxes?|packs?|lessons?|sessions?)/iu,
-  );
-  const explicitGoalNumber = explicitGoalTotal ? countTokenValue(explicitGoalTotal[1]) : null;
-  const sourceGoalCategories = detectCategories(input.text);
-  const goalTargets = sourceGoalCategories.length === 1
-    ? previous.entities.filter(entity => entity.category === sourceGoalCategories[0].key &&
-      !["deferred", "cancelled", "superseded"].includes(entity.status))
-    : affirmativeAggregateGoal !== null
-    ? previous.entities.filter(entity => {
-      if (entity.entity_id !== input.semantic_frame?.entities[0]?.entity_ref ||
-          ["deferred","cancelled","superseded"].includes(entity.status)) return false;
-      const compatible=previous.entities.filter(e => e.category === entity.category &&
-        !["deferred","cancelled","superseded"].includes(e.status));
-      return compatible.length === 1 &&
-        [entity.attributes.name,entity.attributes.product_name,entity.model]
-          .some(name => typeof name === "string" && name.length > 1 &&
-            matchesReferenceLabel(input.text,name));
-    }) : [];
-  const isFreshGoal = Boolean(explicitGoalNumber !== null &&
-    /(?:選購|选购|購入|購買|购买|想買|想买|要買|要买|want to buy|need to purchase|shopping for)/iu.test(input.text) &&
-    !looksInterrogative(input.text) && goalTargets.length === 1 &&
-    !input.semantic_frame?.customer_correction && !input.semantic_frame?.additive &&
-    (!input.semantic_frame || ["ADD_ITEM", "UPDATE_ITEM", "NO_STATE_CHANGE"].includes(input.semantic_frame.operation)));
-  const chosenGoal = goalTargets[0];
-  const staleProductName = typeof chosenGoal?.model === "string" && chosenGoal.model.length > 0 &&
-    !matchesReferenceLabel(input.text, chosenGoal.model);
-  const newGoalEvents: CommerceStateEvent[] = isFreshGoal && chosenGoal && explicitGoalNumber !== null
+  const chosenGoal = affirmativeAggregateGoal === null ? undefined :
+    previous.entities.find(entity => entity.entity_id === input.semantic_frame?.entities[0]?.entity_ref);
+  const newGoalEvents: CommerceStateEvent[] = chosenGoal && affirmativeAggregateGoal !== null
     ? [{ type: "UPDATE_ENTITY", entity_id: chosenGoal.entity_id,
-        patch: { quantity: explicitGoalNumber, ...(staleProductName ? { model: null,
-          attributes: { quantity_basis: "customer_explicit", product_name: null,
-            sku: null, semantic_attributes: {}, installation_type: null }, } : {
-          attributes: { quantity_basis: "customer_explicit" } }) },
+        patch: { quantity: affirmativeAggregateGoal, attributes: {
+          quantity_basis: "customer_explicit", unit: input.semantic_frame!.entities[0].unit,
+        } },
         provenance: { source_type: "customer", source_message_id: input.source_message_id, recorded_at: input.occurred_at ?? null } }]
     : [];
   const sourceUnit = sourceBoundQuantityUnit(input, previous);
@@ -3429,7 +3253,11 @@ function reduceTurnOperations(
   let state = previous;
   for (const [index, clause] of clauses.entries()) {
     if (resolveBoundLifecyclePlan({...input,text:clause}, state).kind === "ambiguous") return previous;
+    const clauseInput = { ...input, text: clause };
+    const clauseGoal = sourceBoundAffirmativeAggregateGoal(clauseInput, state);
+    const selected = clauseGoal !== null ? input.semantic_frame?.entities[0]?.entity_ref : undefined;
     const hints = rawHints.filter((hint) => {
+      if (selected !== undefined) return hint.entity_id === selected;
       if (state.entities.some((entity) => entity.entity_id === hint.entity_id)) return true;
       // A location or customer condition about an existing aggregate is not
       // another purchase entity. Only an explicit additional item can open a
@@ -3446,7 +3274,7 @@ function reduceTurnOperations(
         : input.history,
       // Only this independently verified clause may inherit its original
       // semantic action; every other clause stays isolated and read-only.
-      semantic_frame: acceptedLifecycleEntityRef({...input,text:clause},state)
+      semantic_frame: clauseGoal !== null || acceptedLifecycleEntityRef(clauseInput, state)
         ? input.semantic_frame : null,
     }, hints, sourceContext);
   }
@@ -4687,6 +4515,30 @@ export async function persistCommerceTurn(
   const loaded = await loadCommerceState(db, input.conversation_id, input.company_id);
   let expected = loaded.revision;
   let previous = loaded.state;
+  const aggregateQuantity = sourceBoundAffirmativeAggregateGoal(input, previous);
+  const selected = input.semantic_frame?.entities[0];
+  const independentlyCountedNewItem = selected && !previous.entities.some(entity => entity.entity_id === selected.entity_ref) &&
+    selected.quantity !== null && attestedItemQuantity(input.text, selected.name, selected.quantity, selected.unit) === selected.quantity;
+  if (aggregateQuantity !== null && !independentlyCountedNewItem) {
+    let verified = false;
+    try {
+      const ticket = await db.from("conversations").select("id,company_id")
+        .eq("id", input.conversation_id).maybeSingle();
+      if (!ticket.error && isRecord(ticket.data) && ticket.data.id === input.conversation_id &&
+          ticket.data.company_id === input.company_id) {
+        const source = await db.from("messages").select("id,conversation_id,role,content,is_recalled")
+          .eq("id", input.source_message_id).maybeSingle();
+        verified = !source.error && isRecord(source.data) && source.data.id === input.source_message_id &&
+          source.data.conversation_id === input.conversation_id && source.data.is_recalled === false &&
+          ["visitor", "customer", "user"].includes(String(source.data.role)) && typeof source.data.content === "string" &&
+          (source.data.content === input.text ||
+            customerBusinessText(requirementMutationText(clean(source.data.content))) === input.text) &&
+          sourceBoundAffirmativeAggregateGoal({ ...input, text: source.data.content }, previous) === aggregateQuantity;
+      }
+    } catch { /* An unavailable source cannot authorize a quantity write. */ }
+    if (!verified) return { previous_state: previous, state: previous, previous_revision: expected,
+      revision: expected, result: "unverified_customer_requirement" };
+  }
   let reduction = sourceBoundTurnReduction(previous, input, hints, contextualSourceContext(input, expected));
   let next = reduction.state;
 
@@ -4724,7 +4576,7 @@ export async function persistCommerceTurn(
     }
     const parsed = rpcResult(data);
     if (parsed.result === "success") {
-      if ((input.semantic_frame?.entities.some(item => Object.keys(item.constraints).some(key => dimensionKeyAxis(key))) ||
+      if ((aggregateQuantity !== null || input.semantic_frame?.entities.some(item => Object.keys(item.constraints).some(key => dimensionKeyAxis(key))) ||
           hasContextualScopeFactProposal(input) || hasContextualScopeAllocation(input) || hasScopedAreaProposal(input.semantic_frame) || hasPairedSiteProposal(input.semantic_frame) ||
           contextualGoalLifecycle(input, previous, contextualSourceContext(input, expected))) &&
         parsed.applied_revision !== expected + 1) {
@@ -4750,7 +4602,7 @@ export async function persistCommerceTurn(
     }
     if (parsed.result === "revision_conflict" && attempt === 0) {
       const reloaded = await loadCommerceState(db, input.conversation_id, input.company_id);
-      if(hasScopedAreaProposal(input.semantic_frame)||hasPairedSiteProposal(input.semantic_frame))return {previous_state:reloaded.state,state:reloaded.state,previous_revision:reloaded.revision,revision:reloaded.revision,result:"revision_conflict"};
+      if(aggregateQuantity !== null || hasScopedAreaProposal(input.semantic_frame)||hasPairedSiteProposal(input.semantic_frame))return {previous_state:reloaded.state,state:reloaded.state,previous_revision:reloaded.revision,revision:reloaded.revision,result:"revision_conflict"};
       // A withdrawal is bound to the initial server-read field/revision, not
       // an invented old value from the model. On conflict never delete a newer
       // requirement (including a same-value replacement with new provenance).
