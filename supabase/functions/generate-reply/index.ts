@@ -4044,6 +4044,8 @@ async function handleS0Handoff(
   }
 
   const _s0Result: string = rpcData?.result ?? "unknown";
+  // A persisted handoff acknowledges the fallback while a denied KB scope remains forbidden.
+  const persistedStatus = failure_type === "KB_SCOPE_GATE" ? 403 : 200;
   switch (_s0Result) {
     case "success":
       await cleanupThinking(supabaseAdmin, conversation_id, source_message_id);
@@ -4055,7 +4057,7 @@ async function handleS0Handoff(
           handoff_persisted: true,
           rpc_result: "success",
         }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        { status: persistedStatus, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     case "already_handled":
       return new Response(
@@ -4066,7 +4068,7 @@ async function handleS0Handoff(
           handoff_persisted: true,
           rpc_result: "already_handled",
         }),
-        { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        { status: persistedStatus, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
     case "already_resolved":
       return new Response(

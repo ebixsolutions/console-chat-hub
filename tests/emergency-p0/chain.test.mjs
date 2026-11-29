@@ -274,6 +274,37 @@ function fixture(text,options={}) {
     if(options.handoffSetsHumanControl)conversation.status='human_control';
     return Response.json({result:'success'});
    }
+   // Isolated S0 transport mirrors existing service-role SQL outcomes.
+   // This is fixture state only, not native database or production RPC proof.
+   if(rpc==='s0_handoff_tx') {
+    const finish=(result,extra={})=>Response.json({result,...extra});
+    if(body.p_conversation_id==null)return finish('invalid_input',{reason:'conversation_id_null'});
+    if(body.p_source_message_id==null)return finish('invalid_input',{reason:'source_message_id_null'});
+    const content=typeof body.p_safe_reply_content==='string'?body.p_safe_reply_content.trim():'';
+    if(!content||[...content].length>2000)return finish('invalid_input',{reason:'safe_reply_content_invalid'});
+    if(content==='__THINKING__')return finish('invalid_input',{reason:'safe_reply_is_thinking'});
+    const failure=body.p_failure_type;
+    if(!['KB_SCOPE_GATE','KB_API_FAIL','LLM_TIMEOUT','LLM_NETWORK_ERROR','LLM_NON_2XX','LLM_EMPTY_RESPONSE'].includes(failure))
+     return finish('invalid_failure_type',{failure_type:failure??'NULL'});
+    if(body.p_conversation_id!==conversation.id)return finish('not_found');
+    assert(!foreign,'S0 RPC invoked after tenant denial');
+    if(['resolved','closed'].includes(conversation.status))return finish('already_resolved');
+    if((conversation.status==='pending'&&conversation.assigned_agent_id!=null)||conversation.status==='transferred')
+     return finish('already_under_human_control');
+    if(!tables.messages.some(m=>m.id===body.p_source_message_id&&m.conversation_id===conversation.id&&m.role==='visitor'&&m.is_recalled!==true))
+     return finish('invalid_source_message');
+    const existing=tables.handoff_event.find(e=>e.conversation_id===conversation.id&&e.source_message_id===body.p_source_message_id);
+    if(existing)return finish('already_handled',{existing_rule:existing.escalation_rule,requested_rule:'S0'});
+    const now=new Date(Date.parse(visitor.created_at)+1).toISOString();
+    tables.messages.push({id:uuid(9001),conversation_id:conversation.id,role:'assistant',content,status:'delivered',is_recalled:false,created_at:now,metadata:{}});
+    if(conversation.status!=='pending'){
+     (tables.conversation_status_log??=[]).push({conversation_id:conversation.id,old_status:conversation.status,new_status:'pending',changed_by:null,changed_by_type:'ai',reason:'S0: '+failure});
+     conversation.status='pending';
+    }
+    conversation.updated_at=now;
+    tables.handoff_event.push({id:uuid(9002),conversation_id:conversation.id,source_message_id:body.p_source_message_id,handoff_type:'ai_to_agent',branch_tag:failure,escalation_rule:'S0',safe_reply_content:content,handoff_reason:'System/upstream failure: '+failure,created_at:now});
+    return finish('success');
+   }
    // P1 original FB-03 / BE-01 reached the real application's existing R2
    // clarification RPC. Before this adapter the isolated transport threw
    // "unhandled isolated RPC", which is NOT evidence of a production RPC fault.
@@ -412,6 +443,21 @@ function fixture(text,options={}) {
    throw Error('unapproved external import '+spec);
   };
   new Function('require','module','exports','Deno','fetch','console',code)(require,module,module.exports,deno,network,{log:(...v)=>events.push(v),info:(...v)=>events.push(v),warn:(...v)=>events.push(v),error:(...v)=>events.push(v.map(x=>x instanceof Error?{name:x.name,message:x.message}:x))});
+  // Deterministic control for the separate retry-abort regression only.
+  // The real accounting function checks the aborted signal before dispatch;
+  // no provider response, deadline change or success result is fabricated.
+  if(options.verifierRetryAbort===true&&file.endsWith('/model-attempt-accounting.ts')){
+   const actual=module.exports.accountedModelFetch;
+   assert.equal(typeof actual,'function');
+   module.exports.accountedModelFetch=(db,meta,url,init,...rest)=>{
+    if(meta.slot==='grounding-verifier'&&meta.attempt===2){
+     const aborted=new AbortController();aborted.abort();
+     events.push([JSON.stringify({event:'room290_predispatch_abort_control',attempt:2})]);
+     return actual(db,meta,url,{...init,signal:aborted.signal},...rest);
+    }
+    return actual(db,meta,url,init,...rest);
+   };
+  }
   modules.set(file,module.exports);return module.exports;
  }
  load(path.join(root,'supabase/functions/generate-reply/index.ts'));
@@ -4064,4 +4110,45 @@ test("R4A zero-entity paired-site current observation recap is source-bound and 
  assert.equal(bound.tables.conversation_commerce_state[0].state.customer_constraints.paired_site_observation.scope,'細房');
  assert.equal(bound.tables.conversation_commerce_state[0].state.entities.length,0);
  await recapOf(bound,4274,'細房');
+});
+
+test('Room R4(a) verifier retry abort preserves failure provenance and existing S0 exactly-once contract',async()=>{
+ const invalid={grounded:'unrecognized',unsupported_claims:[],evidence_chunk_ids:['E1'],question_resolution:'partial',demand_resolutions:v1139DemandResolutions};
+ const f=v1139RecoveryFixture({verifierResponses:[invalid,invalid],verifierRetryAbort:true});
+ const result=await f.run();
+ assert.equal(result.status,200,JSON.stringify({result,commits:f.commits}));
+ assert.equal(result.body.escalation_rule,'S0');
+ assert.equal(result.body.failure_type,'LLM_TIMEOUT');
+ assert.equal(result.body.handoff_persisted,true);
+ assert.equal(result.body.rpc_result,'success');
+ assert.equal(f.commits.length,0,'rejected draft must not reach normal reply persistence');
+ const {semantic,drafts,verifiers}=v2RetryCalls(f);
+ assert.equal(semantic.length,1);assert.equal(drafts.length,1);assert.equal(verifiers.length,1,'aborted second attempt must not dispatch');
+ assert.equal(f.requests.filter(x=>x.url.includes('context-search')).length,1);
+ assert.equal(f.events.flat().filter(x=>typeof x==='string'&&x.includes('room290_predispatch_abort_control')).length,1);
+ const terminal=f.logs.find(x=>x.request_payload?.error_code==='GROUNDING_VERIFIER_UNAVAILABLE');
+ assert(terminal,'missing terminal verifier usage receipt');
+ assert.equal(terminal.response_status,0,'no HTTP response on aborted attempt');
+ assert.equal(terminal.request_payload.outcome,'timeout');
+ assert.equal(terminal.request_payload.provider_diagnostic.execution_failure.code,'LLM_TIMEOUT');
+ assert.equal(terminal.request_payload.provider_diagnostic.execution_failure.stage,'timeout');
+ assert(!Object.hasOwn(terminal.request_payload.provider_diagnostic.execution_failure,'http_status'),'prior HTTP 200 leaked into final failure');
+ assert.equal(terminal.request_payload.provider_diagnostic.prior_reviewer_rejection.stage,'verifier_output_shape');
+ const calls=f.requests.filter(x=>x.url.endsWith('/s0_handoff_tx'));
+ assert.equal(calls.length,1);assert.equal(calls[0].body.p_failure_type,'LLM_TIMEOUT');
+ const event=f.tables.handoff_event[0];
+ assert.equal(f.tables.handoff_event.length,1);assert.equal(event.escalation_rule,'S0');
+ assert.equal(event.source_message_id,calls[0].body.p_source_message_id);
+ assert.equal(event.conversation_id,calls[0].body.p_conversation_id);
+ assert.equal(f.tables.conversations[0].status,'pending');
+ const replies=f.tables.messages.filter(m=>m.role==='assistant');
+ assert.equal(replies.length,1);assert.equal(replies[0].content,event.safe_reply_content);
+ assert(!replies[0].content.includes('熱負荷較高')&&!replies[0].content.includes('一定要'));
+ const duplicate=await f.isolatedRpc('s0_handoff_tx',calls[0].body);
+ assert.equal(duplicate.result,'already_handled');
+ assert.equal(duplicate.existing_rule,'S0');
+ assert.equal((await f.isolatedRpc('s0_handoff_tx',{...calls[0].body,p_failure_type:'INVALID'})).result,'invalid_failure_type');
+ assert.equal((await f.isolatedRpc('s0_handoff_tx',{...calls[0].body,p_source_message_id:uuid(9003)})).result,'invalid_source_message');
+ assert.equal(f.tables.handoff_event.length,1);
+ assert.equal(f.tables.messages.filter(m=>m.role==='assistant').length,1);
 });

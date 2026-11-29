@@ -16,6 +16,10 @@ import {
   type ConversationCommerceState,
 } from "./commerce-state-contract.ts";
 import type { FactualReadRequest } from "./semantic-history-recovery.ts";
+import { SCOPED_AREA_KEY, verifiedScopedAreaProposal } from "./contextual-customer-update.ts";
+import { normalizeCommerceSemanticFrame } from "./commerce-semantic-frame.ts";
+import { reduceCommerceState } from "./commerce-state-reducer.ts";
+import { verifyCommittedScopedAreaMemory } from "./conversation-long-memory.ts";
 
 function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
@@ -118,13 +122,73 @@ Deno.test("latest correction wins and remains bounded", () => {
 });
 
 Deno.test("room-size correction replaces the superseded value in current memory", () => {
+  // Original Visitor utterances retained; bare length and no verified owner
+  // must not create authoritative current area or superseded area lineage.
   const memory = build({ rows: [
     { id: "correction", role: "visitor", content: "大房面積更正返，唔係100呎，係110呎。" },
     { id: "sizes", role: "visitor", content: "細房大概80呎，大房100呎，個廳就180呎。" },
   ] });
-  const roomSizes = memory.current_customer_facts.find((fact) => fact.key === "room_size");
-  assert(JSON.stringify(roomSizes?.value).includes("110平方呎") && !JSON.stringify(roomSizes?.value).includes("100平方呎"), JSON.stringify(roomSizes));
-  assert(memory.cancelled_or_superseded.some((fact) => fact.key === "superseded_room_size" && JSON.stringify(fact.value).includes("100平方呎")), JSON.stringify(memory.cancelled_or_superseded));
+  assert(!memory.current_customer_facts.some(f => f.key === "room_size" || f.key === SCOPED_AREA_KEY),
+    "raw history manufactured a current area");
+  assert(!memory.cancelled_or_superseded.some(f => f.key === "superseded_room_size" || f.key === "superseded_" + SCOPED_AREA_KEY),
+    "raw history manufactured superseded area lineage");
+});
+
+Deno.test("R4A source-bound explicit area correction preserves current and superseded Memory lineage", () => {
+  const initial = commerce();
+  initial.language = "zh-TW";
+  const ownerText = "I need exhibition planning for three zones";
+  const ownerId = "area-goal";
+  const goal = { version: "contextual-scope-1", goal_id: "contextual-goal:area-goal",
+    subject_label: "exhibition planning", source_text: ownerText, company_id: COID,
+    conversation_id: CID, source_message_id: ownerId, recorded_revision: 1, status: "active" };
+  initial.current_topic = goal.subject_label;
+  initial.customer_constraints.contextual_goal = goal;
+  const context = { company_id: COID, conversation_id: CID, source_message_id: "sizes", state_revision: 1 };
+  const history = [{ id: ownerId, role: "visitor", content: ownerText }];
+  const frame = (action: "observe" | "correct", text: string, scopes: string[], row_texts: string[]) =>
+    normalizeCommerceSemanticFrame({ operation: "UPDATE_ITEM", intent: "customer_context_update",
+      confidence: .99, customer_correction: action === "correct",
+      customer_facts: [{ key: SCOPED_AREA_KEY, value: { action, source_text: text, scopes, row_texts } }],
+      referents: [{ ref: goal.goal_id, source: "persistent_state", confidence: .99 }] });
+  const clauses = ["細房約80平方呎", "大房100平方呎", "個廳180平方呎"];
+  const text = clauses.join(", ");
+  const first = verifiedScopedAreaProposal({ state: initial, context, text,
+    frame: frame("observe", text, ["細房", "大房", "個廳"], clauses), history });
+  assert(first, "source-bound original area rejected");
+  const committed = reduceCommerceState(initial, [{ type: "SET_CUSTOMER_CONSTRAINT", key: SCOPED_AREA_KEY, value: first }]);
+  const prior = [...history, { id: context.source_message_id, role: "visitor", content: text }];
+  const correction = "更正:大房改為110平方呎, 其餘不變";
+  const cc = { ...context, source_message_id: MID, state_revision: 2 };
+  const next = verifiedScopedAreaProposal({ state: committed, context: cc, text: correction,
+    frame: frame("correct", correction, ["大房"], ["大房改為110平方呎"]), history: prior });
+  assert(next, "source-bound correction rejected");
+  equal(next.current.map(r => [r.scope, r.amount, r.unit, r.source_message_id, r.recorded_revision]),
+    [["細房", 80, "sq_ft", "sizes", 2], ["大房", 110, "sq_ft", MID, 3], ["個廳", 180, "sq_ft", "sizes", 2]],
+    "changed or lost unaffected area/lineage");
+  equal(next.superseded.map(r => [r.scope, r.amount, r.unit, r.source_message_id, r.recorded_revision]),
+    [["大房", 100, "sq_ft", "sizes", 2]], "incorrect superseded area");
+  const after = reduceCommerceState(committed, [{ type: "SET_CUSTOMER_CONSTRAINT", key: SCOPED_AREA_KEY, value: next }]);
+  const rows = [...prior, { id: MID, role: "visitor", content: correction }];
+  const memory = build({ state: after, revision: 3, memoryRevision: 3, rows: rows.slice().reverse(), turns: rows.length });
+  const proof = { memory, commerce: { company_id: COID, conversation_id: CID, source_message_id: MID, revision: 3, state: after }, history: rows };
+  assert(verifyCommittedScopedAreaMemory(proof), "Memory/Commerce correction parity failed");
+  const current = memory.current_customer_facts.filter(f => f.key === SCOPED_AREA_KEY);
+  assert(current.length === 1 && typeof current[0].value === "string" &&
+    current[0].value.includes("110 平方呎") && !current[0].value.includes("100 平方呎") &&
+    current[0].value.includes("80 平方呎") && current[0].value.includes("180 平方呎"), "current Memory area incorrect");
+  const old = memory.cancelled_or_superseded.filter(f => f.key === "superseded_" + SCOPED_AREA_KEY);
+  equal(old.length, 1, "expected one superseded area fact");
+  equal(old[0].value, [{ scope: "大房", amount: 100, unit: "sq_ft", approximate: false,
+    source_message_id: "sizes", recorded_revision: 2 }], "historical Memory lineage incorrect");
+  assert(!verifyCommittedScopedAreaMemory({ ...proof, history: rows.filter(r => r.id !== "sizes") }),
+    "missing original source accepted");
+  assert(!verifyCommittedScopedAreaMemory({ ...proof, memory: { ...memory, company_id: "other" } }),
+    "foreign tenant accepted");
+  assert(!verifyCommittedScopedAreaMemory({ ...proof, memory: { ...memory, commerce_state_revision: 2 } }),
+    "stale revision accepted");
+  assert(after.entities.length === 0 && !memory.current_customer_facts.some(f => f.key === "room_size"),
+    "invented item quantity or legacy area");
 });
 
 Deno.test("cancelled entity never remains active", () => {

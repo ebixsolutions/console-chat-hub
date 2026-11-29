@@ -950,6 +950,8 @@ async function verifyGroundedGeneration(
   };
   const verifierStarted = Date.now();
   let lastStatus = 0;
+  let lastCode: LlmFailureCode = "LLM_NETWORK";
+  let lastAttempt = 0;
 
   // Best-effort, attempt-specific protected reviewer evidence. No prompt,
   // provider retry, public log, answer, B2, or admission changes.
@@ -974,7 +976,15 @@ async function verifyGroundedGeneration(
   // verifier decision and rejection receipt, never fabricate a config error.
   let priorReviewerFailure:{ok:false;reason:string;failure?:ExecutionFailure;rejection?:GroundingRejectionReceipt}|null=null;
   for (let attempt = 1; attempt <= 2; attempt++) {
-    if (call.signal?.aborted) break;
+    if (call.signal?.aborted) {
+      lastStatus = 0;
+      lastCode = "LLM_TIMEOUT";
+      break;
+    }
+    // The next attempt has no HTTP response yet. Never inherit the prior status.
+    lastAttempt = attempt;
+    lastStatus = 0;
+    lastCode = "LLM_NETWORK";
 
     const controller = new AbortController();
     const unbindExternalAbort = bindExternalAbort(controller, call.signal);
@@ -1002,21 +1012,30 @@ async function verifyGroundedGeneration(
       }, fetch, () => { verifierUsage.attempts++; });
       lastStatus = res.status;
       if (res.status === 429 || res.status >= 500) {
+        lastCode = "LLM_NON_2XX";
         if (!call.signal?.aborted && attempt < 2) {
           await sleep(BASE_BACKOFF_MS * 2 ** (attempt - 1));
           continue;
         }
         break;
       }
-      if (!res.ok) break;
-
-      let body: unknown;
-      try {
-        body = await res.json();
-      } catch {
+      if (!res.ok) {
+        lastCode = "LLM_NON_2XX";
         break;
       }
-      const parsed = verifierAdapter.parseResponse(body);
+
+      let body: unknown;
+      let parsed: ReturnType<ProviderAdapter["parseResponse"]>;
+      try {
+        body = await res.json();
+        if (!body || typeof body !== "object" || Array.isArray(body)) throw Error("invalid_envelope");
+        parsed = verifierAdapter.parseResponse(body);
+      } catch (error) {
+        lastCode = controller.signal.aborted || call.signal?.aborted ||
+          (error instanceof Error && error.name === "AbortError") ? "LLM_TIMEOUT" : "LLM_INVALID_OUTPUT";
+        log(call.tag, {event:"grounding_verifier_decode_failed",request_id:call.operationId,attempt,code:lastCode,http_status:lastStatus});
+        break;
+      }
       verifierUsage.input_tokens = parsed.input_tokens;
       verifierUsage.output_tokens = parsed.output_tokens;
       verifierUsage.latency_ms = Date.now() - verifierStarted;
@@ -1155,7 +1174,10 @@ async function verifyGroundedGeneration(
       return {ok:true,...(grounding.bound_evidence&&resolutions?{receipt:{...(coverageContract?{coverage_scope:{digest:coverageContract.digest,raw_verdict:{question_resolution:rawQuestionResolution,demand_resolutions:rawResolutions},cap_reason:resolutions.some(effective=>rawResolutions.some((raw:any)=>raw.demand_id===effective.demand_id&&raw.status==="supported"&&effective.status==="partial"))?"status_capped_by_server":null}}:{}),used_evidence_ids:usedEvidenceIds,question_resolution:decision.question_resolution as "supported"|"partial",demand_resolutions:resolutions}}:{})};
     } catch (error) {
       if (error instanceof ModelAccountingError || error instanceof UatDenied) return { ok: false, reason: "model_accounting_denied",failure:executionFailure(error.code,{request_id:call.operationId}) };
-      const aborted = error instanceof Error && error.name === "AbortError";
+      const aborted = controller.signal.aborted || call.signal?.aborted ||
+        (error instanceof Error && error.name === "AbortError");
+      lastCode = aborted ? "LLM_TIMEOUT" : "LLM_NETWORK";
+      log(call.tag,{event:"grounding_verifier_attempt_failed",request_id:call.operationId,attempt,code:lastCode,http_status:lastStatus || null});
       if (!call.signal?.aborted && !aborted && attempt < 2) {
         await sleep(BASE_BACKOFF_MS * 2 ** (attempt - 1));
         continue;
@@ -1168,16 +1190,22 @@ async function verifyGroundedGeneration(
   }
 
   verifierUsage.latency_ms = Date.now() - verifierStarted;
+  const terminalFailure = executionFailure(lastCode,{request_id:call.operationId,http_status:lastStatus || undefined});
+  // Earlier genuine rejection is audit evidence, not a substitute for a later
+  // transport failure. True aborts still follow existing system-failure policy.
+  const prior = priorReviewerFailure?.rejection;
   await recordUsage(
     verifierCall,
     verifierAdapter.id,
     verifierAdapter.model,
-    "failed",
+    lastCode === "LLM_TIMEOUT" ? "timeout" : "failed",
     lastStatus,
     verifierUsage,
     "GROUNDING_VERIFIER_UNAVAILABLE",
+    {execution_failure:terminalFailure,last_attempt:lastAttempt,
+      prior_reviewer_rejection:prior ? {stage:prior.stage,reason:prior.reason} : null},
   );
-  return { ok: false, reason: "verifier_unavailable",failure:executionFailure(lastStatus ? "LLM_NON_2XX" : "LLM_NETWORK",{request_id:call.operationId,http_status:lastStatus}) };
+  return {ok:false,reason:"verifier_unavailable",failure:terminalFailure};
 }
 
 export async function callModel(call: LlmCall): Promise<LlmResult> {
@@ -1351,6 +1379,10 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
   for (let attempt = 1; attempt <= allowedAttempts; attempt++) {
     if (call.signal?.aborted) {
       lastCode = "LLM_TIMEOUT";
+      lastStatus = undefined;
+      failure = undefined;
+      providerDiagnostic = undefined;
+      invalidOutputReason = undefined;
       break;
     }
 
@@ -1384,9 +1416,15 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
           signal: controller.signal,
         }, fetch, () => { usage.attempts++; });
       } catch (e) {
+        // A transport/admission failure before a response has no current status.
+        lastStatus = undefined;
+        failure = undefined;
+        providerDiagnostic = undefined;
+        invalidOutputReason = undefined;
         if (e instanceof VertexRequestValidationError) { lastCode = "LLM_CONFIG_MISSING"; providerDiagnostic = {request_validation:e.reason}; break; }
         if (e instanceof ModelAccountingError || e instanceof UatDenied) { lastCode = "LLM_ACCOUNTING_DENIED"; failure = executionFailure(e.code,{request_id:requestId}); break; }
-        const aborted = e instanceof Error && e.name === "AbortError";
+        const aborted = controller.signal.aborted || call.signal?.aborted ||
+          (e instanceof Error && e.name === "AbortError");
         lastCode = aborted ? "LLM_TIMEOUT" : "LLM_NETWORK";
         log(call.tag, {
           event: "attempt_failed",
@@ -1404,6 +1442,9 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
       }
 
       lastStatus = res.status;
+      failure = undefined;
+      providerDiagnostic = undefined;
+      invalidOutputReason = undefined;
       if (res.status === 429 || res.status >= 500) {
         lastCode = "LLM_NON_2XX";
         lastStatus = res.status;
@@ -1441,9 +1482,11 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
       let body: unknown;
       try {
         body = await res.json();
-      } catch {
-        lastCode = "LLM_INVALID_OUTPUT";
-        invalidOutputReason = "response_json";
+      } catch (error) {
+        const aborted = controller.signal.aborted || call.signal?.aborted ||
+          (error instanceof Error && error.name === "AbortError");
+        lastCode = aborted ? "LLM_TIMEOUT" : "LLM_INVALID_OUTPUT";
+        invalidOutputReason = aborted ? undefined : "response_json";
         log(call.tag, {
           event: "parse_failed",
           request_id: requestId,
@@ -1523,7 +1566,7 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
       lastCode=code;log(call.tag,{event:"grounding_rejected",request_id:requestId,provider,attempt,reason,rejection_stage:groundingDecision.rejection?.stage??null,rejection_condition:groundingDecision.rejection?.reason??null});
       usage.latency_ms=Date.now()-started;
       await recordUsage(call,provider,adapter.model,"failed",res.status,usage,code==="LLM_GROUNDING_REJECTED"?"LLM_OUTPUT_UNGROUNDED:"+reason:"GROUNDING_VERIFIER_FAILURE:"+reason);
-      return {ok:false,code,status:res.status,grounding_rejection_reason:reason,...(groundingDecision.rejection?{grounding_rejection:groundingDecision.rejection}:{}),
+      return {ok:false,code,status:groundingDecision.failure ? groundingDecision.failure.http_status : res.status,grounding_rejection_reason:reason,...(groundingDecision.rejection?{grounding_rejection:groundingDecision.rejection}:{}),
        request_id:requestId,usage,failure:groundingDecision.failure??executionFailure(code,{stage:"canonical_validation",request_id:requestId,http_status:res.status})};
     }
     groundingReceipt = groundingDecision.receipt;
