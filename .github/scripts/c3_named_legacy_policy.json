@@ -1,15 +1,18 @@
 {
   "schema_version": 3,
   "mode": "OWNER_APPROVED_EFFECTIVE",
-  "functional_head": "012b1769aaafe7c710f30686d06c9d669178c55c",
-  "functional_tree": "3377ebb7b5ca53a1037897a702ed19af6a9b887a",
-  "baseline_native_head": "5058bbd3f89d3fd8cbc2107132ca38c5907313ad",
-  "baseline_run": 45558537446,
-  "baseline_job": 139017912453,
+  "functional_head": "c3bc46546fb1903789980c3b6dc710beb38ce5a3",
+  "functional_tree": "5da6360ea77fe4f7d60714ca4ae247abd0c6a61b",
+  "baseline_native_head": "c3bc46546fb1903789980c3b6dc710beb38ce5a3",
+  "baseline_run": 46335907688,
+  "baseline_job": 141577298929,
   "deno": "2.9.6",
   "registry_blob": "41894c8f91305474d8b5d4a556c3becc80f096fa",
   "owner_prior_approval": "1f5adaff18739f90564e7987be715b25917b5fda",
-  "approval": {"owner_receipt_sha":"a6eb1423bb7f8590e4aefb50d70682165d13a49e","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"012b1769aaafe7c710f30686d06c9d669178c55c","functional_ci_run_id":45596191823,"supervisor_review_receipt_sha":"2e0346af4925ec009ea5744f4584917135bb55c9","reviewed_payload_digest":"2551d1c74ba5f936a514c0f590ae4544f9c0a4153861e8f4635bcbe0ca2e62fb"},
+  "historical_approval": {"owner_receipt_sha":"a6eb1423bb7f8590e4aefb50d70682165d13a49e","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"012b1769aaafe7c710f30686d06c9d669178c55c","functional_ci_run_id":45596191823,"supervisor_review_receipt_sha":"2e0346af4925ec009ea5744f4584917135bb55c9","reviewed_payload_digest":"2551d1c74ba5f936a514c0f590ae4544f9c0a4153861e8f4635bcbe0ca2e62fb"},
+  "baseline_isolated_job": 141579432801,
+  "fingerprint_disposition": {"P1-LEGACY-09":"Supervisor a9b6abaf","P1-LEGACY-12":"Supervisor a9b6abaf"},
+  "approval": {"owner_receipt_sha":"d76fcc0145495692e691f4e6e5ddefee6d59eba5","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"c3bc46546fb1903789980c3b6dc710beb38ce5a3","functional_ci_run_id":46335907688,"supervisor_review_receipt_sha":"f882ecab1bc090234ad9c47bcc342d25f46b46d2","reviewed_payload_digest":"ab31498661cbb5fce690c40db6fe68d7b8fdd3d43df1add65b1123c4383f3648"},
   "existing_owner_named_ids": [
     "P1-LEGACY-10",
     "P1-LEGACY-11",
@@ -39,11 +42,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "Director failed natural dialogue: consecutive source runtime and CAS boundary",
       "fingerprint": {
-        "registration": "1241:6",
-        "sites": [
-          "48:21",
-          "1279:7"
-        ],
+        "registration": "1242:6",
+        "sites": ["49:21","1280:7"],
         "error_sha256": "290ef17411d93720554956416337dda67e4a4896616ca97c1c90be5233380df7"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL_MEMORY_ASSERTION_AND_SAME_RUN_G_K",
@@ -105,11 +105,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "home appliance A: useful guidance rather than generic clarification",
       "fingerprint": {
-        "registration": "1304:6",
-        "sites": [
-          "48:21",
-          "1307:3"
-        ],
+        "registration": "1305:6",
+        "sites": ["49:21","1308:3"],
         "error_sha256": "be31de4630b02c5c19d9c695db655f552bb4e9f0d6fae0c5ac362fa042dec0d5"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
@@ -157,11 +154,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W11 production-shaped T1-T5 advances one durable AC purchase journey",
       "fingerprint": {
-        "registration": "1483:6",
-        "sites": [
-          "48:21",
-          "1495:5"
-        ],
+        "registration": "1484:6",
+        "sites": ["49:21","1496:5"],
         "error_sha256": "c8eae3cec73c24dafc5453871a4c2acf934c24ad7c8f9605103add1e3765d461"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
@@ -199,11 +193,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W13 T1-T5 committed journey progress carries bounded B2 authorization",
       "fingerprint": {
-        "registration": "1578:6",
-        "sites": [
-          "48:21",
-          "1591:5"
-        ],
+        "registration": "1579:6",
+        "sites": ["49:21","1592:5"],
         "error_sha256": "71726c59e4d93faf660948f5e0405a313b005f7c2ee5cc1c9046926513c9c372"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
@@ -229,11 +220,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W15 sequential T1-T8 preserves journey then prioritizes factual follow-up",
       "fingerprint": {
-        "registration": "1656:6",
-        "sites": [
-          "48:21",
-          "1667:5"
-        ],
+        "registration": "1657:6",
+        "sites": ["49:21","1668:5"],
         "error_sha256": "c8eae3cec73c24dafc5453871a4c2acf934c24ad7c8f9605103add1e3765d461"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
@@ -374,12 +362,9 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W19 sequential T1-T16 source replay preserves customer journey, KB and transaction boundaries",
       "fingerprint": {
-        "registration": "1728:6",
-        "sites": [
-          "48:21",
-          "1737:3"
-        ],
-        "error_sha256": "f7d68a8bcd0f5570d7ee592818b69f50251c2ded78b7ca53a140e6ab9de3c62a"
+        "registration": "1729:6",
+        "sites": ["49:21","1738:3"],
+        "error_sha256": "d03f0d1e4d10a4cc62de5346d32af630c699512d29d8bd267b5863f87ecb8e30"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -924,11 +909,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W21 entity lifecycle scope, ambiguous target, reversal, cancellation and no silent reactivation",
       "fingerprint": {
-        "registration": "2010:6",
-        "sites": [
-          "48:21",
-          "2024:3"
-        ],
+        "registration": "2011:6",
+        "sites": ["49:21","2025:3"],
         "error_sha256": "3cade78c64d34f7f2bb9a42bf93ee63586df22b70c87d9a64add36f82019f9ea"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1300,11 +1282,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W13 journey authorization fails closed across tenant, revision, entity, replay and transaction drift",
       "fingerprint": {
-        "registration": "2083:6",
-        "sites": [
-          "48:21",
-          "2091:3"
-        ],
+        "registration": "2084:6",
+        "sites": ["49:21","2092:3"],
         "error_sha256": "003ad2d7901d14ccd40e64c9d611e7183a9fbe49f786f2590672e1a1b01a85e6"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1456,12 +1435,9 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "W11 entity switch, room correction and cancellation stay scoped",
       "fingerprint": {
-        "registration": "2203:6",
-        "sites": [
-          "48:21",
-          "2222:3"
-        ],
-        "error_sha256": "002e896999626fadb1af6b14e7afd197752a909932a32920a9b6cd599977d4aa"
+        "registration": "2204:6",
+        "sites": ["49:21","2223:3"],
+        "error_sha256": "895b5b5f59e20f62a44ed2790fd1331ff8b1965d5b17c46aaf87002d4b212bda"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -1559,11 +1535,8 @@
       "path": "supabase/functions/_shared/contextual-customer-update.test.ts",
       "name": "hosted compound shopping start retains enumerated room areas and skips known questions",
       "fingerprint": {
-        "registration": "2349:6",
-        "sites": [
-          "48:21",
-          "2354:3"
-        ],
+        "registration": "2350:6",
+        "sites": ["49:21","2355:3"],
         "error_sha256": "ccf0d4d56abbfa69df3c18904d8d7f677f871a316cd129b7507ec90b608eff08"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
@@ -1616,10 +1589,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "C3 exact canonical T006 leaves unallocated room-plan machine quantity unconfirmed",
       "fingerprint": {
-        "registration": "420:6",
-        "sites": [
-          "456:28"
-        ],
+        "registration": "422:6",
+        "sites": ["458:28"],
         "error_sha256": "ce886521fa763082108af6ffabd01623ab5dda246fc937886934f52eb891f8bd"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1651,11 +1622,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "C3 exact T016 resolved cancellation reply outranks generic clarification",
       "fingerprint": {
-        "registration": "581:6",
-        "sites": [
-          "40:17",
-          "658:3"
-        ],
+        "registration": "602:6",
+        "sites": ["42:17","679:3"],
         "error_sha256": "bdd052b595da5f7630e5b458cdb14c4261bf86d6f8fa0e0eb65be9753a1afac2"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1687,11 +1655,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "C3 exact canonical turn 17 supersedes the tentative correction before B2",
       "fingerprint": {
-        "registration": "683:6",
-        "sites": [
-          "40:17",
-          "702:3"
-        ],
+        "registration": "704:6",
+        "sites": ["42:17","723:3"],
         "error_sha256": "bdd052b595da5f7630e5b458cdb14c4261bf86d6f8fa0e0eb65be9753a1afac2"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1723,11 +1688,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "C3 captured production turn 27 rejects AC quantity and resolves refrigerator width constraint",
       "fingerprint": {
-        "registration": "2370:6",
-        "sites": [
-          "40:17",
-          "2375:5"
-        ],
+        "registration": "2440:6",
+        "sites": ["42:17","2445:5"],
         "error_sha256": "2066bccf11d8a24bb17b560a18cb2b1ae630eb24eefec834723cee876884487c"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1759,11 +1721,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "C3 attribute-compatible referent routing is fail-closed across topic switches and quantities",
       "fingerprint": {
-        "registration": "2404:6",
-        "sites": [
-          "40:17",
-          "2467:7"
-        ],
+        "registration": "2474:6",
+        "sites": ["42:17","2537:7"],
         "error_sha256": "8baade33992e60696f5ff9a45e614912d2905a88ee153845d07a4a5003b79f44"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1865,11 +1824,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "C3 pending technician aggregates distinguish global scope from entity scope",
       "fingerprint": {
-        "registration": "2718:6",
-        "sites": [
-          "40:17",
-          "2764:3"
-        ],
+        "registration": "2788:6",
+        "sites": ["42:17","2834:3"],
         "error_sha256": "d046dbc8db243857f55ee21a793509935e720eea8b0a0c6452cca4f2ea413bc6"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -1986,11 +1942,8 @@
       "path": "supabase/functions/_shared/conversation-recall.integration.test.ts",
       "name": "entity-scoped_vs_global_recap_partition",
       "fingerprint": {
-        "registration": "2780:6",
-        "sites": [
-          "40:17",
-          "2791:7"
-        ],
+        "registration": "2850:6",
+        "sites": ["42:17","2861:7"],
         "error_sha256": "d77997c3e256804349a4e7c983d6181f1b278ce2fa3c16749b6e516ceb23f3c7"
       },
       "review": "OWNER_NAMED_CANDIDATE",
@@ -2123,51 +2076,10 @@
   ],
   "groups": {
     "preproduction": {
-      "inventory_origin": "ACTUAL_FINAL_012b_CHECKED_NATIVE_DENO_2.9.6_1600_REGISTRATIONS",
-      "total": 1600,
+      "inventory_origin": "OFFICIAL_RUN_46335907688_JOB_141577298929",
+      "total": 1611,
       "steps": 37,
-      "files": {
-        "supabase/functions/_shared/conversation-service-runtime.test.ts": {
-          "count": 9,
-          "names_sha256": "7d4e5756d72acf1221230d8c545b4854f3d594d4fe04b0d2032cef6b640ce2ce"
-        },
-        "supabase/functions/_shared/natural-customer-response.test.ts": {
-          "count": 11,
-          "names_sha256": "2272f65b846c7f1bac0ee10f53e6590fd68f27e99e1d4c3aeb05abd364146fc9"
-        },
-        "supabase/functions/_shared/customer-money-facts.test.ts": {
-          "count": 5,
-          "names_sha256": "7914729064a8f81ba7c88702667d01c5d60ca8d411b99eb9a74f5a533634d5b8"
-        },
-        "supabase/functions/_shared/conversation-service-planner.test.ts": {
-          "count": 17,
-          "names_sha256": "df6b7a48066e15be36c34f0676b4387ad7d6077b67b3cd649c5cd961e9a1f4c7"
-        },
-        "supabase/functions/_shared/pre-send-conversion-supervisor.test.ts": {
-          "count": 280,
-          "names_sha256": "c0f897fb24a17ca3f5f40b8d6ce417179288507dd60811a5a43ec99badb98640"
-        },
-        "supabase/functions/_shared/contextual-customer-update.test.ts": {
-          "count": 932,
-          "names_sha256": "29ef3e086fd38d1f7ba5ba6b51c8d69431ce1186fd98e314ccc1b09807f9fde0"
-        },
-        "supabase/functions/_shared/product-factual-query.test.ts": {
-          "count": 28,
-          "names_sha256": "a9f239baa2699b532ee1c82bc054122d6f89f817cdadc5a68ce45551565c8ac8"
-        },
-        "supabase/functions/_shared/canonical-kb-direct-answer.test.ts": {
-          "count": 69,
-          "names_sha256": "03b797c0fe2f27a34911ecc6b89f4ffa9ea94cfb8c69f2f556022fd886f1c524"
-        },
-        "supabase/functions/_shared/canonical-kb-b2-price.test.ts": {
-          "count": 3,
-          "names_sha256": "00eebdb97e793ad3a19c8fcabf061b1de4ca82a765018f1f7aa42ab16674c329"
-        },
-        "supabase/functions/_shared/conversation-recall.integration.test.ts": {
-          "count": 246,
-          "names_sha256": "80cbf71cb40f969fbd6686694b26007cc6a6be58bb23a02a6b0379f708c026fd"
-        }
-      },
+      "files": {"supabase/functions/_shared/conversation-service-runtime.test.ts":{"count":9,"names_sha256":"7d4e5756d72acf1221230d8c545b4854f3d594d4fe04b0d2032cef6b640ce2ce"},"supabase/functions/_shared/natural-customer-response.test.ts":{"count":11,"names_sha256":"2272f65b846c7f1bac0ee10f53e6590fd68f27e99e1d4c3aeb05abd364146fc9"},"supabase/functions/_shared/customer-money-facts.test.ts":{"count":5,"names_sha256":"7914729064a8f81ba7c88702667d01c5d60ca8d411b99eb9a74f5a533634d5b8"},"supabase/functions/_shared/conversation-service-planner.test.ts":{"count":17,"names_sha256":"df6b7a48066e15be36c34f0676b4387ad7d6077b67b3cd649c5cd961e9a1f4c7"},"supabase/functions/_shared/pre-send-conversion-supervisor.test.ts":{"count":284,"names_sha256":"7804c40041e8e5af768cbbfbbda70cd0096aec2917dd3704ca278951cbc474e8"},"supabase/functions/_shared/contextual-customer-update.test.ts":{"count":935,"names_sha256":"4d6d170e53efc5d9c426b874a08047b6b74e344f9e8996dd17dcc2d2948cdc4b"},"supabase/functions/_shared/product-factual-query.test.ts":{"count":28,"names_sha256":"a9f239baa2699b532ee1c82bc054122d6f89f817cdadc5a68ce45551565c8ac8"},"supabase/functions/_shared/canonical-kb-direct-answer.test.ts":{"count":69,"names_sha256":"03b797c0fe2f27a34911ecc6b89f4ffa9ea94cfb8c69f2f556022fd886f1c524"},"supabase/functions/_shared/canonical-kb-b2-price.test.ts":{"count":3,"names_sha256":"00eebdb97e793ad3a19c8fcabf061b1de4ca82a765018f1f7aa42ab16674c329"},"supabase/functions/_shared/conversation-recall.integration.test.ts":{"count":250,"names_sha256":"a3a7e1893a4f90d525d22ce850d98b2f0cb054c8ecabf864b6db7674c1cd510a"}},
       "args": [
         "test",
         "--no-lock",
@@ -8808,15 +8720,10 @@
       }
     },
     "isolated-contextual": {
-      "inventory_origin": "ACTUAL_FINAL_012b_CHECKED_NATIVE_DENO_2.5.0_932_REGISTRATIONS",
-      "total": 932,
+      "inventory_origin": "OFFICIAL_RUN_46335907688_JOB_141579432801",
+      "total": 935,
       "steps": 37,
-      "files": {
-        "supabase/functions/_shared/contextual-customer-update.test.ts": {
-          "count": 932,
-          "names_sha256": "29ef3e086fd38d1f7ba5ba6b51c8d69431ce1186fd98e314ccc1b09807f9fde0"
-        }
-      },
+      "files": {"supabase/functions/_shared/contextual-customer-update.test.ts":{"count":935,"names_sha256":"4d6d170e53efc5d9c426b874a08047b6b74e344f9e8996dd17dcc2d2948cdc4b"}},
       "args": [
         "test",
         "--no-lock",
@@ -8845,23 +8752,10 @@
       }
     },
     "isolated-recall": {
-      "inventory_origin": "ACTUAL_FINAL_012b_CHECKED_NATIVE_DENO_2.5.0",
-      "total": 569,
+      "inventory_origin": "OFFICIAL_RUN_46335907688_JOB_141579432801",
+      "total": 577,
       "steps": 0,
-      "files": {
-        "supabase/functions/_shared/conversation-recall.integration.test.ts": {
-          "count": 246,
-          "names_sha256": "80cbf71cb40f969fbd6686694b26007cc6a6be58bb23a02a6b0379f708c026fd"
-        },
-        "supabase/functions/_shared/transaction-closure-handoff.test.ts": {
-          "count": 43,
-          "names_sha256": "3a0e03b0ac230bbc32bdc92e27cfde0c00fb45a6c09212dac087550742110c77"
-        },
-        "supabase/functions/_shared/pre-send-conversion-supervisor.test.ts": {
-          "count": 280,
-          "names_sha256": "c0f897fb24a17ca3f5f40b8d6ce417179288507dd60811a5a43ec99badb98640"
-        }
-      },
+      "files": {"supabase/functions/_shared/conversation-recall.integration.test.ts":{"count":250,"names_sha256":"a3a7e1893a4f90d525d22ce850d98b2f0cb054c8ecabf864b6db7674c1cd510a"},"supabase/functions/_shared/transaction-closure-handoff.test.ts":{"count":43,"names_sha256":"3a0e03b0ac230bbc32bdc92e27cfde0c00fb45a6c09212dac087550742110c77"},"supabase/functions/_shared/pre-send-conversion-supervisor.test.ts":{"count":284,"names_sha256":"7804c40041e8e5af768cbbfbbda70cd0096aec2917dd3704ca278951cbc474e8"}},
       "args": [
         "test",
         "--no-lock",
@@ -8892,15 +8786,10 @@
       }
     },
     "current-factual": {
-      "inventory_origin": "ACTUAL_FINAL_012b_CHECKED_NATIVE_DENO_2.9.6",
-      "total": 151,
+      "inventory_origin": "OFFICIAL_RUN_46335907688_JOB_141577298929",
+      "total": 155,
       "steps": 0,
-      "files": {
-        "supabase/functions/_shared/current-factual-request.test.ts": {
-          "count": 151,
-          "names_sha256": "27bce396bcfabb9896fc6d6d29da9ea17bcae02993eec49bc44f3179aa262909"
-        }
-      },
+      "files": {"supabase/functions/_shared/current-factual-request.test.ts":{"count":155,"names_sha256":"e54c5146507142d0f76ee7b9b9ccd83c9c80ff52c880a4b3f8926e328b1e1aec"}},
       "args": [
         "test",
         "--no-lock",
@@ -15533,7 +15422,7 @@
       }
     },
     "isolated-generic": {
-      "inventory_origin": "ACTUAL_FINAL_012b_CHECKED_NATIVE_DENO_2.5.0",
+      "inventory_origin": "OFFICIAL_RUN_46335907688_JOB_141579432801",
       "total": 12,
       "steps": 0,
       "files": {
@@ -15557,13 +15446,13 @@
       "native_deno_version": "2.5.0",
       "exception_policy": "NO_CANDIDATES_APPROVED_FOR_THIS_GROUP",
       "stderr": {
-        "reviewed_diagnostic_sources": {"native-250-original-manual-cold":{"evidence_stderr_sha256":"f972a12c99d834c19ebb07fb94b45aa904fb012ef2fce3402eaebc6cba59d40d","evidence_head":"d2ff212a2308be36a7eb39b311a4ea0fe8e4946e","native_deno_version":"2.5.0","evidence_path":"../review_tea/baseline-native25-generic-trustedca.stderr.log","evidence_scope":"Real checked original manual command and original dependency URL; this historical receipt proves the observed Download line only, not final source PASS."},"native-250-github-45633852697-isolated-cold":{"evidence_stderr_sha256":"7a4768cc6d74abbe5545dc39374485a5c944f6e8f59318f0f1f706a528e1398f","evidence_head":"5527c00d6c4b7c6e5d710fb0591f8479e6cb3fa0","native_deno_version":"2.5.0","evidence_path":"GitHub Actions run 45633852697 attempt 1 job 139280670095 artifact 15032394229 / isolated-generic.stderr.log","evidence_scope":"Exact raw native cold-download diagnostics only. Artifact SHA256 ad9558b6c963357afee626694206abc6b2c4d80c29ea75826ae70a48b99da704; process executed exit 1; never a test PASS or exception approval."}},
-        "reviewed_exact_diagnostics": {"Download https://esm.sh/@supabase/supabase-js@2.45.0":{"max_occurrences":1,"source":"native-250-original-manual-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/denonext/auth-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/denonext/functions-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/node-fetch@2.6.15/denonext/node-fetch.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/denonext/postgrest-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/denonext/realtime-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/denonext/storage-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/denonext/supabase-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/whatwg-url@^5.0.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/node-fetch@^2.6.14?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/SupabaseClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/lib/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/whatwg-url@5.0.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/node-fetch@2.6.15?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/lib/SupabaseAuthClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/GoTrueAdminApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/GoTrueClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/AuthAdminApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/AuthClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/errors.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/locks.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestQueryBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestFilterBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestTransformBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/dist/module/FunctionsClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/dist/module/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/RealtimeClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/RealtimeChannel.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/RealtimePresence.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/tr46@~0.0.3?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/webidl-conversions@^3.0.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/whatwg-url@5.0.0/denonext/whatwg-url.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/StorageClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/lib/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/lib/errors.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/fetch.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/helpers.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/error-codes.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/select-query-parser.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/ws@8.5.13/index.d.mts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/constants.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/serializer.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/timer.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/push.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/phoenix@1.6.6/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/tr46@0.0.3?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/webidl-conversions@3.0.1?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/packages/StorageFileApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/packages/StorageBucketApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/lib/fetch.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/tr46@0.0.3/denonext/tr46.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/webidl-conversions@3.0.1/denonext/webidl-conversions.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/ws@^8.14.2?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/ws@8.23.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/ws@8.23.0/denonext/ws.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/ws@~8.18.2/index.d.mts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/ws@8.18.2/index.d.mts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"}},
+        "reviewed_diagnostic_sources": {"official-46335907688-isolated-raw":{"evidence_stderr_sha256":"486957cea8b2739b953c51b440e96d1667bf7116a828993c82d7ea6a9656da50","evidence_head":"c3bc46546fb1903789980c3b6dc710beb38ce5a3","native_deno_version":"2.5.0","evidence_path":"GitHub Actions artifact 46335907688/isolated-generic.stderr.log","evidence_scope":"Exact observed HTTPS dependency download diagnostic only."},"native-250-original-manual-cold":{"evidence_stderr_sha256":"f972a12c99d834c19ebb07fb94b45aa904fb012ef2fce3402eaebc6cba59d40d","evidence_head":"d2ff212a2308be36a7eb39b311a4ea0fe8e4946e","native_deno_version":"2.5.0","evidence_path":"../review_tea/baseline-native25-generic-trustedca.stderr.log","evidence_scope":"Real checked original manual command and original dependency URL; this historical receipt proves the observed Download line only, not final source PASS."},"native-250-github-45633852697-isolated-cold":{"evidence_stderr_sha256":"7a4768cc6d74abbe5545dc39374485a5c944f6e8f59318f0f1f706a528e1398f","evidence_head":"5527c00d6c4b7c6e5d710fb0591f8479e6cb3fa0","native_deno_version":"2.5.0","evidence_path":"GitHub Actions run 45633852697 attempt 1 job 139280670095 artifact 15032394229 / isolated-generic.stderr.log","evidence_scope":"Exact raw native cold-download diagnostics only. Artifact SHA256 ad9558b6c963357afee626694206abc6b2c4d80c29ea75826ae70a48b99da704; process executed exit 1; never a test PASS or exception approval."}},
+        "reviewed_exact_diagnostics": {"Download https://esm.sh/ws@8.23.1?target=denonext":{"max_occurrences":1,"source":"official-46335907688-isolated-raw"},"Download https://esm.sh/ws@8.23.1/denonext/ws.mjs":{"max_occurrences":1,"source":"official-46335907688-isolated-raw"},"Download https://esm.sh/@supabase/supabase-js@2.45.0":{"max_occurrences":1,"source":"native-250-original-manual-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/denonext/auth-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/denonext/functions-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/node-fetch@2.6.15/denonext/node-fetch.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/denonext/postgrest-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/denonext/realtime-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/denonext/storage-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/denonext/supabase-js.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/whatwg-url@^5.0.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/node-fetch@^2.6.14?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/SupabaseClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/lib/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/whatwg-url@5.0.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/node-fetch@2.6.15?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/supabase-js@2.45.0/dist/module/lib/SupabaseAuthClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/GoTrueAdminApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/GoTrueClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/AuthAdminApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/AuthClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/errors.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/locks.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestQueryBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestFilterBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestTransformBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/PostgrestBuilder.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/dist/module/FunctionsClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/functions-js@2.4.1/dist/module/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/RealtimeClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/RealtimeChannel.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/RealtimePresence.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/tr46@~0.0.3?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/webidl-conversions@^3.0.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/whatwg-url@5.0.0/denonext/whatwg-url.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/StorageClient.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/lib/types.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/lib/errors.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/fetch.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/helpers.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/auth-js@2.64.4/dist/module/lib/error-codes.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/postgrest-js@1.15.8/dist/cjs/select-query-parser.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/ws@8.5.13/index.d.mts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/constants.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/serializer.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/timer.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/realtime-js@2.10.2/dist/module/lib/push.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/phoenix@1.6.6/index.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/tr46@0.0.3?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/webidl-conversions@3.0.1?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/packages/StorageFileApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/packages/StorageBucketApi.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@supabase/storage-js@2.6.0/dist/module/lib/fetch.d.ts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/tr46@0.0.3/denonext/tr46.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/webidl-conversions@3.0.1/denonext/webidl-conversions.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/ws@^8.14.2?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/ws@8.23.0?target=denonext":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/ws@8.23.0/denonext/ws.mjs":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/ws@~8.18.2/index.d.mts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"},"Download https://esm.sh/@types/ws@8.18.2/index.d.mts":{"max_occurrences":1,"source":"native-250-github-45633852697-isolated-cold"}},
         "reviewed_nonfatal_dependency_notices": []
       }
     },
     "isolated-compound": {
-      "inventory_origin": "ACTUAL_FINAL_012b_CHECKED_NATIVE_DENO_2.5.0",
+      "inventory_origin": "OFFICIAL_RUN_46335907688_JOB_141579432801",
       "total": 32,
       "steps": 0,
       "files": {
@@ -15607,11 +15496,11 @@
         "--test",
         "tests/emergency-p0/chain.test.mjs"
       ],
-      "baseline_count": 620,
-      "total": 621,
-      "names_sha256": "90e6e1891e226c0413ef8beee22d4e7b5667c8a0320f1e645c3ea26cc924f89a",
-      "original_handler_sha256": "81f47785c4bc000af00763dface08262a9fe946164e24595051880c7cd47ced7",
-      "registry_sha256": "4d604ff31dbe9ef6c011fc8dda7280242311a0248685e157c3f3b77b0e7c7895"
+      "baseline_count": 659,
+      "total": 659,
+      "names_sha256": "76746ebb3bdb9672e50c11563b8431125cadbbd2b3a5056772040cb3dba3e31d",
+      "original_handler_sha256": "e9414f1b48e51a9c35f413983173b09cb764d2f996d23aaa2cd7aac71064fb54",
+      "registry_sha256": "bd3f5c6f2a4df52d6400952e36aeedb16f437e8c5406fbb1171fd14f0b61dee3"
     },
     "guidance": {
       "args": [
@@ -15638,14 +15527,8 @@
       "prefix": "CTX_KB_RETENTION"
     }
   },
-  "allowed_ci_paths": [
-    ".github/scripts/c3_named_legacy_checker.mjs",
-    ".github/scripts/c3_named_legacy_policy.json",
-    ".github/scripts/c3_director_generic_core_final_gate.mjs",
-    ".github/workflows/task-ai-abc-c3-final-gate.yml",
-    ".github/scripts/c3_unified_production_profile.json",
-    ".github/scripts/c3_unified_production_source_gate.mjs"
-  ],
+  "historical_allowed_ci_paths": [".github/scripts/c3_named_legacy_checker.mjs",".github/scripts/c3_named_legacy_policy.json",".github/scripts/c3_director_generic_core_final_gate.mjs",".github/workflows/task-ai-abc-c3-final-gate.yml",".github/scripts/c3_unified_production_profile.json",".github/scripts/c3_unified_production_source_gate.mjs"],
+  "allowed_ci_paths": [".github/scripts/c3_named_legacy_policy.json",".github/scripts/c3_unified_production_profile.json",".github/scripts/c3_unified_production_source_gate.mjs"],
   "local_review_deno": "2.9.6",
   "approval_requirements": {
     "owner_receipt_sha": "exact independent Owner decision after review",
@@ -15692,13 +15575,8 @@
     "isolated-contextual",
     "isolated-recall"
   ],
-  "final_functional_identity": {
-    "head": "012b1769aaafe7c710f30686d06c9d669178c55c",
-    "tree": "3377ebb7b5ca53a1037897a702ed19af6a9b887a",
-    "parent": "d2ff212a2308be36a7eb39b311a4ea0fe8e4946e",
-    "status": "CONNECTED_GITHUB_API_COMMIT_VERIFIED_LOCAL_SOURCE"
-  },
-  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"e79388cace3d81ed9c523f5f354256bbd9a377bfbf72a1b6fff6fab0fdf77fad",".github/scripts/c3_named_legacy_checker.mjs":"71377bf638aafb5f97925dbad62487b55511e403dd2e39696cd054aab711f42d",".github/scripts/c3_named_legacy_policy.json":"cd9b23a2ef3351b9c6c222ab054719207df3d871be7eb5ccb2a435af5fcf81b2",".github/scripts/c3_unified_production_profile.json":"ffb2a8b12adfe0bb3f6345c199fa9c01e0327e2627c3a81a0d688ca578843f25",".github/scripts/c3_unified_production_source_gate.mjs":"9dcbbfc0a2cd162464b8c52ea4c6e6e4278d5b17aabf4403f5c7c71fcc4b1867",".github/workflows/task-ai-abc-c3-final-gate.yml":"26a02ba4318053e0388d3924dac86059cc26b0500edca20f395a3911f00ce29e"},
+  "final_functional_identity": {"head":"c3bc46546fb1903789980c3b6dc710beb38ce5a3","tree":"5da6360ea77fe4f7d60714ca4ae247abd0c6a61b","parent":"ea72b6b3e0cb2759e52975b8cc51252940b525a5","status":"OFFICIAL_CI_EXACT_FUNCTIONAL_BASE"},
+  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"a7b2bf6f786a6769b74581ccbc3bb81a1c49b079e72e9e171cded84269e9c213",".github/scripts/c3_named_legacy_checker.mjs":"25e5c51bf3b74b6ff50280dd95ae6831b6b8ed1b80ad6a883f68416e664ab4c9",".github/scripts/c3_named_legacy_policy.json":"d7e398354f634df5fb1397832c96930d51837b837f615836decf1f4757f5de4c",".github/scripts/c3_unified_production_profile.json":"bd177337411d612954c5c89c28aa55e25bf712880dd01335239eecd6b33191da",".github/scripts/c3_unified_production_source_gate.mjs":"bb0fac8d3d1dd68738ce7d40c6f0d744d8594c965f472b7fae4bbc0340f1aa5b",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
   "review_payload_locations": {
     ".github/scripts/c3_named_legacy_checker.mjs": "checker.streams.review.mjs",
     ".github/scripts/c3_named_legacy_policy.json": "policy.streams.review.json",
