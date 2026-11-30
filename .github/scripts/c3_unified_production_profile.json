@@ -1818,7 +1818,7 @@
     ".github/scripts/c3_director_generic_core_final_gate.mjs": "a7b2bf6f786a6769b74581ccbc3bb81a1c49b079e72e9e171cded84269e9c213",
     "supabase/functions/_shared/handoff-intent.ts": "4267097cbead511b696cc926110e4b209cade387334a099b6bf4471903e15f7f",
     "supabase/functions/_shared/escalation-live.ts": "7e4e5b1d39ccbcb1cbd03b1636c816836eb5a5435e3a22cc727dadbca1b9277a",
-    "tests/section15/early-r1-native.py": "111a1b857ff2b132c3b84bf41d0c0c364c763537f6fb02c893b1163eb354f067",
+    "tests/section15/early-r1-native.py": "83124a4ff84d21f1ad363a4bf8ddf6e4c3d2319090c724dc7758f8caafc6ceae",
     "sql/c3_r2_clarification_forward_proposed.sql": "8343febc6f46ae3fb0d8d51fa5b85590e65758960a2c49789878ee411a1108e1",
     "sql/c3_r2_clarification_rollback_proposed.sql": "bdaaeee395634df656907741ffb2dcfbdffe8617990061b5f2dcfa47c304a566",
     "tests/section15/r2-clarification-native.py": "c92c0a39e8582308db357888cf92ab0532dfe9062f83eac0f505cc8c435adb8d",

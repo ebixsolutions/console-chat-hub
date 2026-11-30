@@ -168,6 +168,50 @@ try:
  run('UPDATE public.conversation_memory_state SET memory='+literal(rich)+';')
  run(f"UPDATE public.messages SET content='Cancel the earlier purchase; I need recycling collection, not a new unit. Please transfer to a human.' WHERE id='{source}';")
  invoke();c=envelope()['structured_package']['handoff_context'];check('cancellation_and_zero_false_null_prior_facts',c['current_request']['content'].startswith('Cancel') and c['memory_snapshot']['memory']['current_customer_facts']==rich['current_customer_facts'] and not c['current_request']['interpretation_committed']);save('typed-cancellation-summary.json',envelope());pristine()
+ # P1 F2: use the original four sourced journeys and captured native RPCs.
+ # These assertions prove only the native persistence/suppression/retry slice.
+ # No prior reply, committed semantic fact, Agent Take Over or Hosted result
+ # is manufactured. The original compound business oracles remain unchanged.
+ import re
+ observation=json.loads((base/'tests/task1-director/fixtures/task3c-replay/observations-60-plus-7.json').read_text())
+ f2_ids=('RT-05','ED-05','SA-05','WH-02')
+ f2_rows={r['id']:r for r in observation['sourced'] if r['id'] in f2_ids}
+ check('P1_F2_exact_original_case_ids',set(f2_rows)==set(f2_ids))
+ f2_evidence=[]
+ for k,case_id in enumerate(f2_ids,1):
+  row=f2_rows[case_id]
+  turns=[m[0] or m[1] for m in re.findall(r'[①②③④⑤⑥⑦⑧⑨]\s*(?:「([^」]+)」|"([^"]+)")',row['turns'])]
+  check('P1_F2_'+case_id+'_original_turn_count',len(turns)=={'RT-05':2,'ED-05':3,'SA-05':3,'WH-02':2}[case_id])
+  case_conv='fc150001-0000-4000-8000-%012d'%(k*100)
+  msg_ids=['fc150001-0000-4000-8000-%012d'%(k*100+i+1) for i in range(len(turns))]
+  next_id='fc150001-0000-4000-8000-%012d'%(k*100+50)
+  case_source=msg_ids[-1]
+  run(f"INSERT INTO public.conversations(id,company_id,status) VALUES('{case_conv}','{co}','open');")
+  for i,(message_id,utterance) in enumerate(zip(msg_ids,turns)):
+   run(f"INSERT INTO public.messages(id,conversation_id,role,content,created_at) VALUES('{message_id}','{case_conv}','visitor',{string(utterance)},TIMESTAMPTZ '2026-01-01 00:00:00+00'+{i}*INTERVAL '1 second');")
+  rpc=f"SET ROLE service_role;SELECT public.explicit_handoff_tx('{case_conv}','Bounded native handoff','{case_source}');"
+  check('P1_F2_'+case_id+'_actual_handoff',json.loads(run(rpc))['result']=='success')
+  event_where=f"conversation_id='{case_conv}' AND source_message_id='{case_source}'"
+  check('P1_F2_'+case_id+'_one_event',run(f"SELECT count(*) FROM public.handoff_event WHERE {event_where};")=='1')
+  saved=run(f"SELECT ai_summary FROM public.handoff_event WHERE {event_where};")
+  package=json.loads(saved)['structured_package'];context=package['handoff_context']
+  check('P1_F2_'+case_id+'_same_ticket_tenant_source',package['conversation_id']==case_conv and package['company_id']==co and package['generated_from_source_message_id']==case_source)
+  check('P1_F2_'+case_id+'_current_and_prior_source_bound',context['current_request']['source_message_id']==case_source and context['current_request']['content']==turns[-1] and [(p['message_id'],p['role'],p['content']) for p in context['prior_turns']]==[(i,'visitor',v) for i,v in zip(msg_ids[:-1],turns[:-1])])
+  check('P1_F2_'+case_id+'_raw_not_verified_transaction',not context['current_request']['interpretation_committed'] and context['memory_snapshot'] is None)
+  if case_id=='SA-05':
+   check('P1_F2_SA-05_original_quote_labels_preserved',all(v in context['prior_turns'][0]['content'] for v in ('36 個月月費 306','24 個月就 326')) and '合約寫 406' in context['prior_turns'][1]['content'])
+  status=run(f"SELECT status FROM public.conversations WHERE id='{case_conv}' AND company_id='{co}';")
+  check('P1_F2_'+case_id+'_handoff_control_persisted',status in ('pending','transferred','human_needed','human_control'))
+  staff=run(f"SET ROLE authenticated;SET request.jwt.claim.role='authenticated';SET request.jwt.claim.sub='{actor}';SELECT count(*) FROM public.handoff_event WHERE {event_where};")
+  unknown=run(f"SET ROLE authenticated;SET request.jwt.claim.role='authenticated';SET request.jwt.claim.sub='{outsider}';SELECT count(*) FROM public.handoff_event WHERE {event_where};")
+  check('P1_F2_'+case_id+'_actual_rls',staff=='1' and unknown=='0')
+  before_replies=run(f"SELECT count(*) FROM public.messages WHERE conversation_id='{case_conv}' AND role='assistant';")
+  run(f"INSERT INTO public.messages(id,conversation_id,role,content,created_at) VALUES('{next_id}','{case_conv}','visitor','Native post-handoff suppression probe',TIMESTAMPTZ '2026-01-01 00:01:00+00');")
+  suppressed=json.loads(run(f"SET ROLE service_role;SELECT public.commit_ai_reply_tx('{case_conv}','{next_id}','F2 prohibited AI reply',NULL);"))
+  check('P1_F2_'+case_id+'_fresh_visitor_ai_suppressed',suppressed['result']=='human_control' and run(f"SELECT count(*) FROM public.messages WHERE conversation_id='{case_conv}' AND role='assistant';")==before_replies and run(f"SELECT count(*) FROM public.messages WHERE conversation_id='{case_conv}' AND content='F2 prohibited AI reply';")=='0')
+  check('P1_F2_'+case_id+'_retry_idempotent',json.loads(run(rpc))['result']=='already_handled' and run(f"SELECT count(*) FROM public.handoff_event WHERE conversation_id='{case_conv}';")=='1' and run(f"SELECT ai_summary FROM public.handoff_event WHERE {event_where};")==saved and run(f"SELECT count(*) FROM public.messages WHERE conversation_id='{case_conv}' AND role='assistant';")==before_replies)
+  f2_evidence.append(dict(case_id=case_id,scope='NATIVE_RPC_ONLY',conversation_id=case_conv,source_message_id=case_source,summary_sha256=hashlib.sha256(saved.encode()).hexdigest(),status=status,suppression=suppressed['result'],hosted='NOT_RUN',agent_takeover='NOT_RUN',original_compound_assertion='NOT_PROVEN'))
+ save('p1-f2-native-handoff-slices.json',f2_evidence)
  # Forward and exact rollback affect no canonical state or persisted test evidence.
  state=run('SELECT row_to_json(m) FROM public.conversation_memory_state m;');run(rollback)
  check('full_catalog_rollback_parity',catalog_read()==before and run('SELECT row_to_json(m) FROM public.conversation_memory_state m;')==state)
