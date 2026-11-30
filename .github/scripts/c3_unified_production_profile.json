@@ -1753,7 +1753,7 @@
     "tests/task1-director/semantic-customer-recall-scope.test.mjs": "463d0219409324683f6192ff888ff04a69111bc8d7462753843f6f0189263413",
     "supabase/functions/_shared/natural-customer-response.test.ts": "a3d79abf34b45d8eeacbd07c03d713020c76cad882211a32dae31262bc010917",
     "supabase/functions/_shared/pre-send-conversion-supervisor.ts": "1b9babe508442ee17b3c462848edb9687e1c45e548a414bc032df7652b374fa5",
-    "tests/emergency-p0/chain.test.mjs": "e9414f1b48e51a9c35f413983173b09cb764d2f996d23aaa2cd7aac71064fb54",
+    "tests/emergency-p0/chain.test.mjs": "e40dd51cd7edbc07eb504513a605351f8358982d8cfedf00c1f10771c0fe988f",
     "tests/task1-director/p1-observation-runner.mjs": "a71c67e34767bd63074926543ac73818fab999e3a7e35edb3dbc38632e0ff5c9",
     "tests/task1-director/p1-observation-register.mjs": "cf30f29d4f6ab7eb380b9308bb797790db763129020d62f0cd9c67e226ab8d7f",
     "tests/task1-director/fixtures/task3c-replay/observations-60-plus-7.json": "b1b820e5bc8fcda0365d5738d4b973c1193c3c49953c70de93daf24ca158e3ba",

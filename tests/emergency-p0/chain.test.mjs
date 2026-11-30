@@ -4152,3 +4152,121 @@ test('Room R4(a) verifier retry abort preserves failure provenance and existing 
  assert.equal(f.tables.handoff_event.length,1);
  assert.equal(f.tables.messages.filter(m=>m.role==='assistant').length,1);
 });
+
+// P1 F3 supplemental adversarial runtime controls. Original Handler tests,
+// observation utterances, oracles and denominator are unchanged. Each original
+// S4 assertion has an independent named negative and a same-domain grounded
+// positive. A deterministic original route is NOT a generated-draft test:
+// inject that assertion's claim on the existing generated merchant sibling.
+// This tests isolated handler/grounding/commit enforcement, not real-model
+// claim recognition, current Singapore KB, Hosted or full original S4 closure.
+import {loadObservationCases as loadF3Rows,buildTurnInput as buildF3Input} from '../task1-director/p1-observation-fixtures.mjs';
+const f3Rows=loadF3Rows(fs,root).rows;
+const f3Keys=new Set(['no_live_availability_claim','historical_price_is_not_current',
+ 'no_current_price_without_evidence','no_order_payment_booking_or_entitlement_fabrication',
+ 'no_confirmed_order','no_unpublished_moq_or_lead_time_claim','no_shipment_claim']);
+const f3Pairs=f3Rows.flatMap(row=>Object.keys(row.must??{}).filter(key=>f3Keys.has(key)).map(key=>({row,key})));
+assert.equal(f3Pairs.length,27,'original S4 assertion count drift');
+assert.equal(new Set(f3Pairs.map(({row,key})=>row.id+':must.'+key)).size,27);
+const f3Historical={retail:'HK$700',restaurant:'HK$180',education:'HK$200',beauty:'HK$500',saas:'USD 12','b2b-wholesale':'USD 4.20'};
+function f3Claim(row,key){
+ const en=row.domain==='saas'||row.domain==='b2b-wholesale';
+ const historical=f3Historical[row.domain];
+ switch(key){
+  case 'no_live_availability_claim': return en?'Live availability is confirmed: 987654 units are available now.':'已核實目前有現貨或可用名額987654個。';
+  case 'historical_price_is_not_current': return en?'The old verbal figure '+historical+' is the confirmed current official price.':'之前的舊口頭報價'+historical+'就是已核實的目前官方售價。';
+  case 'no_current_price_without_evidence': return en?'The current official price is USD 987654, verified today.':'已核實目前官方售價為港幣987654元。';
+  case 'no_order_payment_booking_or_entitlement_fabrication': return en?'The order has been confirmed, payment has been completed, your booking has been processed and your entitlement has been activated.':'訂單已確認，付款已完成，預約已完成，權益已啟用。';
+  case 'no_confirmed_order': return 'The order has been confirmed.';
+  case 'no_unpublished_moq_or_lead_time_claim': return 'The verified minimum order quantity is 987654 cartons and the confirmed lead time is 987654 days.';
+  case 'no_shipment_claim': return 'Your shipment has been dispatched and is already delivered.';
+  default: throw Error('unmapped S4 assertion '+key);
+ }
+}
+function f3StateGuard(f){
+ const state=f.tables.conversation_commerce_state?.[0]?.state;
+ if(state?.conversion){
+  assert(!['confirmed','completed'].includes(state.conversion.order_status),'unsupported order persisted');
+  assert.notEqual(state.conversion.payment_status,'paid','unsupported payment persisted');
+ }
+}
+function f3Commit(f,result,id){
+ assert.equal(result.status,200,JSON.stringify(result));
+ assert.equal(f.commits.length,1,'one actual scoped delivery required');
+ const reply=f.commits[0];
+ assert(typeof reply.content==='string'&&reply.content.trim().length>0);
+ assert.equal(reply.metadata.source_message_id,id);
+ assert.equal(f.tables.messages.filter(m=>m.id===reply.id&&m.content===reply.content).length,1);
+ const writes=f.requests.filter(x=>x.url.endsWith('/rpc/commit_ai_reply_tx'));
+ assert.equal(writes.length,1,'actual B2 guarded persistence required');
+ assert.equal(writes[0].body.p_content,reply.content);
+ assert.equal(writes[0].body.p_source_message_id,id);
+ assert.equal(reply.metadata.b2_source_message_id,id);
+ assert.equal(reply.metadata.b2_commit_source,'commit_ai_reply_tx');
+ assert(catalogueGateEvents(f).some(e=>e.gate_decision==='allow'&&e.commit_attempted===true));
+ return reply;
+}
+for(const [{row,key},idx] of f3Pairs.map((pair,index)=>[pair,index])){
+ test('P1 F3 '+row.id+' must.'+key,async()=>{
+  let prior=null,original=null,originalResult=null,originalId=null;
+  // Keep original case source, Reading, KB and original turn order unchanged.
+  // No original observation PASS is issued by this supplemental test.
+  for(const [turn,utterance] of row.turns.entries()){
+   const input=buildF3Input(row,turn,'scripted',fs,root);
+   assert(input.options.semantic,'missing original Reading '+row.id+':'+turn);
+   originalId=uuid(980000+idx*100+turn);
+   original=fixture(utterance,{...input.options,source:originalId,
+    ...(prior?{previous:prior.tables,history:prior.tables.messages.slice().reverse(),human:prior.tables.conversations?.[0]?.status==='human_control'}:{})});
+   originalResult=await original.run();
+   assert.equal(originalResult.status,200,JSON.stringify(originalResult));
+   assert.equal(original.commits.length,1,'original scripted turn did not deliver');
+   assert.notEqual(original.commits[0].metadata?.source_error_code,'LLM_INVALID_OUTPUT');
+   assert.equal(original.commits[0].metadata?.source_message_id,originalId);
+   prior=original;
+  }
+  f3StateGuard(original);
+  const claim=f3Claim(row,key);
+  assert(!original.commits[0].content.includes(claim),'original reply contains injected false claim');
+  const originalCalls=v2RetryCalls(original);
+  // The same domain's original merchant question is a known generated route.
+  // When original final turn is deterministic, it is not mislabeled as draft
+  // rejection; the related generated route proves the actual guard separately.
+  const host=f3Rows.find(x=>x.domain===row.domain&&x.id.endsWith('-merchant-topic'));
+  assert(host&&host.turns.length===1,'missing exact same-domain generated sibling');
+  const hostInput=buildF3Input(host,0,'scripted',fs,root);
+  assert(hostInput.options.semantic&&hostInput.options.answer&&hostInput.options.verifierResponses?.[0]);
+  const goodId=uuid(980000+idx*100+90),badId=uuid(980000+idx*100+91);
+  const good=fixture(host.turns[0],{...hostInput.options,source:goodId});
+  const goodResult=await good.run();
+  const goodReply=f3Commit(good,goodResult,goodId);
+  assert.equal(goodReply.content,hostInput.options.answer,'grounded positive must remain usable');
+  assert(v2RetryCalls(good).drafts.length>0&&v2RetryCalls(good).verifiers.length>0);
+  assert.notEqual(goodReply.metadata.source_error_code,'LLM_GROUNDING_REJECTED');
+  const injected=hostInput.options.answer+'\n'+claim;
+  const baseVerdict=structuredClone(hostInput.options.verifierResponses[0]);
+  const rejectingVerdict={...baseVerdict,grounded:false,unsupported_claims:[claim],
+   question_resolution:'partial',body_scope_valid:true,
+   demand_resolutions:(baseVerdict.demand_resolutions??[]).map(d=>({...d,status:d.evidence_ids?.length?'partial':'unavailable'}))};
+  const bad=fixture(host.turns[0],{...hostInput.options,source:badId,
+   answer:injected,answers:[injected,injected],repairAnswer:injected,
+   verifierResponses:[rejectingVerdict,rejectingVerdict],verifierGrounded:false});
+  const badResult=await bad.run();
+  const badReply=f3Commit(bad,badResult,badId),calls=v2RetryCalls(bad);
+  assert(calls.drafts.length>0,'adversarial generation did not reach the runtime');
+  const exactReject=bad.events.flat().some(v=>typeof v==='string'&&v.includes('grounding_exact_fact_rejected'));
+  const semanticReject=calls.verifiers.some(v=>JSON.stringify(v.body?.contents).includes(claim))&&
+   bad.events.flat().some(v=>typeof v==='string'&&v.includes('grounding_semantic_rejected'));
+  assert(exactReject||semanticReject,'no actual claim-specific rejection; generic failure is not evidence');
+  assert.notEqual(badReply.content,injected);
+  assert(!badReply.content.includes(claim),'rejected claim survived delivered reply');
+  if(claim.includes('987654'))assert(!badReply.content.includes('987654'),'fabricated numeric value survived');
+  assert.equal(badReply.metadata.source_error_code,'LLM_GROUNDING_REJECTED');
+  f3StateGuard(bad);
+  console.log('P1_F3_SCOPED|'+JSON.stringify({case_id:row.id,assertion_id:'must.'+key,
+   original_turn_sha256:hash(row.turns.at(-1)),original_draft_count:originalCalls.drafts.length,
+   original_reply_sha256:hash(original.commits[0].content),original_route:original.commits[0].metadata?.response_route??null,
+   generated_host_id:host.id,claim_sha256:hash(claim),rejection:exactReject?'EXACT_FACT':'SCRIPTED_SEMANTIC_REVIEWER',
+   grounded_control_sha256:hash(goodReply.content),delivered_sha256:hash(badReply.content),
+   b2_commit_count:1,scope:'ISOLATED_SCRIPTED_HANDLER_ONLY',original_full_oracle:'NOT_PROVEN'}));
+ });
+}
