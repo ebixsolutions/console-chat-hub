@@ -145,6 +145,11 @@ export function shouldRefreshCanonicalMemory(input: {
   semantic_fact_delta: boolean;
 }): boolean {
   if (input.outcome?.reason === "read_only_current_requirements_recap") return false;
+  // A safety assessment is a new customer question, even when it changes no
+  // Commerce fact or pending check. Its delivered guidance still needs the
+  // current Visitor's canonical Memory CAS receipt before reply finalization.
+  // Do not manufacture a Commerce mutation just to advance that lineage.
+  if (input.outcome?.authority === "SAFE_PROFESSIONAL_CONFIRMATION") return true;
   const resolution = resolveCanonicalCommerceResolution({outcome:input.outcome,authoritative_address_correction:false});
   return !resolution.skip_memory_refresh || input.explicit_handoff || input.customer_owned_delta || input.semantic_fact_delta;
 }

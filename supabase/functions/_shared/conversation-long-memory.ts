@@ -524,7 +524,10 @@ function retainedCustomerFacts(rows: MemoryHistoryRow[], state: ConversationComm
       };
       current.push(currentAddress);
     }
-    const horsepowerFacts = [...text.matchAll(/(?:([^，,。]{1,16}?(?:房|客廳|客厅|型號|型号|model))\s*(?:要|是|係|為|为)?\s*)?(\d+(?:\.\d+)?)\s*匹/gi)].map((m) => `${m[1]?.trim() ? `${m[1].trim()} ` : ""}${m[2]}匹`);
+    // Preserve the customer's literal subject, requested value and declared
+    // unit. No room/model suffix selects an industry or merchant property;
+    // recall still independently checks the exact original Visitor request.
+    const horsepowerFacts = [...text.matchAll(/(?:^|[，,。;；!?！？])\s*([^，,。;；!?！？]{1,60}?)\s*(?:要|需要|想要|指定|要求|預計|期望|希望|need|want|request)\s*(\d+(?:\.\d+)?)\s*匹(?![\d.])/giu)].map((m) => `${m[1].trim()} ${m[2]}匹`);
     if (horsepowerFacts.length) add(current, "horsepower", horsepowerFacts, row);
     if (/(?:品牌)\s*(?:不是|並非|并非|唔係)\s*(?:必須|必须)|(?:品牌不限|不指定品牌|no\s+brand\s+(?:is\s+)?(?:required|mandatory))|(?:[\p{L}\p{N}-]+[、,，]){1,}[\p{L}\p{N}-]+(?:都得|均可|皆可|any\s+(?:is|are)\s+fine)/iu.test(text)) add(current, "brand_required", false, row);
     if (/(?:偏好|希望|prefer).{0,30}(?:送貨|送货|delivery)|(?:送貨|送货|delivery).{0,30}(?:偏好|希望|prefer)/i.test(text)) add(current, "delivery_preference", text, row);

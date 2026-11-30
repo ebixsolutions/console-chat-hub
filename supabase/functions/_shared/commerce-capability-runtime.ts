@@ -109,8 +109,10 @@ function inferKind(text: string, unit: string | null, quantity: number): Commerc
 
 export function inferCommerceCapabilities(text: string, kind: CommerceKind): CommerceCapabilities {
   const t = clean(text).toLowerCase();
-  const requiresInstallation = /(?:安裝|安装|install(?:ation)?|mount(?:ing)?|setup|拆機|拆机)/i.test(t);
-  const requiresSiteCheck = requiresInstallation && /(?:上門|上门|site|onsite|on-site|窗口|窗台|牆|墙|承重|電壓|电压|排水|師傅|师傅|technician|survey)/i.test(t);
+  // A mention (including a negation or a question) is not a customer requirement.
+  // Accepted source-bound semantic entity updates supply these capabilities.
+  const requiresInstallation = false;
+  const requiresSiteCheck = false;
   const requiresBooking = kind === "service" || /(?:預約|预约|appointment|book(?:ing)?|reserve|reservation|時段|时段|slot)/i.test(t);
   const requiresDelivery = /(?:送貨|送货|配送|delivery|deliver|shipping|ship\b|寄送|收貨|收货|delivery address)/i.test(t);
   const requiresQuote = /(?:報價|报价|quotation|quote|幾錢|几钱|多少錢|多少钱|price|fee|收費|收费|MOQ)/i.test(t);

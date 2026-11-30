@@ -121,7 +121,6 @@ import {
 import {
   buildCustomerAdvisoryContext,
   buildCustomerContextAcknowledgement,
-  buildCustomerContextRequirementsResponse,
   classifyConversationTurn,
   classifyHandoffIntent,
   CUSTOMER_CONVERSATION_POLICY,
@@ -6044,10 +6043,8 @@ async function orchestrationGenerateReply(
   ) {
     const acknowledgement =
       _canonicalTurn.reason === "customer_context_requirements_request"
-        ? buildCustomerContextRequirementsResponse(
-          _canonicalTurn.language,
-          _pr5HistoryRows ?? [],
-        )
+        ? renderServicePlanReply(_c3ServicePlan, _c3Recall.reply, _c3RecentServiceMessages) ??
+          renderTargetedServiceQuestion(_c3ServicePlan, _canonicalTurn.language)
         : buildCustomerContextAcknowledgement(_canonicalTurn.language);
     const contextCommit = await commitAiReplyWithControlGate(
       supabaseAdmin,
@@ -7152,7 +7149,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
           visitor_language: _visitorLang,
           expected_tenant_id: _pr5ExpectedTenantId,
           warm_handoff_question: buildMissingFactsQuestion(
-            buildWarmHandoffPackage(_pr5HistoryRows ?? [], "R2"),
+            buildWarmHandoffPackage(_pr5HistoryRows ?? [], "R2", "newest_first"),
             _visitorLang,
           ) ?? undefined,
           rag_match_state: _pr5RagMatchState,
@@ -7369,7 +7366,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
           visitor_language: _visitorLang,
           expected_tenant_id: _pr5ExpectedTenantId,
           warm_handoff_question: buildMissingFactsQuestion(
-            buildWarmHandoffPackage(_pr5HistoryRows ?? [], "R2"),
+            buildWarmHandoffPackage(_pr5HistoryRows ?? [], "R2", "newest_first"),
             _visitorLang,
           ) ?? undefined,
           rag_match_state: _pr5RagMatchState,
@@ -7561,7 +7558,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
           visitor_language: _visitorLang,
           expected_tenant_id: _pr5ExpectedTenantId,
           warm_handoff_question: buildMissingFactsQuestion(
-            buildWarmHandoffPackage(_pr5HistoryRows ?? [], "R2"),
+            buildWarmHandoffPackage(_pr5HistoryRows ?? [], "R2", "newest_first"),
             _visitorLang,
           ) ?? undefined,
           rag_match_state: _pr5RagMatchState,
@@ -7780,6 +7777,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
   const _warmHandoffPackage = buildWarmHandoffPackage(
     _pr5HistoryRows ?? [],
     "R2",
+    "newest_first",
   );
   const _warmHandoffQuestion = buildMissingFactsQuestion(
     _warmHandoffPackage,

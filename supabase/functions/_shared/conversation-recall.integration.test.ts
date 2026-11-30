@@ -1909,11 +1909,35 @@ function turn55SemanticFrame(): CommerceSemanticFrame {
   };
 }
 
+/** Proposed fixture evidence, not a live proof: pair the source IDs already
+ * in the original canonical fixture with its own original Visitor statements.
+ * Retain the original missing-source failure as a separate negative. */
+function turn55StatusEvidence(question: string) {
+  const prior = turn55CommerceState(), target = prior.entities[1];
+  const frame = turn55SemanticFrame();
+  frame.confidence = 0.98;
+  frame.intent = "read customer-owned entity status";
+  frame.requested_facts = ["entity_status"];
+  frame.entities = [{...turn25SemanticFrame().entities[0],
+    entity_ref:target.entity_id,name:"客廳嗰部",model:null,sku:null,quantity:null,unit:null,
+    category_hint:null,confidence:0.98}];
+  frame.referents = [{ref:target.entity_id,source:"persistent_state",confidence:0.98}];
+  frame.demands = [{question,source_quote:question,subject_refs:[target.entity_id],
+    source_type:"general",requested_facts:["entity_status"],constraints:{},customer_correction:false,
+    explicit_negations:[],ambiguity:{is_ambiguous:false,reasons:[],clarification_question:null}}];
+  const history = [
+    {id:target.provenance.source_message_id!,role:"visitor",content:"客廳嗰部暫時唔買住。"},
+    {id:prior.entities[0].provenance.source_message_id!,role:"visitor",content:"改做一部1匹，一部1.5匹。"},
+  ];
+  return {frame,history};
+}
+
 async function executeCommerceFixture(
   previous: ReturnType<typeof turn55CommerceState>,
   text: string,
   source_message_id: string,
   semantic_frame: CommerceSemanticFrame | null = turn55SemanticFrame(),
+  statusHistory?: {id:string;role:string;content:string}[],
 ) {
   let persisted = previous;
   let rpcCalls = 0;
@@ -1921,7 +1945,9 @@ async function executeCommerceFixture(
     from: () => ({
       select: () => ({
         eq: () => ({
-          maybeSingle: async () => ({ data: { revision: 54, state: previous }, error: null }),
+          maybeSingle: async () => ({ data: { revision: 54, state: previous,
+            ...(statusHistory ? {company_id:"3d6e17b5-ec79-4f75-aa7f-eaa824ff8493",
+              conversation_id:"95d4e67f-b896-47a2-bd64-b3f44dcf23f1"} : {}) }, error: null }),
         }),
       }),
     }),
@@ -1937,7 +1963,7 @@ async function executeCommerceFixture(
     source_message_id,
     text,
     language: "zh-TW",
-    history: [
+    history: statusHistory ?? [
       { role: "visitor", content: "改做一部1匹，一部1.5匹。" },
       { role: "visitor", content: "客廳嗰部暫時唔買住。" },
       { role: "visitor", content: "咁我而家實際買幾多部冷氣？" },
@@ -2045,11 +2071,17 @@ Deno.test("C3 read-only current-state query class preserves mutations, ambiguity
   assert(known.outcome?.reason === "read_only_memory_or_current_state_recall_resolved" && known.outcome.reply?.includes("2"), JSON.stringify(known.outcome));
   assert(known.persisted.entities.length === 2, JSON.stringify(known.persisted.entities));
 
+  const statusQuestion = "客廳嗰部而家係咪已取消？";
+  const statusEvidence = turn55StatusEvidence(statusQuestion);
+  const noSource = await executeCommerceFixture(turn55CommerceState(),statusQuestion,
+    "55b00000-0000-4000-8000-000000000002",statusEvidence.frame);
+  assert(noSource.outcome?.reply === null && noSource.rpcCalls === 0, JSON.stringify(noSource.outcome));
   const status = await executeCommerceFixture(
-    turn55CommerceState(),
-    "客廳嗰部而家係咪已取消？",
-    "55b00000-0000-4000-8000-000000000002",
+    turn55CommerceState(), statusQuestion, "55b00000-0000-4000-8000-000000000002",
+    statusEvidence.frame, statusEvidence.history,
   );
+  assert(status.rpcCalls === 0 && JSON.stringify(status.persisted) === JSON.stringify(turn55CommerceState()),
+    "status read changed canonical state");
   assert(status.outcome?.reason === "read_only_memory_or_current_state_recall_resolved", JSON.stringify(status.outcome));
   assert(status.outcome.reply?.includes("cancelled") || status.outcome.reply?.includes("取消"), status.outcome?.reply ?? "missing reply");
   assert(status.persisted.entities.find((entity) => entity.entity_id.endsWith("living_room"))?.status === "cancelled", JSON.stringify(status.persisted));
@@ -2210,12 +2242,15 @@ async function executeTurn25Fixture(
   text: string,
   semantic_frame: CommerceSemanticFrame | null = turn25SemanticFrame(),
   previous = turn55CommerceState(),
+  statusHistory?: {id:string;role:string;content:string}[],
 ) {
   const originalProvenance = structuredClone(previous.entities[0].provenance);
   let persisted = previous;
   let rpcCalls = 0;
   const db: CommerceStateDbClient = {
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { revision: 24, state: previous }, error: null }) }) }) }),
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { revision: 24, state: previous,
+      ...(statusHistory ? {company_id:"3d6e17b5-ec79-4f75-aa7f-eaa824ff8493",
+        conversation_id:"fbfc51ee-32a0-41dc-9ff5-451c5a8bf4e9"} : {}) }, error: null }) }) }) }),
     rpc: async (_name, params) => {
       rpcCalls += 1;
       persisted = params.p_state as typeof previous;
@@ -2229,7 +2264,7 @@ async function executeTurn25Fixture(
     source_message_id: source,
     text,
     language: /[a-z]/i.test(text) && !/[\u3400-\u9fff]/u.test(text) ? "en" : "zh-TW",
-    history: [
+    history: statusHistory ?? [
       { role: "visitor", content: "改做一部1匹，一部1.5匹。" },
       { role: "visitor", content: "客廳嗰部暫時唔買住。" },
       { role: "visitor", content: "咁我而家實際買幾多部冷氣？" },
@@ -2291,7 +2326,14 @@ Deno.test("C3 memory/current-state recall class covers Cantonese, English, statu
     assert(JSON.stringify(result.persisted.entities[0].provenance) === JSON.stringify(result.originalProvenance), `${text}:provenance rebound`);
   }
 
-  const status = await executeTurn25Fixture("你仲記唔記得客廳嗰部係咪取消咗？", null);
+  const statusQuestion = "你仲記唔記得客廳嗰部係咪取消咗？";
+  const statusEvidence = turn55StatusEvidence(statusQuestion);
+  const noSource = await executeTurn25Fixture(statusQuestion,statusEvidence.frame);
+  assert(noSource.outcome?.reply === null && noSource.rpcCalls === 0, JSON.stringify(noSource.outcome));
+  const status = await executeTurn25Fixture(statusQuestion,statusEvidence.frame,
+    turn55CommerceState(),statusEvidence.history);
+  assert(JSON.stringify(status.persisted) === JSON.stringify(turn55CommerceState()),
+    "status recall changed canonical state");
   assert(
     (status.outcome?.reply?.includes("取消") || status.outcome?.reply?.includes("cancelled")) &&
       status.rpcCalls === 0,

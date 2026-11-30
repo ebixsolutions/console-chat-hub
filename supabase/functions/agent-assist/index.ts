@@ -493,7 +493,7 @@ Deno.serve(async (req) => {
           req,
         );
       }
-      const pkg = buildWarmHandoffPackage(history, "takeover");
+      const pkg = buildWarmHandoffPackage(history, "takeover", "newest_first");
       const tenant = await resolveTenantScope(conversationId, {
         userId: agent.user_id,
         allowPreActivation: true,

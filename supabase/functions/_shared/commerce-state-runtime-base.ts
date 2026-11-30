@@ -1083,6 +1083,66 @@ function canonicalQuantityReferent(input: CommerceRuntimeInput,
 // The retired scalar must not become an unrelated entity quantity through the generic fallback.
 const RETIRED_LEGACY_COUNT_RECALL = Symbol("retired_legacy_count_recall");
 
+/** Legacy entity status is a customer-owned, read-only fact. An accepted
+ * Reading must bind an exact named target to the unique original Visitor ID.
+ * Existing source-owned aliases continue through the original authority path.
+ * Internal IDs, categories, missing history and sole-item defaults prove nothing. */
+function sourceBoundLegacyStatusRead(
+  input: CommerceRuntimeInput, state: ConversationCommerceState, revision: number,
+): { kind: "not_applicable" | "unresolved" } | { kind: "resolved"; path: string } {
+  const frame = input.semantic_frame;
+  if (!frame || frame.operation !== "ASK_FACT" ||
+      frame.requested_facts.length !== 1 || frame.requested_facts[0] !== "entity_status")
+    return { kind: "not_applicable" };
+  // Do not add a new history requirement to already source-owned label reads.
+  if (state.entities.some(entity => entity.provenance.source_type === "customer" &&
+      Boolean(entity.provenance.source_message_id) && sourceOwnedSubjectLabels(entity).some(label =>
+      label !== entity.entity_id.toLowerCase() && matchesReferenceLabel(input.text, label))))
+    return { kind: "not_applicable" };
+  const unresolved = { kind: "unresolved" } as const;
+  // A completed status inside a yes/no question is descriptive. Keep the
+  // remaining text intact so a separate requested action still vetoes the read.
+  const actionText = input.text.replace(
+    /((?:係咪|是否|是不是)\s*)(?:(?:已經|已经|已)\s*(?:取消|移除|刪除|删除)|(?:取消|移除|刪除|删除)(?:咗|了))/u,
+    "$1",
+  );
+  if (frame.confidence < 0.90 || frame.ambiguity.is_ambiguous ||
+      frame.customer_correction || frame.additive || frame.explicit_negations.length ||
+      frame.customer_facts?.length || !isReadOnlyCommerceQuestion(actionText, frame) ||
+      !input.company_id || !input.conversation_id || !input.source_message_id ||
+      !Number.isSafeInteger(revision) || revision < 1 || frame.entities.length !== 1) return unresolved;
+  const proposed = frame.entities[0];
+  const name = typeof proposed.name === "string" ? proposed.name.normalize("NFKC").trim() : "";
+  if (!proposed.entity_ref || proposed.confidence < 0.90 || proposed.quantity !== null ||
+      name.length < 2 || name.length > 160 || !matchesReferenceLabel(input.text, name)) return unresolved;
+  const targets = state.entities.filter(entity => entity.entity_id === proposed.entity_ref);
+  if (targets.length !== 1) return unresolved;
+  const target = targets[0], source = target.provenance.source_message_id;
+  if (target.provenance.source_type !== "customer" || !source || source === input.source_message_id ||
+      !safeCustomerDisplayText(name, target.entity_id) || name.toLowerCase() === target.category.toLowerCase() ||
+      sourceOwnedSubjectLabels(target).length ||
+      state.entities.filter(entity => entity.provenance.source_message_id === source).length !== 1) return unresolved;
+  const refMatches = (ref: string) => ref === target.entity_id ||
+    ref.normalize("NFKC").trim().toLowerCase() === name.toLowerCase();
+  if (frame.referents.some(ref => ref.confidence >= 0.72 &&
+      (!["persistent_state", "prior_turn"].includes(ref.source) || !refMatches(ref.ref)))) return unresolved;
+  const demands = frame.demands ?? [];
+  if (demands.length !== 1 || demands[0].ambiguity.is_ambiguous ||
+      demands[0].customer_correction || demands[0].explicit_negations.length ||
+      demands[0].requested_facts.length !== 1 || demands[0].requested_facts[0] !== "entity_status" ||
+      demands[0].source_quote.normalize("NFKC").trim() !== input.text.normalize("NFKC").trim() ||
+      !demands[0].subject_refs.length || !demands[0].subject_refs.every(refMatches)) return unresolved;
+  const rows = (input.history ?? []).filter(row => row.id === source);
+  if (rows.length !== 1 || rows[0].role !== "visitor" || !matchesReferenceLabel(rows[0].content, name))
+    return unresolved;
+  if (state.entities.some(entity => entity !== target &&
+      (sourceOwnedSubjectLabels(entity).some(label => matchesReferenceLabel(input.text, label)) ||
+       (entity.provenance.source_message_id && (input.history ?? []).some(row =>
+         row.id === entity.provenance.source_message_id && row.role === "visitor" &&
+         matchesReferenceLabel(row.content, name)))))) return unresolved;
+  return { kind: "resolved", path: `entities.${state.entities.indexOf(target)}.status` };
+}
+
 function compatibleQuantityStatePath(
   input: CommerceRuntimeInput,
   state: ConversationCommerceState,
@@ -1460,7 +1520,8 @@ function establishesDurableProductResearch(text: string): boolean {
 
 function detectEntityReactivation(text: string): boolean {
   const t = clean(text);
-  if (!t || looksInterrogative(t) || detectCancellation(t) || detectDeferral(t)) {
+  if (!t || looksInterrogative(t) || detectCancellation(t) || detectDeferral(t) ||
+      /["“”「」『』`]|\b(?:not|never|don't|if|unless|might|maybe|perhaps)\b|唔好|不要|如果|假如|可能/iu.test(t)) {
     return false;
   }
   return /(?:恢復|恢复|加返|要返|裝返|装返|都係(?:要|買|买|裝|装)|都要(?:買|买|裝|装)|裝埋|装埋|重新(?:要|加入|安裝|安装)|reactivate|restore|add (?:it|that|the .+?) back|include (?:it|that|the .+?)|go ahead with)/i.test(t);
@@ -1474,8 +1535,63 @@ const SITE_CHECK_PATTERNS: Array<[RegExp, string]> = [
   [/(?:安裝|安装|installation|拆機|拆机|dismantle)/i, "installation_site_check"],
 ];
 
-function detectSiteChecks(text: string): string[] {
-  return SITE_CHECK_PATTERNS.filter(([pattern]) => pattern.test(text)).map(([, key]) => key);
+type SourceBoundCheckChange = { action: "add" | "remove"; check: string };
+
+function sourceBoundSiteCheckChanges(input: CommerceRuntimeInput): SourceBoundCheckChange[] {
+  const frame = input.semantic_frame;
+  if (!frame && looksInterrogative(clean(input.text))) return [];
+  if (frame && (frame.confidence < 0.90 || frame.ambiguity.is_ambiguous ||
+      !["ADD_ITEM", "UPDATE_ITEM", "CANCEL_ITEM", "REMOVE_ITEM"].includes(frame.operation))) return [];
+  const changes: SourceBoundCheckChange[] = [];
+  // Historical field labels remain addressable, but only inside an explicit
+  // current check command. A noun such as installation, a price, a question,
+  // or a separate unchanged clause cannot create/remove a pending check.
+  for (const clause of clean(input.text).split(/[，,。；;!?！？]/u).map(part => part.trim())) {
+    const command = clause.match(/^(新增(?:一項|一项)?|add(?: a)?|取消|cancel|remove)\s*(.+?)(?:檢查|检查|check|inspection)[。.]*$/iu);
+    if (!command) continue;
+    const action = /^(?:取消|cancel|remove)$/iu.test(command[1]) ? "remove" : "add";
+    if (frame && (action === "remove") !==
+        ["CANCEL_ITEM", "REMOVE_ITEM"].includes(frame.operation)) continue;
+    const keys = SITE_CHECK_PATTERNS.filter(([pattern]) => pattern.test(command[2])).map(([, key]) => key);
+    // One source command must identify exactly one existing schema label.
+    if (keys.length === 1) changes.push({ action, check: keys[0] });
+  }
+  if (changes.length || !frame || !["ADD_ITEM", "UPDATE_ITEM"].includes(frame.operation)) return changes;
+  // An unfamiliar service uses the existing Reading capability and literal
+  // demand contract. Preserve its source wording, never invent an appliance
+  // check/category. The proposal must name its own current-turn subject.
+  const demands = (frame.demands ?? []).filter(demand =>
+    !demand.ambiguity.is_ambiguous && !demand.customer_correction &&
+    !demand.explicit_negations.length && demand.source_quote.trim().length > 0 &&
+    clean(input.text).includes(clean(demand.source_quote)) &&
+    demand.requested_facts.includes("site_check"));
+  if (demands.length !== 1) return [];
+  const demand = demands[0];
+  const entities = frame.entities.filter(entity => entity.confidence >= 0.90 &&
+    entity.capabilities.requires_site_check && entity.name.trim().length >= 2 &&
+    matchesReferenceLabel(demand.source_quote, entity.name) &&
+    demand.subject_refs.some(ref => ref === entity.entity_ref || ref === entity.name));
+  return entities.length === 1
+    ? [{ action: "add", check: clean(demand.source_quote) }] : [];
+}
+
+function sourceBoundEntityReactivation(
+  input: CommerceRuntimeInput, state: ConversationCommerceState, entityId: string,
+): boolean {
+  const entity = state.entities.find(candidate => candidate.entity_id === entityId);
+  if (!entity || entity.provenance.source_type !== "customer" ||
+      !entity.provenance.source_message_id ||
+      !sourceOwnedSubjectLabels(entity).some(label => matchesReferenceLabel(input.text, label)) ||
+      !detectEntityReactivation(input.text)) return false;
+  const frame = input.semantic_frame;
+  if (!frame) return true; // existing strictly source-named restoration contract
+  if (frame.confidence < 0.90 || frame.ambiguity.is_ambiguous ||
+      !["ADD_ITEM", "UPDATE_ITEM"].includes(frame.operation) ||
+      frame.explicit_negations.length) return false;
+  return frame.entities.filter(item => item.confidence >= 0.90 &&
+    item.entity_ref === entityId && sourceOwnedSubjectLabels(entity)
+      .some(label => clean(item.name).toLowerCase() === clean(label).toLowerCase() &&
+        matchesReferenceLabel(input.text, item.name))).length === 1;
 }
 
 export function requiresProfessionalSiteCheck(text: string): boolean {
@@ -1671,15 +1787,21 @@ export function extractCommerceCalculationTerms(
 ): { terms: CommerceCalculationTerm[]; currency: string | null } {
   const amounts: number[] = [];
   if (options?.include_historical_state) {
-    const latestHistorical = state.quotes.filter((quote) => quote.quote_type === "customer_reported_historical").at(-1);
+    const latestHistorical = state.quotes.filter((quote) =>
+      quote.quote_type === "customer_reported_historical" &&
+      quote.provenance.source_type === "customer" && quote.provenance.source_message_id).at(-1);
     if (latestHistorical) amounts.push(latestHistorical.amount);
+    let retainedQuoteSeen = false;
     for (const raw of texts) {
-      const text = clean(raw);
-      const costPattern = /(?:安裝|安装|鋁架|铝架|支架|架|拆機|拆机|運費|运费|送貨費|送货费|installation|frame|bracket|delivery\s*fee)\s*(?:費|费|係|是|:|：)?\s*(\d[\d,]*(?:\.\d+)?)/gi;
-      let match: RegExpExecArray | null;
-      while ((match = costPattern.exec(text)) !== null) {
-        const amount = Number(match[1].replaceAll(",", ""));
-        if (Number.isFinite(amount) && amount > 0) amounts.push(amount);
+      // Money needs a written monetary role or unit. An industry/service name
+      // beside a number is not a fee. The retained quote is counted once when
+      // its same literal amount also occurs in the supplied historical text.
+      for (const amount of parseMoneyTerms(clean(raw))) {
+        if (latestHistorical && !retainedQuoteSeen && amount === latestHistorical.amount) {
+          retainedQuoteSeen = true;
+          continue;
+        }
+        amounts.push(amount);
       }
     }
   } else {
@@ -1734,6 +1856,7 @@ export async function loadCommerceState(
   db: CommerceStateDbClient,
   conversation_id: string,
   company_id?: string,
+  requireExactScope = false,
 ): Promise<LoadedCommerceState> {
   const { data, error } = await db.from("conversation_commerce_state").select("company_id, conversation_id, revision, state").eq("conversation_id", conversation_id).maybeSingle();
   if (error) throw new Error("commerce_state_read_failed");
@@ -1744,7 +1867,8 @@ export async function loadCommerceState(
   // The caller already uses the established conversation/RLS read contract.
   // When identity fields are returned, refuse a mismatched snapshot before
   // either a read-only reply or the existing CAS writer can consume it.
-  if ((typeof data.company_id === "string" && company_id && data.company_id !== company_id) ||
+  if ((requireExactScope && (!company_id || data.company_id !== company_id || data.conversation_id !== conversation_id)) ||
+    (typeof data.company_id === "string" && company_id && data.company_id !== company_id) ||
     (typeof data.conversation_id === "string" && data.conversation_id !== conversation_id)) {
     throw new Error("commerce_state_scope_mismatch");
   }
@@ -2069,12 +2193,14 @@ function deriveA3RuntimeEvents(
     }
   }
 
-  const checks = detectSiteChecks(text);
-  if (checks.length) {
-    const nextChecks = detectCancellation(text)
-      ? previous.installation.pending_checks.filter((check) => !checks.includes(check))
-      : [...previous.installation.pending_checks, ...checks];
-    events.push({ type: "SET_PENDING_CHECKS", checks: [...new Set(nextChecks)] });
+  const checkChanges = sourceBoundSiteCheckChanges(input);
+  if (checkChanges.length) {
+    const checks = new Set(previous.installation.pending_checks);
+    for (const change of checkChanges) {
+      if (change.action === "remove") checks.delete(change.check);
+      else checks.add(change.check);
+    }
+    events.push({ type: "SET_PENDING_CHECKS", checks: [...checks] });
   }
   return events;
 }
@@ -2909,6 +3035,12 @@ function reduceSingleTurn(
       return customerHistoricalQuoteProof(input,event.quote);
     // Source words can corroborate, never override the semantic operation.
     if (event.type !== "SET_ENTITY_STATUS") return true;
+    // Frozen lexical reducer only proposes events. The active Reading boundary
+    // belongs here, before any deterministic status proposal can be applied.
+    if (/[?？]/u.test(clean(input.text)) || (input.semantic_frame &&
+        (input.semantic_frame.confidence < 0.72 ||
+         input.semantic_frame.ambiguity.is_ambiguous ||
+         ["ASK_FACT", "ASK_CALCULATION", "NO_STATE_CHANGE"].includes(input.semantic_frame.operation)))) return false;
     if (semanticRejectsLifecycle &&
         (event.status==="cancelled" || event.status==="deferred"))return false;
     if (event.status === "deferred") return detectDeferral(input.text);
@@ -3045,8 +3177,8 @@ function reduceSingleTurn(
       // Changing an active quantity must not revive an unrelated cancelled
       // scope. The existing explicit restoration path still needs one target.
       if (stored && ["cancelled", "deferred", "superseded"].includes(stored.status) &&
-        !(detectEntityReactivation(input.text) && mentioned.length === 1 &&
-          mentioned[0].entity_id === event.entity_id)) return false;
+        !(sourceBoundEntityReactivation(input, previous, event.entity_id) &&
+          mentioned.length === 1 && mentioned[0].entity_id === event.entity_id)) return false;
     }
     if (event.type === "SET_ENTITY_QUANTITY" &&
         !hasSourceBoundQuantityMutation(event, input, previous, hints)) return false;
@@ -4471,6 +4603,7 @@ function resolveContextualTurn(
     semantic_frame: input.semantic_frame, context,
   }) ?? resolveIndustryContextualCandidate({
     text: input.text, history, state, language: input.language,
+    semantic_frame: input.semantic_frame,
   });
   return resolveContextualCustomerUpdate({
     candidate,
@@ -5256,6 +5389,30 @@ export async function runCommerceStateRuntime(
     return { authority: "CONVERSATION_STATE", reply: null,
       revision: contextualBefore.revision, persist_result: "read_only",
       reason: "read_only_current_requirements_recap", route: "commerce_state_answer" };
+  }
+  // Only a pure, accepted entity-status read may use this legacy recovery.
+  // Never let it consume a stripped handoff clause or a mixed request.
+  const sourceStatus = text === originalText
+    ? sourceBoundLegacyStatusRead(input, contextualBefore.state, contextualBefore.revision)
+    : {kind:"not_applicable" as const};
+  if (sourceStatus.kind !== "not_applicable") {
+    if (sourceStatus.kind === "resolved") {
+      // Fresh exact-tenant/ticket readback must attest the same revision and
+      // snapshot; a concurrent mutation or partial identity cannot answer.
+      const fresh = await loadCommerceState(db,input.conversation_id,input.company_id,true);
+      if (fresh.revision === contextualBefore.revision &&
+          JSON.stringify(fresh.state) === JSON.stringify(contextualBefore.state)) {
+        const decision = resolveCommerceAnswerAuthority({question:text,state:fresh.state,
+          requested_state_path:sourceStatus.path,calculation_terms:[],calculation_currency:null,
+          requires_professional_site_check:false});
+        if (decision.authority === "CONVERSATION_STATE" && decision.state_path === sourceStatus.path)
+          return {authority:decision.authority,reply:buildKnownStateAnswer(language,decision.state_path,
+            decision.known_value,fresh.state),state_path:decision.state_path,revision:fresh.revision,
+            persist_result:"read_only",reason:"read_only_memory_or_current_state_recall_resolved",route:"commerce_state_answer"};
+      }
+    }
+    return {authority:"INSUFFICIENT_INFORMATION",reply:null,state_path:null,revision:contextualBefore.revision,
+      persist_result:"read_only",reason:"read_only_memory_or_current_state_recall_unresolved",route:"commerce_state_answer"};
   }
   const sourceMeasurements = sourceAreaFrame(contextualBefore.state, contextualSourceContext(input,contextualBefore.revision),
     recapOriginalText, input.semantic_frame, input.history??[]);

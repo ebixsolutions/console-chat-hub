@@ -274,6 +274,25 @@ export function catalogueVariantClarification(selection:CanonicalGroundingResult
     product_name:o.record.display_name,variants:o.record.variants,reference_authority:o.authority}))};
 }
 
+function unverifiedSuitability(request: string, language: Language): string {
+  // A literal area may be repeated for display. A generic suitability request
+  // does not establish a room, an appliance or an installation requirement.
+  const rawArea = request.match(/\b\d{1,4}\s*(?:平方[呎尺]|[呎尺]|sq\.?\s*ft|square\s*feet)/iu)?.[0] ?? null;
+  if (rawArea) {
+    const area = language === "en" ? rawArea.replace(/平方[呎尺]|[呎尺]/u, " sq ft") : rawArea;
+    return language === "en"
+      ? `The current product information does not establish suitability for the stated ${area}. Verified specifications need to be compared with your intended use.`
+      : language === "zh-CN"
+      ? `现有产品资料未直接列出适用面积，所以不能确认是否符合你提出的${area}要求；需要比较可核实规格和具体用途。`
+      : `現有產品資料未有直接列出適用面積，所以未能確認是否符合你提出嘅${area}要求；需要比較可核實規格同具體用途。`;
+  }
+  return language === "en"
+    ? "The current product information does not establish whether it meets your stated requirements. I cannot confirm suitability without matching verified specifications to those requirements."
+    : language === "zh-CN"
+    ? "现有产品资料未能证明符合你提出的使用要求，所以暂时不能确认是否适合；需要用可核实的规格与相关使用条件作比较。"
+    : "現有產品資料未能證明符合你提出嘅使用要求，所以暫時未能確認是否適合；需要用可核實規格同相關使用條件作比較。";
+}
+
 /** Source-bound Full Content; only verified currentness can produce price proof. */
 export function resolveCanonicalKbDirectAnswer(input: {
   request: string;
@@ -344,11 +363,11 @@ export function resolveCanonicalKbDirectAnswer(input: {
     if (stockRequested && kind !== "stock_unknown") reply += ` ${stockNote}`;
     if (input.customer_context?.model === model && input.customer_context.sunlight === "strong_afternoon_sun" &&
       classifyProductFactualQuery(request)?.facts.includes("suitability")) {
-      reply = language === "en"
-        ? reply.replace("Suitability needs the manufacturer’s applicable area guidance and a site assessment.", "You have already described strong afternoon sun. That cooling load needs to be considered with the manufacturer's applicable room area and a site assessment; horsepower alone cannot guarantee suitability.")
-        : reply.replace(/需要廠方適用面積資料同現場評估。|需要厂方适用面积资料和现场评估。/u, language === "zh-CN"
-          ? "你已说明下午日晒较强；下一步是结合厂方适用面积和现场评估，不能只按匹数保证够用。"
-          : "你已提到下午日照強；下一步係連同廠方適用面積及現場評估，唔會單靠匹數保證夠用。");
+      reply += language === "en"
+        ? " You have already described strong afternoon sun; this condition still needs to be checked against verified product specifications."
+        : language === "zh-CN"
+        ? "你已说明下午日晒较强；仍需用可核实产品规格与这个使用条件作比较。"
+        : "你已提到下午日照強；仍需用可核實產品規格同呢個使用條件作比較。";
     }
     const fields: Array<[string, string | number | null]> = [
       ["model", model],
@@ -489,8 +508,6 @@ export function resolveCanonicalKbDirectAnswer(input: {
     const requestedFacts = new Set(factual.facts);
 
     if (requestedFacts.size > 1) {
-      const rawRoom = request.match(/\b\d{1,4}\s*(?:平方[呎尺]|[呎尺]|sq\.?\s*ft|square\s*feet)/iu)?.[0] ?? null;
-      const room = language === "en" ? rawRoom?.replace(/平方[呎尺]|[呎尺]/u, " sq ft") ?? null : rawRoom;
       const includeProductDetail = requestedFacts.has("features") || requestedFacts.has("model_info");
       const includePrice = requestedFacts.has("price");
       const detailSummary = requestedFacts.has("horsepower") && horsepower
@@ -515,7 +532,7 @@ export function resolveCanonicalKbDirectAnswer(input: {
             : `The current product information does not state a verifiable selling price.`);
         }
         if (requestedFacts.has("suitability")) {
-          parts.push(`The current product information does not directly state a suitable room area, so I cannot confirm whether it is sufficient${room ? ` for ${room}` : " for that room"}. Suitability needs the manufacturer’s applicable area guidance and a site assessment.`);
+          parts.push(unverifiedSuitability(request, language));
         }
       } else if (language === "zh-CN") {
         if (includeProductDetail) {
@@ -529,7 +546,7 @@ export function resolveCanonicalKbDirectAnswer(input: {
         if (includePrice) parts.push(displayPrice
           ? `产品资料售价为 ${displayPrice}。`
           : "现有产品资料未有列出可核实售价。");
-        if (requestedFacts.has("suitability")) parts.push(`现有产品资料未直接列出适用面积，所以不能确认${room ? `${room}房间` : "这个房间"}是否够用；需要厂方适用面积资料和现场评估。`);
+        if (requestedFacts.has("suitability")) parts.push(unverifiedSuitability(request, language));
       } else {
         if (includeProductDetail) {
           parts.push(detailSummary || safeFeatures
@@ -542,7 +559,7 @@ export function resolveCanonicalKbDirectAnswer(input: {
         if (includePrice) parts.push(displayPrice
           ? `產品資料售價為 ${displayPrice}。`
           : "現有產品資料未有列出可核實售價。");
-        if (requestedFacts.has("suitability")) parts.push(`現有產品資料未有直接列出適用面積，所以未能確認${room ? `${room}房` : "呢間房"}夠唔夠用；需要廠方適用面積資料同現場評估。`);
+        if (requestedFacts.has("suitability")) parts.push(unverifiedSuitability(request, language));
       }
       if (!parts.length) return null;
       const kind: CanonicalKbDirectAnswer["kind"] = includePrice && priceFact
@@ -580,13 +597,11 @@ export function resolveCanonicalKbDirectAnswer(input: {
     }
     if (factual.fact === "suitability") {
       if (!summary && language !== "en") return null;
-      const rawRoom = request.match(/\b\d{1,4}\s*(?:平方[呎尺]|[呎尺]|sq\.?\s*ft|square\s*feet)/iu)?.[0] ?? null;
-      const room = language === "en" ? rawRoom?.replace(/平方[呎尺]|[呎尺]/u, " sq ft") ?? null : rawRoom;
       const reply = language === "en"
-        ? `${product}${englishSummary ? ` is listed as a ${englishSummary}` : " has a current product record"}. The current product information does not directly state a suitable room area, so I cannot confirm whether it is sufficient${room ? ` for ${room}` : " for that room"}. Suitability needs the manufacturer’s applicable area guidance and a site assessment.`
+        ? `${product}${englishSummary ? ` is listed as a ${englishSummary}` : " has a current product record"}. ${unverifiedSuitability(request, language)}`
         : language === "zh-CN"
-        ? `${product} 是${summary}。现有产品资料未直接列出适用面积，所以不能确认${room ? `${room}房间` : "这个房间"}是否够用；需要厂方适用面积资料和现场评估。`
-        : `${product} 係${summary}。現有產品資料未有直接列出適用面積，所以未能確認${room ? `${room}房` : "呢間房"}夠唔夠用；需要廠方適用面積資料同現場評估。`;
+        ? `${product} 是${summary}。${unverifiedSuitability(request, language)}`
+        : `${product} 係${summary}。${unverifiedSuitability(request, language)}`;
       return evidence("product_record", reply, selected);
     }
   }

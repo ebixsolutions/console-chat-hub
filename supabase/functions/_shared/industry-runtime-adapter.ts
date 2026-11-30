@@ -11,6 +11,7 @@ export type IndustryLanguage = "zh-TW" | "zh-CN" | "en";
 export const INDUSTRY_AGENT_REGISTRY = Object.freeze({resolve: (_id: string | null | undefined): IndustryProfile | null => null, profiles: (): readonly IndustryProfile[] => []});
 export function resolveIndustryContextualCandidate(input: {
   text: string; history: readonly string[]; state: ConversationCommerceState; language: IndustryLanguage;
+  semantic_frame?: CommerceSemanticFrame | null;
 }): ContextualCandidate | null { return unresolvedScopedQuantityCandidate(input); }
 export function resolveIndustryCustomerJourney(_input: {
   text: string; state: ConversationCommerceState; language: IndustryLanguage;

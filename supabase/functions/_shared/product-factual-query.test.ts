@@ -69,7 +69,7 @@ Deno.test("W9 multi-intent product facts retain every compatible facet", () => {
   assert(selection.ok && answer && citation, "missing_grounded_composite");
   assert(
     answer.reply ===
-      "現行產品資料列出 PANASONIC 樂聲牌 CW-SUL70BA：Inverter LITE變頻式淨冷窗口機；功能：變頻 淨冷。 PANASONIC 樂聲牌 CW-SUL70BA 嘅匹數係 3/4匹。 現有產品資料未有直接列出適用面積，所以未能確認80呎房夠唔夠用；需要廠方適用面積資料同現場評估。",
+      "現行產品資料列出 PANASONIC 樂聲牌 CW-SUL70BA：Inverter LITE變頻式淨冷窗口機；功能：變頻 淨冷。 PANASONIC 樂聲牌 CW-SUL70BA 嘅匹數係 3/4匹。 現有產品資料未有直接列出適用面積，所以未能確認是否符合你提出嘅80呎要求；需要比較可核實規格同具體用途。",
     answer.reply,
   );
   assert(
@@ -417,8 +417,10 @@ for (
     if (id === "P1" || id === "P4") {
       assert(
         !answer.reply.includes("5,680") &&
-          /未有直接列出適用面積|does not directly state a suitable room area/i
-            .test(answer.reply),
+          (id === "P4"
+            ? answer.reply.includes("The current product information does not establish suitability for the stated 80 sq ft.") &&
+              answer.reply.includes("Verified specifications need to be compared with your intended use.")
+            : /未有直接列出適用面積/i.test(answer.reply)),
         `${id}:partial_answer:${answer.reply}`,
       );
       assert(answer.price_fact === undefined, `${id}:unrequested_price_proof`);
@@ -460,8 +462,10 @@ for (
     }
     if (id === "E1" || id === "E5" || id === "E6") {
       assert(
-        /does not directly state a suitable room area|未有直接列出適用面積/u
-          .test(answer.reply) &&
+        (language === "en"
+          ? answer.reply.includes("The current product information does not establish suitability for the stated 80 sq ft.") &&
+            answer.reply.includes("Verified specifications need to be compared with your intended use.")
+          : /未有直接列出適用面積/u.test(answer.reply)) &&
           answer.reply.includes(language === "en" ? "80 sq ft" : "80呎") &&
           !answer.reply.includes("HK$5,680"),
         `${id}:unknown_or_number_changed:${answer.reply}`,

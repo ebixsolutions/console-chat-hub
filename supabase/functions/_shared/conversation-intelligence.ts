@@ -95,6 +95,7 @@ export const NATURAL_CLARIFICATION: Record<"zh-TW" | "zh-CN" | "en", string> = {
   en: "Sure — which part would you like help with, for example delivery, payment, cancellation, or a return/refund?",
 };
 
+/** Historical task4 fixture renderer; live requests use the source-owned service plan. */
 export function buildCustomerContextRequirementsResponse(
   language: SemanticLanguage,
   newestFirstMessages: ConversationHistoryRow[],

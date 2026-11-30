@@ -216,8 +216,20 @@ test('a named inactive scope cannot redirect its quantity to the active aggregat
 });
 test('explicit restoration of the one named room retains its lawful existing path',()=>{
  for(const text of ['客廳那部恢復','客廳那部重新要','客廳嗰部要返']) {
-  const f=cancelledRoomFixture(),s=frame(f,{operation:'NO_STATE_CHANGE',quantity:2,topic:'air_conditioner',facts:[]});s.entities=[];s.customer_correction=false;
-  const after=apply(f,text,s);assert.equal(after.entities[0].quantity,2,text);assert.equal(after.entities[1].status,'tentative',text);
+  const denied=cancelledRoomFixture(),s=frame(denied,{operation:'NO_STATE_CHANGE',quantity:2,topic:'air_conditioner',facts:[]});s.entities=[];s.customer_correction=false;
+  const negative=apply(denied,text,s);
+  assert.equal(negative.entities[0].quantity,2,text);
+  assert.equal(negative.entities[1].status,'cancelled',text);
+  assert.equal(negative.entities[1].provenance.source_message_id,'cancelled-room-source',text);
+  const f=cancelledRoomFixture(),accepted=frame(f,{operation:'UPDATE_ITEM',quantity:2,topic:'air_conditioner',facts:[]});
+  accepted.customer_correction=false;
+  accepted.entities=[{...accepted.entities[0],entity_ref:f.state.entities[1].entity_id,
+    name:'客廳',model:null,quantity:null,unit:null}];
+  // The fixture's aliases already exist as customer-owned labels in its state.
+  f.hints[1].aliases=['客廳那部','客廳'];
+  const after=apply(f,text,accepted);assert.equal(after.entities[0].quantity,2,text);
+  assert.equal(after.entities[1].entity_id,f.state.entities[1].entity_id,text);
+  assert.equal(after.entities[1].status,'tentative',text);
   assert.equal(after.entities[1].provenance.source_message_id,'current-customer-turn',text);
  }
 });

@@ -259,7 +259,25 @@ export interface ContextualCandidate {
 export function unresolvedScopedQuantityCandidate(input: {
   text: string;
   language: "zh-TW" | "zh-CN" | "en";
+  semantic_frame?: CommerceSemanticFrame | null;
 }): ContextualCandidate | null {
+  // A supplied Reading owns the scope semantics. This fallback must not
+  // reclassify its named item or scopes through historical room vocabulary.
+  // Ambiguity can request clarification, but supplies no fact or state event.
+  if (input.semantic_frame) {
+    const frame = input.semantic_frame;
+    if (!frame.ambiguity.is_ambiguous ||
+        !["UPDATE_ITEM", "SET_QUANTITY"].includes(frame.operation)) return null;
+    return { topic: "", topic_source: "semantic", action: "scoped_update",
+      values: [], context_sufficient: false, reply: "",
+      clarification: input.language === "en"
+        ? "Which item do you mean, and what quantity is needed for each named scope?"
+        : input.language === "zh-CN"
+        ? "请确认是哪项产品或服务，以及每个已提及范围所需的数量。"
+        : "請確認係邊項產品或服務，同埋每個已提及範圍需要嘅數量。" };
+  }
+  // Preserve the no-Reading, no-state compatibility guard. It only refuses
+  // to guess a target; these literal terms never select a product or receipt.
   const text = input.text.normalize("NFKC").trim();
   if (!text || /[?？]/u.test(text) ||
     !/(?:各|每|\beach\b|\bper\b)/iu.test(text) ||

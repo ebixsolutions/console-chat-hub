@@ -1453,58 +1453,6 @@ function correctedInactiveEntityLabel(
 interface Candidate extends RecallEvidence {
   rank: number;
 }
-interface ScopedCollectionMember {
-  member_id: string;
-  group: string;
-  value: unknown;
-}
-function scopedCollectionMembers(value: unknown): ScopedCollectionMember[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) => {
-    const row = object(entry);
-    return typeof row?.member_id === "string" &&
-        typeof row.group === "string" && usable(row.value)
-      ? [{
-        member_id: row.member_id,
-        group: row.group,
-        value: row.value,
-      }]
-      : [];
-  });
-}
-function contextualRoomSizeGroup(input: ConversationRecallInput): string | null {
-  for (const text of [input.question, ...(input.recent_questions ?? []).slice(0, 12)]) {
-    if (/(?:客廳|客厅|廳|厅|living\s+room)/i.test(text)) return "living_room";
-    if (/(?:房|房間|房间|room|bedroom)/i.test(text)) return "room";
-  }
-  return null;
-}
-function resolvedRoomSizeCollection(
-  input: ConversationRecallInput,
-  candidates: Candidate[],
-): Candidate | null {
-  const group = contextualRoomSizeGroup(input);
-  if (!group) return null;
-  const collections = candidates.map((candidate) => ({
-    candidate,
-    members: candidate.entity_id === null
-      ? scopedCollectionMembers(candidate.value)
-      : [],
-  })).filter((entry) => entry.members.length > 0);
-  if (collections.length !== 1) return null;
-  const applicable = collections[0].members.filter((member) =>
-    member.group === group
-  );
-  if (applicable.length === 0) return null;
-  return {
-    ...collections[0].candidate,
-    value: applicable.map((member) => ({
-      member_id: member.member_id,
-      value: member.value,
-    })),
-  };
-}
-
 /** Scalar customer-owned fields. These map concepts/keys, not industries or
  * accepted customer sentences. Unknown fields can be selected by the existing
  * semantic requested_facts only when the same key exists in current Memory. */
