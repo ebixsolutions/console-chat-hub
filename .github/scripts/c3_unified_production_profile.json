@@ -1814,7 +1814,7 @@
     "tests/task1-director/phase1-lifecycle-storage-twins.test.ts": "db1882cd9339a96c7ecba2a2c64b6bc7786c5ca1b0c99329f99ad84718a5e7f4",
     "tests/task1-director/phase1-recap-clause-twins.test.ts": "6bb318ac6553f192b6c4547b50184a45f82b2cb546927ad9fbd16b075ea17762",
     ".github/scripts/c3_named_legacy_checker.mjs": "2fbc3af686a0d505b099acd2ca0422a928e703c34cb067e0432befac5e51b30c",
-    ".github/scripts/c3_named_legacy_policy.json": "f46f46d0f5d5aeb20b830d629234757c04ed87e2cf1d9780a18f26d9523bb8d7",
+    ".github/scripts/c3_named_legacy_policy.json": "38d2c8a0b6d04274b772d8ac7482705fb6752c6c0d193f22df459b1844719100",
     ".github/scripts/c3_director_generic_core_final_gate.mjs": "a7b2bf6f786a6769b74581ccbc3bb81a1c49b079e72e9e171cded84269e9c213",
     "supabase/functions/_shared/handoff-intent.ts": "4267097cbead511b696cc926110e4b209cade387334a099b6bf4471903e15f7f",
     "supabase/functions/_shared/escalation-live.ts": "7e4e5b1d39ccbcb1cbd03b1636c816836eb5a5435e3a22cc727dadbca1b9277a",
