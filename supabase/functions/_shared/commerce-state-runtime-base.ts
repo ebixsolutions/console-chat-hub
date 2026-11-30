@@ -4354,6 +4354,28 @@ function sourceBoundTurnReduction(previous: ConversationCommerceState, input: Co
     const receipt=verifiedPairedSiteProposal({state:previous,context:sourceContext,text:input.text,frame,history:input.history});
     return receipt?{state:reduceCommerceState(previous,[{type:"SET_CUSTOMER_CONSTRAINT",key:PAIRED_SITE_KEY,value:receipt}]),rejected:false}:{state:previous,rejected:true};
   }
+  // A pure professional safety question is not a customer state mutation.
+  // Keep the existing response authority/KB routing and all explicit, mixed
+  // source-bound updates. In particular do not let the generic context/hint
+  // reducers turn a single advisory question into a commerce revision.
+  if (frame && ["ASK_FACT", "NO_STATE_CHANGE"].includes(frame.operation) &&
+      frame.confidence >= 0.72 && !frame.ambiguity.is_ambiguous &&
+      !frame.customer_correction && !frame.additive && !frame.customer_facts?.length &&
+      [frame.transaction_state, frame.payment_state, frame.booking_state, frame.fulfillment_state]
+        .every(value => ["none", "unknown"].includes(value)) &&
+      !input.trusted_product_topic_focus &&
+      isReadOnlyCommerceQuestion(input.text, frame) && looksInterrogative(input.text) &&
+      splitCustomerOperationClauses(input.text).length === 1 &&
+      !establishesDurableProductResearch(input.text) &&
+      resolveBoundLifecyclePlan(input, previous).kind === "none" &&
+      frame.entities.every(entity => entity.quantity === null &&
+        Object.keys(entity.attributes).length === 0 && Object.keys(entity.constraints).length === 0) &&
+      (frame.demands ?? []).every(demand => demand.source_type === "general" &&
+        !demand.ambiguity.is_ambiguous && !demand.customer_correction &&
+        Object.keys(demand.constraints).length === 0) &&
+      requiresProfessionalSiteCheck(input.text)) {
+    return { state: previous, rejected: false };
+  }
   const guidance = frame?.operation === "ASK_FACT" && frame.entities.some(item =>
     Object.keys(item.constraints).some(key => dimensionKeyAxis(key)))
     ? resolveContextualTurn(input, previous, sourceContext) : null;
@@ -5272,9 +5294,9 @@ function buildCalculationAnswer(language: CommerceLanguage, calculation: { expre
 function buildProfessionalConfirmationAnswer(language: CommerceLanguage, state: ConversationCommerceState): string {
   const active = state.entities.filter((e) => e.status !== "cancelled" && e.status !== "deferred");
   const known = active.length ? active.map((e) => `${entityLabel(e, language)} ${customerRequestedQuantity(e)===null ? (language==="en"?"quantity unconfirmed":"數量待確認") : "x"+e.quantity}`).join("、") : "";
-  if (language === "en") return `${known ? `I still have your details on record: ${known}. ` : ""}For safety and accuracy, our technician needs to inspect the site in person before we can confirm whether the installation is suitable.`;
-  if (language === "zh-CN") return `${known ? `我们已保留您之前提供的资料：${known}。` : ""}为确保安全和准确，需要师傅上门检查窗口尺寸、承托及安装环境后再确认是否适合安装。`;
-  return `${known ? `我哋已保留您之前提供嘅資料：${known}。` : ""}為確保安全同準確，需要師傅上門檢查窗口尺寸、承托同安裝環境後先可以確認是否適合安裝。`;
+  if (language === "en") return `${known ? `I still have your details on record: ${known}. ` : ""}Installation suitability depends on the actual site conditions and requires an on-site assessment by a qualified professional.`;
+  if (language === "zh-CN") return `${known ? `我们已保留您之前提供的资料：${known}。` : ""}安装是否合适，需视实际现场情况，由专业人员评估后才能确认。`;
+  return `${known ? `我哋已保留您之前提供嘅資料：${known}。` : ""}安裝是否合適，要視乎實際現場情況，需由專業人員評估後才能確認。`;
 }
 
 export function buildCurrentPriceValidityAnswer(language: CommerceLanguage): string {

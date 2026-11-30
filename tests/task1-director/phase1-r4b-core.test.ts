@@ -257,3 +257,56 @@ Deno.test("R4B legacy entity status: exact Visitor ID, literal Reading, same rev
     assert.notEqual(resolveCommerceAnswerAuthority({question:"legacy:living_room status",state:s}).authority,"CONVERSATION_STATE");
   }
 });
+
+Deno.test("P1 F1 professional site-check: five-category three-language valid-Reading parity", async () => {
+  const locales = [
+    { language: "zh-TW", names: ["冷氣機", "梳化", "電視掛牆架", "健身單車", "招牌燈箱"], question: (name: string) => name + " 安裝需唔需要師傅上門？", suffix: "安裝是否合適，要視乎實際現場情況，需由專業人員評估後才能確認。" },
+    { language: "zh-CN", names: ["空调", "沙发", "电视挂墙架", "健身单车", "招牌灯箱"], question: (name: string) => name + " 安装需要师傅上门吗？", suffix: "安装是否合适，需视实际现场情况，由专业人员评估后才能确认。" },
+    { language: "en", names: ["Air conditioner", "Sofa", "TV wall mount", "Exercise bicycle", "Sign lightbox"], question: (name: string) => "Does installation of " + name + " require an on-site technician?", suffix: "Installation suitability depends on the actual site conditions and requires an on-site assessment by a qualified professional." },
+  ] as const;
+  let cells = 0;
+  for (const locale of locales) {
+    let normalized: string | undefined;
+    for (const name of locale.names) {
+      const s = state(name), text = locale.question(name), frame = reading("ASK_FACT", s);
+      frame.language = locale.language;
+      frame.referents = [{ref:s.entities[0].entity_id,source:"persistent_state",confidence:0.99}];
+      frame.requested_facts = ["site_check"];
+      frame.demands = [{question:text,source_quote:text,subject_refs:[s.entities[0].entity_id],
+        source_type:"general",requested_facts:["site_check"],constraints:{},customer_correction:false,
+        explicit_negations:[],ambiguity:{is_ambiguous:false,reasons:[],clarification_question:null}}];
+      const before = JSON.stringify(s);
+      let writes = 0;
+      const db: CommerceStateDbClient = {
+        from: () => ({select: () => ({eq: () => ({maybeSingle: async () => ({
+          data:{company_id:company,conversation_id:conversation,revision:7,state:s},error:null
+        })})})}),
+        rpc: async () => { writes++; throw new Error("professional_confirmation_must_not_write"); },
+      };
+      assert.equal(requiresProfessionalSiteCheck(text), true, text);
+      const result = await runCommerceStateRuntime(db,{...turn(text,frame),language:locale.language,
+        history:[{id:source,role:"visitor",content:name}]});
+      assert.equal(result?.authority,"SAFE_PROFESSIONAL_CONFIRMATION",JSON.stringify(result));
+      assert.equal(result?.revision,7);
+      assert.equal(writes,0);
+      assert.equal(JSON.stringify(s),before);
+      const reply=result?.reply??"";
+      assert.ok(reply.includes(name), "known item prefix lost: "+reply);
+      assert.ok(reply.endsWith(locale.suffix),reply);
+      const generic=reply.split(name).join("[ITEM]");
+      assert.doesNotMatch(generic,/窗口|窗台|承托|墙|牆|window|wall|our technician|我哋師傅|我们的师傅/i);
+      if(normalized===undefined)normalized=generic; else assert.equal(generic,normalized);
+      cells++;
+    }
+  }
+  assert.equal(cells,15);
+});
+
+Deno.test("P1 F1 explicit source-bound site-check command still mutates when professional safety vocabulary is present", () => {
+  const s = state("Acoustic consultation Z9");
+  const text = "Please add a site check for Acoustic consultation Z9 before installation with an on-site technician";
+  assert.equal(requiresProfessionalSiteCheck(text), true);
+  const next = reduceTurn(s, turn(text, checkFrame(s, text)), hints(s));
+  assert.deepEqual(next.installation.pending_checks, [text]);
+  assert.equal(next.entities.length, 1);
+});

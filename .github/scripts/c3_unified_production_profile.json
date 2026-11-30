@@ -1736,7 +1736,7 @@
   "authorized_task3c_d4_no_industry_sha256": {
     "supabase/functions/_shared/conversation-long-memory.test.ts": "5c09c4f0aa601066efeba7ca6667a3d9606856388d4c7671c02c2f806c7a0cf3",
     "supabase/functions/_shared/commerce-state-authority.ts": "d8bee1880e5958c543a14b5618b7056f52c4b76cc8d358089f15373ff6580adc",
-    "supabase/functions/_shared/commerce-state-runtime-base.ts": "31d024e4f7b08593cbb724138881105dbedf7a273056f13cc9619b518c227a79",
+    "supabase/functions/_shared/commerce-state-runtime-base.ts": "57af01cd9476d2e209bd13c150548dcc4ca9099e6da74c521b00619d8a743c73",
     "tests/task1-director/source-chain.test.mjs": "52a98f3a8de4f6e4f84b5095bf94358e801e81bb220d39b1a8873cc69768cad4",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "367d2bae82405f7936861b8d0abf740b787b1c84c7e9e5838308a517db251f5d",
     "supabase/functions/_shared/commerce-semantic-adapter.ts": "e88d1a0832c2e0182984ad09fad9c31b93b2b2488950db227bdc9d8b119cafd1",
@@ -1837,7 +1837,7 @@
     "supabase/functions/_shared/warm-handoff.ts": "c71351424b4f4871414099f57a4ae7565686d8c9af83fcc5b29fc04db021c0e8",
     "tests/edge/r4b-source-owned-routing.test.ts": "856ad9fa1a46646ad73796f591c99abba5b866bf6b9e33d69c1433b34d1e0355",
     "tests/r4b-source-owned/handler-routing.mjs": "69e92f28984f9e1b7354328ef1a4b2a79aedd244ecd855d4c91a39251b3db791",
-    "tests/task1-director/phase1-r4b-core.test.ts": "6b6370b8bc599ac63d2391cc8431316f0645bc3159a5cea72f3da41ae81a221c",
+    "tests/task1-director/phase1-r4b-core.test.ts": "7166ae7de9fc5153bc3ce8a41aa656809d65ad5d1504654f74b72068f68da56d",
     "supabase/functions/_shared/product-factual-query.test.ts": "94807c9ee5c4af7302a3a852337dda88cbbc111135482e163434dee93509f055"
   },
   "authorized_task3c_t06_turn2_source_sha256": {
