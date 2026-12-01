@@ -1036,7 +1036,7 @@ function areaScopeKey(v:string):string{return pairedText(v).toLocaleLowerCase("e
 function areaClauses(v:string,action:"observe"|"correct"):string[]|null {
  const text=pairedText(v);
  if(!text||text.length>600||pairedNonAssertion.test(text)||areaCorrectionCue.test(text)!==(action==="correct"))return null;
- const clauses=text.replace(areaCorrectionCue,"").split(/[,，;；。]/u).map(s=>s.trim()).filter(Boolean);
+ const clauses=text.replace(areaCorrectionCue,"").split(/[,，、;；。]/u).map(s=>s.trim()).filter(Boolean);
  if(action==="correct"&&clauses.length>1&&areaUnchangedCue.test(clauses[clauses.length-1]))clauses.pop();
  return clauses.length>=1&&clauses.length<=8?clauses:null;
 }
@@ -1048,7 +1048,7 @@ const mixedCorrectionCue=/^(?:(?:更正|修正)(?:一下)?\s*[:：]?\s*|correcti
 function mixedAreaClauses(text:string,action:"observe"|"correct"):string[]|null{
  if(!text || text.length>600 || mixedCorrectionCue.test(text)!==(action==="correct"))return null;
  if(/(?:如果|假設|假设|假如|hypothetical|\bif\b|\bunless\b|do not (?:record|save)|不要記錄|不要记录)/iu.test(text))return null;
- const clauses=text.replace(mixedCorrectionCue,"").replace(/\.(?=\s|$)/gu,"。").match(/[^,，;；。?!！？]+[?!！？]?/gu)??[];
+ const clauses=text.replace(mixedCorrectionCue,"").replace(/\.(?=\s|$)/gu,"。").match(/[^,，、;；。?!！？]+[?!！？]?/gu)??[];
  const areas=clauses.map(clause=>clause.trim()).filter(clause=>explicitAreaUnit.test(clause));
  return areas.length && areas.length<=8 && areas.every(clause=>!pairedNonAssertion.test(clause))?areas:null;
 }
@@ -1090,7 +1090,7 @@ export function sourceAreaFrame(state:ConversationCommerceState,c:ContextualSour
  const prior=history.filter(x=>x.id!==c.source_message_id);
  const owner=prior.filter(x=>x.role==="visitor" && isSourceOwnedActiveAdviceGoal(x.content));
  if(owner.length!==1||!owner[0].id)return null;
- const subject=old?.subject_ref??pairedText(owner[0].content.split(/[,，;；。?!？]/u)[0]);
+ const subject=old?.subject_ref??pairedText(owner[0].content.split(/[,，、;；。?!？]/u)[0]);
  if(!subject||!pairedPriorOwnerAllowed(state,subject))return null;
  const scopes:string[]=[],matched=new Set<number>();
  for(const clause of clauses) {
@@ -1113,7 +1113,7 @@ function isScopedAreaAdviceOwner(text:string){
 }
 function unresolvedScopeSource(history:PairedHistory,scope:string,currentId:string){
  const candidates=pairedHistory(history).filter(row=>row.id!==currentId && !pairedNonAssertion.test(row.content) &&
-   pairedText(row.content).split(/[,，;；。]/u).some(part=>{
+   pairedText(row.content).split(/[,，、;；。]/u).some(part=>{
      const clause=part.trim();
      if(!clause.startsWith(scope))return false;
      return /^(?:就)?(?:約|约|about\s+)?[0-9]+(?:\.[0-9]+)?\s*(?:呎|尺|ft|feet|foot)$/iu.test(clause.slice(scope.length).trim());

@@ -155,9 +155,10 @@ export function renderUnverifiedFactualNextStep(
   const wants = (pattern: RegExp) => facts.some(fact => pattern.test(fact));
   // Booking/appointment availability is not physical stock availability.
   // Explicit inventory facts remain independent of reservation time slots.
+  const reservationFact = /booking|reservation|appointment|time[\s_-]*slots?|預約|预约|訂位|订位|訂房|订房/iu;
+  const booking = wants(reservationFact);
   const stock = wants(/stock|inventory|庫存|库存|現貨|现货/iu) ||
-    facts.some(fact => /availab/iu.test(fact) &&
-      !/booking|reservation|appointment|time\s*slots?|預約|预约|訂位|订位|訂房|订房/iu.test(fact));
+    (!booking && facts.some(fact => /availab/iu.test(fact) && !reservationFact.test(fact)));
   const price = wants(/price|pricing|cost|售價|售价|價格|价格|價錢|价钱/iu);
 
   // A model/plan discovery request with a customer-stated numeric requirement
@@ -191,7 +192,7 @@ export function renderUnverifiedFactualNextStep(
     {pattern:/warranty|guarantee|保養|保修|質保|质保/iu,en:"warranty terms",tw:"保養條款",cn:"保修条款"},
     {pattern:/deliver|shipping|dispatch|freight|送貨|送货|配送|運送|运送|物流/iu,en:"delivery terms",tw:"送貨安排",cn:"配送安排"},
     {pattern:/refund|return|退貨|退货|退款|退換|退换/iu,en:"return or refund terms",tw:"退換貨／退款條款",cn:"退换货／退款条款"},
-    {pattern:/booking|reservation|appointment|預約|预约|訂位|订位/iu,en:"booking availability",tw:"預約安排",cn:"预约安排"},
+    {pattern:reservationFact,en:"booking availability",tw:"預約安排",cn:"预约安排"},
     {pattern:/entitlement|membership|benefit|會員權益|会员权益|會籍|会籍/iu,en:"membership entitlement",tw:"會員權益",cn:"会员权益"},
     {pattern:/subscription|renewal|訂閱|订阅|續訂|续订/iu,en:"subscription terms",tw:"訂閱條款",cn:"订阅条款"},
     {pattern:/feature|specification|specs|功能|規格|规格/iu,en:"product or service features",tw:"產品／服務功能",cn:"商品／服务功能"},

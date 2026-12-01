@@ -103,7 +103,9 @@ function detectCorrectedItem(text: string): string | null {
 
 function localizedCurrentItem(item: string, lang: RuntimeLanguage): string {
   const normalized = clean(item).toLowerCase();
-  const airConditioner = /(?:冷氣機|冷气机|空調機|空调机|air[- ]?conditioner|aircon)/i.test(normalized);
+  // Translate only an exact, bare legacy category label. A longer source
+  // label belongs to the customer and may contain the exact model or scope.
+  const airConditioner = /^(?:冷氣機|冷气机|空調機|空调机|air[- ]?conditioner|aircon)$/i.test(normalized);
   if (!airConditioner) return item;
   if (lang === "en") return "air conditioner";
   if (lang === "zh-CN") return "空调机";

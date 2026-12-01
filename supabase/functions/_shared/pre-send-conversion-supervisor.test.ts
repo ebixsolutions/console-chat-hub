@@ -26,6 +26,7 @@ import { classifyConversationTurn } from "./conversation-intelligence.ts";
 import { b2JourneyTransactionBoundary } from "./b2-journey-progress-contract.ts";
 import { deriveTypedCustomerCalculation } from "./conversation-service-runtime.ts";
 import { planConversationService, renderServicePlanReply } from "./conversation-service-planner.ts";
+import { SCOPED_AREA_KEY, readScopedAreaReceipt } from "./contextual-customer-update.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -877,6 +878,56 @@ Deno.test("B2 distinguishes confirmation from delivery and installation completi
     "INSTALLATION_COMPLETION_NOT_CANONICALLY_PROVABLE",
     "installation completion",
   );
+});
+
+Deno.test("P1 ID104 installation confirmation binds the claimed entity", () => {
+  const state = stateFixture();
+  assertEquals(decision("RX-100 installation is confirmed.", state).decision,
+    "allow", "same confirmed model");
+  assertEquals(decision("Other unit ZX-90 installation is confirmed.", state).code,
+    "INSTALLATION_CONFIRMATION_NOT_PROVEN", "unknown model cannot borrow confirmation");
+  assertEquals(decision("MS-200 installation is confirmed.", state).code,
+    "CANCELLED_ENTITY_RESTORATION", "cancelled model is rejected by the earlier cancellation guard");
+  assertEquals(decision("RX-100 installation is confirmed. ZX-90 installation is confirmed.", state).code,
+    "INSTALLATION_CONFIRMATION_NOT_PROVEN", "all confirmation claims must bind");
+  assertEquals(decision("The installation arrangement is confirmed.", state).decision,
+    "allow", "original unqualified positive");
+  assertEquals(decision("RX-100 installation arrangement is confirmed.", state).decision,
+    "allow", "same confirmed model arrangement");
+  for (const claim of ["ZX-90 installation arrangement is confirmed.", "Installation for ZX-90 is confirmed.", "ZX-90 has confirmed installation."]) {
+    assertEquals(decision(claim, state).code,
+      "INSTALLATION_CONFIRMATION_NOT_PROVEN", "alternate syntax must not bypass entity binding");
+  }
+});
+
+Deno.test("P1 ID109 direct current KB price cannot authorize another fee", () => {
+  const proof = {field:"selling_price" as const,value:4680,currency:"HKD" as const,
+    model:"RX-100",document_id:"p1-price-doc",chunk_id:"p1-price-chunk",
+    tenant_id:"p1-test-tenant",company_id:COMPANY_ID,currentness:"current" as const,
+    authority_decision:"USE_CURRENT_KB" as const,request:"What is the price of RX-100?",
+    full_content:"Product model: RX-100\nSelling price: HK$4,680"};
+  const {full_content:_full,request:_request,company_id:_company,...publicFields}=proof;
+  const metadata = {response_route:"canonical_kb_direct_answer",answer_kind:"price",
+    kb_fact_proof:publicFields,
+    reference_authority:{decision:"USE_CURRENT_KB",selected_source_id:proof.document_id,
+      provenance:{currentness:"current",region:"hong_kong",tenant_id:proof.tenant_id}},
+    citation_lineage:{selected_document_id:proof.document_id,authority_decision:"USE_CURRENT_KB",
+      evidence_state:"current",evidence_count:1,evidence_chunk_ids:[proof.chunk_id],
+      current_target:{entity_ids:[proof.model]}},
+    citations:[{document_id:proof.document_id,chunk_id:proof.chunk_id,chunk_type:"full_content",
+      authority_decision:"USE_CURRENT_KB",evidence_state:"current"}]};
+  const evaluate=(draft:string)=>evaluateB2BeforeCommit({proposed_response:draft,
+    persistence_kind:"ai_reply",snapshot:snapshot(createEmptyConversationCommerceState()),
+    metadata,trusted_kb_price_proof:proof});
+  assertEquals(evaluate("The current product record lists RX-100 at HK$4,680. Please confirm the checkout price before purchase.").code,
+    "B2_ALLOW_CURRENT_KB_SELLING_PRICE", "original positive direct contract");
+  assertEquals(evaluate("RX-100 installation fee is HK$4,680.").code,
+    "CURRENT_KB_PRICE_RESPONSE_MISMATCH", "same money is not fee proof");
+  assertEquals(evaluate("ZX-90 current selling price is HK$4,680.").code,
+    "CURRENT_KB_PRICE_RESPONSE_MISMATCH", "wrong model");
+  for (const claim of ["RX-100 current price for 2 units is HK$4,680.", "RX-100 current selling price per hour is HK$4,680.", "RX-100 current selling price for 12 seats is HK$4,680."]) {
+    assertEquals(evaluate(claim).code, "CURRENT_KB_PRICE_RESPONSE_MISMATCH", "quantity or time-based price must not borrow single-item proof");
+  }
 });
 
 Deno.test("B2 requires positive canonical order and payment proof", () => {
@@ -1732,4 +1783,50 @@ Deno.test("W2 G5 English non-current price caveat is not an affirmative quote",(
     "The latest price is USD 79 today; the old fee may not apply.",
     "The current price is USD 79 and support hours are not verified.",
   ])assertEquals(decision(answer,empty).decision,"block","affirmative current price without quote authority must block: "+answer);
+});
+
+Deno.test("P1 ID106 canonical area known-context evaluator and repair retain source scope", () => {
+  for (const label of ["air conditioner AX-12","training kit TR-12","catering box CB-12","software seat SW-12","hotel package HT-12"]) {
+    const state=createEmptyConversationCommerceState();
+    state.entities=[{entity_id:"item",category:label,status:"researching",quantity:2,
+      attributes:{product_name:label},constraints:{},provenance:{source_type:"customer",source_message_id:"owner"}}];
+    const snapshot={company_id:COMPANY_ID,conversation_id:CONVERSATION_ID,source_message_id:"area",
+      source_message_content:"study95平方呎",commerce_state_revision:9,commerce_state_source_message_id:"area",state};
+    const evaluate=(draft="What are your room sizes?",s=snapshot)=>evaluateB2BeforeCommit({
+      proposed_response:draft,persistence_kind:"ai_reply",snapshot:s});
+    assert(evaluate().decision==="allow","unknown area must allow clarification");
+    roomSourceFixture(state,{company_id:COMPANY_ID,conversation_id:CONVERSATION_ID,revision:9},
+      "I want to discuss "+label+".","owner",[["study",95]],"area",undefined,"平方呎",
+      {text:"study95平方呎",rows:["study95平方呎"]});
+    assert(readScopedAreaReceipt(state,{company_id:COMPANY_ID,conversation_id:CONVERSATION_ID,
+      source_message_id:"area",state_revision:9}),"real canonical fixture must validate");
+    const before=JSON.stringify(snapshot),blocked=evaluate();
+    assert(blocked.code==="KNOWN_CONTEXT_RECONFIRMATION","known applicable area cannot be re-asked");
+    assert(blocked.context_request?.binding==="QUALIFIED","source-owned fact must qualify");
+    const repair=b2KnownContextRepair(blocked,snapshot);
+    assert(repair?.field==="customer_constraints."+SCOPED_AREA_KEY && repair.value.includes("95"),"repair consumes the same valid receipt");
+    assert(evaluate("The merchant can discuss your requirements.").decision==="allow","neutral response allowed");
+    for(const bad of [
+      {...snapshot,company_id:"wrong"},
+      {...snapshot,conversation_id:"wrong"},
+      {...snapshot,commerce_state_revision:8},
+      {...snapshot,commerce_state_source_message_id:"stale"},
+      {...snapshot,source_message_content:"unrelated source"},
+    ]) {
+      assert(evaluate(undefined,bad).decision==="allow","invalid scope cannot borrow a known area");
+      assert(b2KnownContextRepair(blocked,bad)===null,"repair must reject changed source/scope");
+    }
+    const tampered=structuredClone(snapshot);
+    (tampered.state.customer_constraints[SCOPED_AREA_KEY] as Record<string,unknown>).source_text="invalid";
+    assert(evaluate(undefined,tampered).decision==="allow","invalid canonical source cannot qualify");
+    assert(b2KnownContextRepair(blocked,tampered)===null,"invalid source cannot reach regeneration");
+    const forged=structuredClone(blocked);
+    if(forged.context_request?.target)forged.context_request.target.value="fabricated";
+    assert(b2KnownContextRepair(forged,snapshot)===null,"model-supplied value cannot replace canonical fact");
+    state.entities.push({entity_id:"other",category:"other",status:"researching",quantity:0,attributes:{product_name:"Other unit ZX-90"},
+      constraints:{},provenance:{source_type:"customer",source_message_id:"other-owner"}});
+    assert(evaluate("What are the room sizes for Other unit ZX-90?").decision==="allow","another object cannot borrow the area");
+    state.entities.pop();
+    assert(JSON.stringify(snapshot)===before,"B2 check and repair are read-only");
+  }
 });

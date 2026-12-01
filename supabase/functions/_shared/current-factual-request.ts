@@ -160,7 +160,8 @@ function currentFacets(question: string): string[] {
   const facts: string[] = [...productFactualFacets(text)];
   const catalogue = catalogueFactRequest(text);
   if ((catalogue?.price || sourceUnitChargeQuestion(text) || sourceOmittedEnglishPriceQuestion(text)) && !facts.includes("price")) facts.push("price");
-  if (STOCK.test(text)) facts.push("stock");
+  const inventoryText = text.replace(/\b(?:booking|reservation|appointment|time[ -]?slot)s?\s+availability\b|\bavailability\s+(?:of|for)\s+(?:bookings?|reservations?|appointments?|time[ -]?slots?)\b/giu, "");
+  if (STOCK.test(inventoryText)) facts.push("stock");
   return unique(facts);
 }
 /** Cheap route hint only; it neither constructs a query nor admits a read. */

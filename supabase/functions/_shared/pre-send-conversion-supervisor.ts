@@ -474,7 +474,7 @@ const DELIVERY_CONFIRMED =
 const DELIVERY_COMPLETED =
   /(?:delivery (?:is |has been )?(?:completed|delivered|fulfilled)|successfully delivered|送貨已完成|送货已完成|已送達|已送达|已經送貨|已经送货|派送完成)/i;
 const INSTALLATION_CONFIRMED =
-  /(?:installation (?:is |has been )?(?:confirmed|arranged|scheduled)|安裝已確認|安装已确认|已安排安裝|已安排安装|安裝安排已確認|安装安排已确认)/i;
+  /(?:installation(?:\s+arrangement)?\s+(?:(?:is|has been)\s+)?(?:confirmed|arranged|scheduled)\b|installation(?:\s+arrangement)?\s+(?:for|of)\s+(?:(?!\b(?:is|are|was|were|has|have|not|never|but|and)\s)[^.!?;。！？；]){1,100}?\s+(?:is|has been)\s+(?:confirmed|arranged|scheduled)\b|(?:has|have)\s+confirmed\s+(?:the\s+)?installation\b|安裝已確認|安装已确认|已安排安裝|已安排安装|安裝安排已確認|安装安排已确认)/i;
 const INSTALLATION_COMPLETED =
   /(?:installation (?:is |has been )?(?:completed|installed|finished|executed)|successfully installed|安裝已完成|安装已完成|已完成安裝|已完成安装|已經安裝|已经安装|安裝完成|安装完成)/i;
 const GENERIC_COMPLETION =
@@ -927,10 +927,30 @@ function validateKbSellingPriceSource(
   return null;
 }
 
+// The direct-price and bound-claim routes share the same field boundary.
+function isKbSellingPriceFieldClause(clause: string): boolean {
+  if (/(?<![\p{L}\p{N}-])(?:[2-9]|[1-9]\d+)\s*(?:(?:units?|items?|pieces?|seats?|licen[cs]es?|rooms?|nights?)(?!\p{L})|部|台|件|個|个|套|份|位|張|张|間|间|晚)|\b(?:hourly|weekly|nightly|per\s+(?:hour|minute|second|night))\b|每(?:小時|小时|分鐘|分钟|秒|晚|週|周)/iu.test(clause)) return false;
+  const canonicalRecord = /\bcurrent product record lists\s+[^.?!]+\s+at\s+HK\$/iu.test(clause);
+  return (/(?:售價|售价|銷售價|销售价|(?:selling|current|latest|today(?:'s)?)\s+price|price\s*(?:is|=|:))/i.test(clause) || canonicalRecord) &&
+    !(/(?:運費|运费|送貨費|送货费|收費|收费|費用|费用|安裝費|安装费|總額|总额|合計|合计|合共|小計|小计|套餐|套裝|套装|折後|折后|折扣|報價|报价|供款|分期|租金|按月|按年|每月|每年|每日|[二兩两三四五六七八九十百幾几數数多]\s*(?:部|台|件|個|个)|shipping|delivery|installation|\bfees?\b|\bcharges?\b|\btotals?\b|\bquotes?\b|quotation|package|bundle|discount|instal+ments?|monthly|annually|daily|rental|per\s+(?:month|year|day|week)|\b(?:two|three|four|five|six|seven|eight|nine|ten|several|multiple|pair|double)\b)/i.test(clause));
+}
+
 function validateKbSellingPriceResponse(proof: B2KbPriceProof, draft: string): B2Decision | null {
   const money = extractMoneyMentions(draft);
   const exactPrice = `HK$${proof.value.toLocaleString("en-US")}`;
-  if (money.length !== 1 || money[0].currency !== "HKD" ||
+  const amountClauses = quoteClauseParts(draft).filter(clause => extractMoneyMentions(clause).length > 0);
+  const amountClause = amountClauses.length === 1 ? amountClauses[0] : "";
+  const amountModels = exactKbModelIds(amountClause);
+  // The canonical record renderer names its one product in the introduction,
+  // followed by a standalone listed-price sentence.
+  const draftModels = exactKbModelIds(draft);
+  const recordPrice = amountModels.length === 0 && draftModels.length === 1 &&
+    draftModels[0] === proof.model && draft.indexOf(proof.model) < draft.indexOf(amountClause) &&
+    [`產品資料售價為 ${exactPrice}`, `产品资料售价为 ${exactPrice}`,
+      `The listed selling price is ${exactPrice}`].includes(amountClause);
+  if (!amountClause || !isKbSellingPriceFieldClause(amountClause) ||
+    (!recordPrice && (amountModels.length !== 1 || amountModels[0] !== proof.model)) ||
+    money.length !== 1 || money[0].currency !== "HKD" ||
     money[0].amount !== proof.value || !draft.includes(exactPrice) ||
     /(?:成本|特價|特价|cost|special\s*price|有現貨|有现货|in stock)/i.test(draft)) {
     return {decision:"block",code:"CURRENT_KB_PRICE_RESPONSE_MISMATCH"};
@@ -970,8 +990,7 @@ function hasVerifiedKbSellingPriceClause(input: B2EvaluationInput, clause: strin
   if (models.length !== 1) return false;
   // Equal amounts do not make a fee, discount, total or formal quote the
   // product's selling-price field. This narrow allowance is field-specific.
-  if (!/(?:售價|售价|銷售價|销售价|(?:selling|current|latest|today(?:'s)?)\s+price|price\s*(?:is|=|:))/i.test(clause) ||
-      /(?:運費|运费|送貨費|送货费|收費|收费|費用|费用|安裝費|安装费|總額|总额|合計|合计|合共|小計|小计|套餐|套裝|套装|折後|折后|折扣|報價|报价|供款|分期|租金|按月|按年|每月|每年|每日|[二兩两三四五六七八九十百幾几數数多]\s*(?:部|台|件|個|个)|shipping|delivery|installation|\bfees?\b|\bcharges?\b|\btotals?\b|\bquotes?\b|quotation|package|bundle|discount|instal+ments?|monthly|annually|daily|rental|per\s+(?:month|year|day|week)|\b(?:two|three|four|five|six|seven|eight|nine|ten|several|multiple|pair|double)\b)/i.test(clause)) return false;
+  if (!isKbSellingPriceFieldClause(clause)) return false;
   return claims.some(claim => {
     if (claim.contract !== "bound-kb-selling-price-v1" || claim.source_message_id !== input.snapshot.source_message_id ||
         claim.proof.model !== models[0] || !usedIds.includes(claim.evidence_id) ||
@@ -1068,11 +1087,34 @@ function evaluateTransactionReality(
   if (DELIVERY_CONFIRMED.test(text) && state.delivery.confirmed !== true) {
     return { decision: "block", code: "DELIVERY_CONFIRMATION_NOT_PROVEN" };
   }
-  if (
-    INSTALLATION_CONFIRMED.test(text) &&
-    !state.installation.items.some((item) => item.status === "confirmed")
-  ) {
-    return { decision: "block", code: "INSTALLATION_CONFIRMATION_NOT_PROVEN" };
+  if (INSTALLATION_CONFIRMED.test(text)) {
+    const confirmed = state.installation.items.filter(item => item.status === "confirmed");
+    const active = state.entities.filter(entity =>
+      !["cancelled", "deferred", "superseded"].includes(entity.status));
+    const clauses = quoteClauseParts(text).filter(clause => INSTALLATION_CONFIRMED.test(clause));
+    const isConfirmedEntity = (id: string) => confirmed.some(item => item.entity_id === id);
+    const isBound = (clause: string): boolean => {
+      const models = exactKbModelIds(clause);
+      if (models.length) {
+        // A confirmed installation for another entity is never evidence for
+        // an explicitly named model. Every explicit model must bind uniquely.
+        return models.every(model => {
+          const matches = active.filter(entity =>
+            exactKbModelIds(String(entity.model ?? "")).includes(model));
+          return matches.length === 1 && isConfirmedEntity(matches[0].entity_id);
+        });
+      }
+      const mentioned = mentionedEntityIds(clause, state);
+      if (mentioned.length) return mentioned.every(id =>
+        active.some(entity => entity.entity_id === id) && isConfirmedEntity(id));
+      // An unqualified statement is only compatible with the original
+      // unqualified confirmation contract, not an unresolved named subject.
+      return /^(?:(?:the\s+)?installation(?:\s+arrangement)?\s+(?:(?:is|has been)\s+)?(?:confirmed|arranged|scheduled)|(?:安裝|安装)已(?:確認|确认)|已安排(?:安裝|安装)|(?:安裝|安装)安排已(?:確認|确认))$/iu.test(clause.trim()) &&
+        confirmed.length > 0;
+    };
+    if (!confirmed.length || !clauses.length || !clauses.every(isBound)) {
+      return { decision: "block", code: "INSTALLATION_CONFIRMATION_NOT_PROVEN" };
+    }
   }
   const orderConfirmationNegated = /(?:未有|沒有|没有|冇|尚未|還未|还未|唔係|不是|not|no).{0,24}(?:已確認|已确认|confirmed)?\s*(?:訂單|订单|order)/i.test(text);
   if (
@@ -1161,10 +1203,30 @@ function fieldMention(text: string, alias: string): boolean {
     !/[a-z0-9]/i.test(text[at - 1] ?? "") && !/[a-z0-9]/i.test(text[at + alias.length] ?? "");
 }
 
+function knownContextFacts(snapshot: B2CanonicalSnapshot): KnownFact[] {
+  const facts = collectKnownCommerceFacts(snapshot.state);
+  if (snapshot.commerce_state_source_message_id !== snapshot.source_message_id) return facts;
+  const area = readScopedAreaReceipt(snapshot.state, {
+    company_id: snapshot.company_id, conversation_id: snapshot.conversation_id,
+    source_message_id: snapshot.source_message_id, state_revision: snapshot.commerce_state_revision,
+  });
+  if (!area || area.owner_kind !== "persistent_state" ||
+      (area.source_message_id === snapshot.source_message_id &&
+        (typeof snapshot.source_message_content !== "string" ||
+          !pairedSiteSourceMatches(snapshot.source_message_content, area.source_text)))) return facts;
+  const labels = aliasesForKey("room_sizes", SCOPED_AREA_PATH);
+  const value = scopedAreaReply(area, "en");
+  facts.push({path: SCOPED_AREA_PATH, value, field_aliases: labels,
+    aliases: [...labels, lower(value)], authority: "CUSTOMER", current: true,
+    entity_id: area.subject_ref,
+    provenance: {source_type: "customer", source_message_id: area.source_message_id}});
+  return facts;
+}
+
 function evaluateKnownContext(text: string, input: B2EvaluationInput): B2Decision | null {
   const snapshot = input.snapshot;
   const state = snapshot.state;
-  const facts = collectKnownCommerceFacts(state).filter(f => f.current && f.authority!=="DEFAULT" && !f.path.split(".").includes("provenance") &&
+  const facts = knownContextFacts(snapshot).filter(f => f.current && f.authority!=="DEFAULT" && !f.path.split(".").includes("provenance") &&
     !isRecallOnlyCountFactPath(state,f.path));
   for (const parsedRequest of customerInformationRequests(text)) {
     const request=parsedRequest.text;
@@ -1222,7 +1284,7 @@ export function b2KnownContextRepair(decision: B2Decision, snapshot: B2Canonical
       r.company_id!==snapshot.company_id || r.conversation_id!==snapshot.conversation_id ||
       r.source_message_id!==snapshot.source_message_id || r.state_source_message_id!==snapshot.source_message_id || r.state_source_message_id!==snapshot.commerce_state_source_message_id ||
       r.revision!==snapshot.commerce_state_revision) return null;
-  const fact=collectKnownCommerceFacts(snapshot.state).find(f=>f.path===r.target!.field);
+  const fact=knownContextFacts(snapshot).find(f=>f.path===r.target!.field);
   if (!fact || !fact.current || fact.value!==r.target.value || fact.authority!==r.target.authority ||
       !sameCanonicalJson(fact.provenance,r.target.provenance)) return null;
   return {company_id:snapshot.company_id,revision:snapshot.commerce_state_revision,

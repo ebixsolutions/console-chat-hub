@@ -393,13 +393,13 @@ function pendingCheckUnknownReply(
   mode: PendingCheckAggregateScope["mode"],
 ): string {
   if (mode === "global") {
-    if (language === "en") return "I can't confirm the current pending technician-check total because no authoritative pending-check state is available yet.";
-    if (language === "zh-CN") return "目前没有可核实的待师傅确认状态，所以暂时无法确认总数。";
-    return "而家未有可核實嘅待師傅確認狀態，所以暫時未能確認總數。";
+    if (language === "en") return "I can't confirm the current pending-check total from the available records.";
+    if (language === "zh-CN") return "目前没有可核实的待确认事项记录，所以暂时无法确认总数。";
+    return "而家未有可核實嘅待確認事項紀錄，所以暫時未能確認總數。";
   }
-  if (language === "en") return "Which product or installation do you mean? I can check its pending technician items without changing them.";
-  if (language === "zh-CN") return "你是指哪件产品或哪项安装？我可以只查看对应的待师傅确认项目，不会更改它们。";
-  return "你係指邊件產品或邊項安裝？我可以只查看對應嘅待師傅確認項目，唔會更改佢哋。";
+  if (language === "en") return "Which product or service do you mean? I can check the recorded pending items without changing them.";
+  if (language === "zh-CN") return "你是指哪件商品或哪项服务？我可以查看对应的待确认事项，不会更改记录。";
+  return "你係指邊件產品或邊項服務？我可以查看對應嘅待確認事項，唔會更改紀錄。";
 }
 
 function resolvePendingCheckAggregateQuery(
@@ -1188,6 +1188,13 @@ function compatibleQuantityStatePath(
       input.text,
     );
   if (!asksQuantity) return null;
+  // A typed request for a different fact (including another count) is not
+  // authority to read the selected entity's purchase quantity.
+  const requestedFacts = input.semantic_frame?.requested_facts ?? [];
+  if (input.semantic_frame?.operation === "ASK_FACT" && requestedFacts.length &&
+      !requestedFacts.some(fact => /(?:^|[_\s])quantity(?:$|[_\s])/iu.test(fact))) {
+    return RETIRED_LEGACY_COUNT_RECALL;
+  }
   if (canonicalQuantity) return `entities.${state.entities.indexOf(canonicalQuantity)}.quantity`;
   const resolved = resolveAttributeQueryCategory(input);
   if (resolved.ambiguous || !resolved.category) return null;
@@ -5775,6 +5782,37 @@ export async function runCommerceStateRuntime(
     };
   }
 
+
+  // A source-bound pure customer-fact recall that reached no compatible
+  // reader above is still read-only. Do not let it reach the reducer/RPC
+  // merely because the older lexical recall vocabulary did not recognize it.
+  const recallFrame = input.semantic_frame;
+  // Older Readings can carry a requested service facet without a demand array.
+  // A single inclusion question with an existing subject supplies no write intent.
+  const serviceInclusionRead = recallFrame?.requested_facts.includes("removal_service") &&
+    !recallFrame.demands?.length && !mixedDimensionStatement && !input.trusted_product_topic_focus &&
+    recallFrame.referents.some(ref => ref.source === "persistent_state" && ref.confidence >= 0.90 &&
+      contextualBefore.state.entities.some(entity => entity.entity_id === ref.ref &&
+        entity.status !== "cancelled" && entity.status !== "deferred")) &&
+    recallFrame.entities.length === 0 && splitCustomerOperationClauses(text).length === 1;
+  if (recallFrame?.operation === "ASK_FACT" && (serviceInclusionRead || recallFrame.intent === "customer_fact_recall") &&
+      recallFrame.confidence >= 0.90 && !recallFrame.ambiguity.is_ambiguous &&
+      !recallFrame.customer_correction && !recallFrame.additive &&
+      !recallFrame.explicit_negations.length && !recallFrame.customer_facts?.length &&
+      recallFrame.requested_facts.length > 0 &&
+      recallFrame.entities.every(entity => !Object.keys(entity.attributes).length &&
+        !Object.keys(entity.constraints).length) &&
+      [recallFrame.transaction_state, recallFrame.payment_state, recallFrame.booking_state,
+        recallFrame.fulfillment_state].every(value => ["none", "unknown"].includes(value)) &&
+      (serviceInclusionRead || (recallFrame.demands ?? []).length > 0) &&
+      (recallFrame.demands ?? []).every(demand => demand.source_type === "general" &&
+        !demand.ambiguity.is_ambiguous && !demand.customer_correction &&
+        !demand.explicit_negations.length &&
+        demand.source_quote.normalize("NFKC").trim() === text.normalize("NFKC").trim())) {
+    return { authority: "INSUFFICIENT_INFORMATION", reply: null, state_path: null,
+      revision: contextualBefore.revision, persist_result: "read_only",
+      reason: "read_only_memory_or_current_state_recall_unresolved", route: "commerce_state_answer" };
+  }
 
   const historyTexts = (input.history ?? []).filter((turn) => turn.role === "visitor" || turn.role === "user" || turn.role === "customer").slice(0, MAX_HISTORY_TURNS).map((turn) => clean(turn.content));
   const conversationTexts = [text, ...historyTexts];
