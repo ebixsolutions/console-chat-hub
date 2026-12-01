@@ -2,7 +2,7 @@ import { PAIRED_SITE_KEY,readPairedSiteReceipt,pairedSiteMemoryValue, SCOPED_ARE
 import type { CustomerRequestDecision } from "./commerce-state-authority.ts";
 import { customerRequestedQuantity } from "./customer-journey-orchestration.ts";
 import { resolveConversationRecall, renderConversationRecall } from "./conversation-recall.ts";
-import { isConversationCommerceState, type ConversationCommerceState } from "./commerce-state-contract.ts";
+import { knownCommerceQuantity, isConversationCommerceState, type ConversationCommerceState } from "./commerce-state-contract.ts";
 import { classifyHandoffIntent } from "./handoff-intent.ts";
 import { classifySocialTurn } from "./natural-customer-response.ts";
 import { customerBusinessText as businessMessageText, isCurrentRequirementsRecap } from "./commerce-state-authority.ts";
@@ -607,7 +607,7 @@ function projectCommerce(
       type: clean(entity.category, 120) || "unknown",
       brand: clean(entity.brand, 120) || null,
       model: clean(entity.model, 120) || null,
-      quantity: Number.isFinite(entity.quantity) ? entity.quantity : null,
+      quantity: knownCommerceQuantity(entity),
       requested_quantity: customerRequestedQuantity(entity),
       status: "active" as const,
       region: clean(entity.attributes?.region, 80) || null,
@@ -894,7 +894,7 @@ export function buildCanonicalConversationMemory(args: {
   const lifecycle = lifecycleResult.items;
   const open = uniqueStrings(lifecycle.filter(item=>item.status === "pending").map(item=>item.text),MAX_OPEN);
   const genericEntities = (args.commerce_state?.entities ?? []).filter(e=>e.entity_id.startsWith("generic:"));
-  const genericGoal = genericEntities.length ? genericEntities.map(e=>`${e.attributes.product_name ?? e.category}: ${e.quantity} ${e.attributes.unit ?? "units"}${["cancelled","deferred"].includes(e.status)?` (${args.commerce_state?.language==="en"?e.status:e.status==="deferred"?"已暫緩":"已取消"})`:""}${e.attributes.requested_date?`, requested date ${e.attributes.requested_date}`:""}`).join("; ") : null;
+  const genericGoal = genericEntities.length ? genericEntities.map(e=>`${e.attributes.product_name ?? e.category}: ${knownCommerceQuantity(e)===null?"quantity not yet provided":`${e.quantity} ${e.attributes.unit ?? ""}`}${["cancelled","deferred"].includes(e.status)?` (${args.commerce_state?.language==="en"?e.status:e.status==="deferred"?"已暫緩":"已取消"})`:""}${e.attributes.requested_date?`, requested date ${e.attributes.requested_date}`:""}`).join("; ") : null;
   const entityGoal = !genericEntities.length && args.commerce_state?.entities.length ? args.commerce_state.entities.map(entity=> {
     const label=industryEntityLabel(entity.entity_id,"en") ?? entity.category.replace(/_/g," ");
     const width=typeof entity.constraints.max_width_mm === "number"?`, maximum width ${entity.constraints.max_width_mm} mm`:"";
@@ -1019,7 +1019,7 @@ export function buildCanonicalConversationMemory(args: {
     .map((fact) => ({ ...fact, key: "superseded_delivery_address" }));
   const requirementFacts: ConversationMemoryFact[] = requirements.current.map(fact => ({ ...fact, authority: "customer" }));
   const canonicalEntityFacts: ConversationMemoryFact[] = (args.commerce_state?.entities ?? []).filter(e=>!['deferred','cancelled'].includes(e.status)).flatMap(e=>[
-    ...(customerRequestedQuantity(e) === null ? [] : [{key:`entity:${e.entity_id}:quantity`,value:e.quantity,authority:"canonical_commerce" as const,entity_id:e.entity_id,source_message_id:e.provenance.source_message_id}]),
+    ...(customerRequestedQuantity(e) === null ? [] : [{key:`entity:${e.entity_id}:quantity`,value:e.quantity,authority:"canonical_commerce" as const,entity_id:e.entity_id,source_message_id:e.quantity_evidence?.source_message_id??e.provenance.source_message_id}]),
     ...(typeof e.attributes.requested_date === "string" ? [{key:`entity:${e.entity_id}:requested_date`,value:e.attributes.requested_date,authority:"customer" as const,entity_id:e.entity_id,source_message_id:e.provenance.source_message_id}] : [])]);
   const currentTopic = sourceBoundFactualGoal || sourceBoundGuidanceGoal || sourceBoundCustomerFactGoal || (!currentSourceText
     ? businessMessageText(prior?.current_topic) || businessMessageText(args.commerce_state?.current_topic) || runtime.current_topic || null

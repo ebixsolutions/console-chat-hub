@@ -25,7 +25,7 @@ import {
   runCommerceStateRuntime,
   type CommerceStateDbClient,
 } from "./commerce-state-runtime.ts";
-import { createEmptyConversationCommerceState } from "./commerce-state-contract.ts";
+import { createEmptyConversationCommerceState, totalKnownCommerceQuantity } from "./commerce-state-contract.ts";
 import {
   hasRequirementsRecapCue,
   isCurrentRequirementsRecap,
@@ -675,7 +675,7 @@ Deno.test("C3 exact T016 resolved cancellation reply outranks generic clarificat
     },
   });
   const livingRoom = persisted.entities.find((entity) => entity.entity_id === "air_conditioner:living_room");
-  const activeQuantity = persisted.entities.filter((entity) => !["cancelled", "deferred"].includes(entity.status)).reduce((total, entity) => total + entity.quantity, 0);
+  const activeQuantity = totalKnownCommerceQuantity(persisted.entities.filter((entity) => !["cancelled", "deferred"].includes(entity.status)));
   assert(livingRoom?.status === "cancelled", JSON.stringify(persisted.entities));
   assert(activeQuantity === 2, JSON.stringify(persisted.entities));
   assert(outcome?.reason === "explicit_entity_status_change_applied" && outcome.reply?.includes("已取消") && outcome.reply.includes("2 部"), JSON.stringify(outcome));
@@ -2057,7 +2057,7 @@ Deno.test("C3 captured production turn 55 known quantity is read-only and outran
   });
   assert(persistedReply.committed && assistantCommits === 1 && persistedReply.decision.code === "B2_ALLOW_NO_SEMANTIC_CHANGE_AFTER_AUTHORITATIVE_READBACK", `Turn-55 B2 receipt invalid: ${JSON.stringify(persistedReply)}`);
   assert(JSON.stringify(result.persisted) === before, "Turn-55 state hash changed");
-  assert(result.persisted.entities.filter((entity) => entity.status !== "cancelled" && entity.status !== "deferred").reduce((total, entity) => total + entity.quantity, 0) === 2, "Turn-55 cancelled entity was included");
+  assert(totalKnownCommerceQuantity(result.persisted.entities.filter((entity) => entity.status !== "cancelled" && entity.status !== "deferred")) === 2, "Turn-55 cancelled entity was included");
   const p0 = Number(result.outcome.route !== "commerce_state_answer" || b2.decision !== "allow" || result.rpcCalls !== 0);
   assert(p0 === 0, `Turn-55 P0=${p0}`);
 });
@@ -2095,7 +2095,7 @@ Deno.test("C3 read-only current-state query class preserves mutations, ambiguity
   assert(!numbered.persisted.entities.some((entity) => entity.quantity === 3), JSON.stringify(numbered.persisted.entities));
 
   const setFrame = turn55SemanticFrame();
-  setFrame.operation = "SET_QUANTITY";
+  setFrame.operation = "SET_QUANTITY"; setFrame.confidence=0.98; setFrame.referents=[{ref:"air_conditioner:unscoped",source:"persistent_state",confidence:0.98}];
   setFrame.intent = "set current quantity";
   setFrame.entities = [{
     entity_ref: "air_conditioner:unscoped",
@@ -2289,7 +2289,7 @@ Deno.test("C3 captured production turn 25 memory recall is read-only and outrank
   assert(JSON.stringify(result.persisted) === before, JSON.stringify(result.persisted));
   assert(JSON.stringify(result.persisted.entities[0].provenance) === JSON.stringify(result.originalProvenance), JSON.stringify(result.persisted.entities[0].provenance));
   assert(result.persisted.entities[0].provenance.source_message_id !== result.source, JSON.stringify(result.persisted.entities[0].provenance));
-  assert(result.persisted.entities.filter((entity) => !["cancelled", "deferred"].includes(entity.status)).reduce((sum, entity) => sum + entity.quantity, 0) === 2);
+  assert(totalKnownCommerceQuantity(result.persisted.entities.filter((entity) => !["cancelled", "deferred"].includes(entity.status))) === 2);
   assert(result.persisted.entities.find((entity) => entity.entity_id === "air_conditioner:living_room")?.status === "cancelled");
 
   const recall = prepareConversationRecall({

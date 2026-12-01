@@ -1,3 +1,4 @@
+import {knownCommerceQuantity} from "./commerce-state-contract.ts";
 import type { CommerceEntity } from "./commerce-state-contract.ts";
 import type { ConversationCommerceState } from "./commerce-state-contract.ts";
 import type { CommerceStateEvent } from "./commerce-state-reducer.ts";
@@ -225,5 +226,5 @@ export function customerJourneyGoalAttribute(): string {
 
 /** Default container counts are not customer-requested machine quantities. */
 export function customerRequestedQuantity(entity: CommerceEntity): number | null {
-  return entity.attributes.quantity_basis === "system_default" ? null : entity.quantity;
+  return entity.attributes.quantity_basis === "system_default" ? null : knownCommerceQuantity(entity);
 }

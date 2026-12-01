@@ -842,7 +842,7 @@ function inferKnownCustomerStatePath(
       (entity) => ["researching", "tentative", "confirmed"].includes(entity.status) &&
         entity.provenance.source_type === "customer" &&
         typeof entity.provenance.source_message_id === "string" && Boolean(entity.provenance.source_message_id.trim()) &&
-        entity.attributes.quantity_basis !== "system_default" && Number.isFinite(entity.quantity) &&
+        entity.attributes.quantity_basis !== "system_default" && typeof entity.quantity === "number" && Number.isFinite(entity.quantity) &&
         (entity.quantity > 0 || entity.quantity === 0 && entity.attributes.quantity_basis === "customer_explicit"),
     );
     if (active.length === 1) {

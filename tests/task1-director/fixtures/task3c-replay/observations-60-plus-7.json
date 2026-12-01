@@ -578,7 +578,7 @@
       },
       "expect": {
         "item": "冷氣",
-        "quantity": 0,
+        "quantity": null,
         "noCustomerExplicit": true,
         "quotes": 0
       }
@@ -607,7 +607,7 @@
       },
       "expect": {
         "item": "冷氣",
-        "quantity": 0,
+        "quantity": null,
         "noCustomerExplicit": true,
         "quotes": 0
       }
@@ -636,7 +636,7 @@
       },
       "expect": {
         "item": "蛋糕",
-        "quantity": 0,
+        "quantity": null,
         "noCustomerExplicit": true,
         "quotes": 0
       }
@@ -657,7 +657,7 @@
       },
       "expect": {
         "item": "英文課程",
-        "quantity": 0,
+        "quantity": null,
         "noCustomerExplicit": true
       }
     },

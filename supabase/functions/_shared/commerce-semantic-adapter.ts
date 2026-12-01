@@ -1,7 +1,12 @@
+import {resolveSourceOwnedSubject} from "./commerce-subject-resolution.ts";
 import type {
+  CommerceEntity,
+  CommerceQuantityEvidence,
+  CommerceQuantityToken,
   CommerceProvenance,
   ConversationCommerceState,
 } from "./commerce-state-contract.ts";
+import {knownCommerceQuantity,literalCommerceQuantityTokens,verifyCommerceQuantityEvidence,commerceQuantityHasExplicitSign,literalCommerceNumberTokens} from "./commerce-state-contract.ts";
 import type {
   CommerceStateEvent,
   CommerceTurnEntityHint,
@@ -11,6 +16,278 @@ import type {
   CommerceSemanticFrame,
 } from "./commerce-semantic-frame.ts";
 import { mergeDecisionContext, type DecisionValue } from "./bounded-decision-context.ts";
+
+export interface ReadingQuantityInput {
+  company_id:string;conversation_id:string;source_message_id:string;text:string;
+  occurred_at?:string|null;semantic_frame?:CommerceSemanticFrame|null;
+  history?:Array<{id?:string|null;role?:string|null;content?:unknown}>;
+}
+export interface ReadingQuantityBinding {
+  proposed:CommerceSemanticEntity;entity_id:string;previous:CommerceEntity|null;
+  token:CommerceQuantityToken|null;quantity:number|null;unit:string|null;
+  evidence:CommerceQuantityEvidence|null;
+}
+export type ReadingQuantityResult={valid:true;bindings:ReadingQuantityBinding[]}|{valid:false;reason:string};
+
+function quantitySubjectLabels(entity:CommerceEntity):string[]{
+  return [...new Set([entity.attributes.product_name,entity.model,entity.attributes.sku,
+    ...(Array.isArray(entity.attributes.customer_subject_aliases)?entity.attributes.customer_subject_aliases:[])]
+    .filter((v):v is string=>typeof v==='string'&&Boolean(v.trim())).map(v=>clean(v).toLowerCase()))];
+}
+function quantityLabelSpans(text:string,label:string):Array<{start:number;end:number}>{
+  const needle=clean(label).toLowerCase(),source=text.normalize('NFKC').toLowerCase();if(!needle)return[];
+  const out:Array<{start:number;end:number}>=[];let at=source.indexOf(needle);
+  while(at>=0){const end=at+needle.length;
+    if(!(/^[A-Za-z0-9]/.test(needle)&&/[A-Za-z0-9]$/.test(source.slice(0,at)))&&
+       !(/[A-Za-z0-9]$/.test(needle)&&/^[A-Za-z0-9]/.test(source.slice(end))))out.push({start:at,end});
+    at=source.indexOf(needle,at+1);
+  }return out;
+}
+export interface ReadingFactToken {
+  value:number;marker:string;start:number;end:number;text:string;
+}
+
+/** Allocate complete, independently supported occurrences. Matching is on
+ * normalized units; offsets and consumed text always refer to the raw source. */
+export function readingFactTokenOwnership(text:string,frame:CommerceSemanticFrame,bindings:ReadingQuantityBinding[]):ReadingFactToken[]|null{
+  const items=bindings.filter(b=>b.token!==null),values=new Set(items.map(b=>Math.abs(b.proposed.quantity!)));
+  const claims:Array<{value:number;unit:string|null}>=[];
+  const norm=(v:string)=>v.normalize("NFKC").trim().toLowerCase();
+  const overlap=(a:{start:number;end:number},b:{start:number;end:number})=>a.start<b.end&&a.end>b.start;
+  const compoundContinuation=(next:string)=>/^(?:\/|-|'|\^)(?=\s*[\p{L}\p{N}\p{M}_])/u.test(next);
+  type NumberToken=ReturnType<typeof literalCommerceNumberTokens>[number];
+  const moneyPrefix=(source:string,token:NumberToken):ReadingFactToken|null=>{
+    const prefix=source.slice(0,token.start).match(/([^\s])\s*$/u);
+    if(!prefix||!/^[\$€£¥]$/u.test(norm(prefix[1])))return null;
+    const start=token.start-prefix[0].length;
+    return{value:token.value,marker:norm(prefix[1]),start,end:token.end,text:source.slice(start,token.end)};
+  };
+  // A scalar "2 adults" or "兩位" supplies its own literal unit. A bare
+  // number, or a sentence with no complete scalar representation, does not.
+  function scalarUnit(value:string,token:NumberToken,tokens:NumberToken[]):string|null{
+    if(tokens.length!==1)return null;
+    const money=moneyPrefix(value,token);
+    if(money&&money.start===0&&money.end===value.trimEnd().length)return money.marker;
+    if(value.slice(0,token.start).trim())return null;
+    const suffix=value.slice(token.end).trim();
+    return suffix&&suffix.length<=64&&/^[\p{L}\p{M}][\p{L}\p{M}\p{N} '/-]*$/u.test(suffix.normalize('NFKC'))?norm(suffix):null;
+  }
+  function walk(value:unknown,unit:string|null=null):void{
+    if(typeof value==='number'&&values.has(Math.abs(value)))claims.push({value,unit});
+    else if(typeof value==='string'){
+      const tokens=literalCommerceNumberTokens(value);
+      for(const t of tokens)if(values.has(Math.abs(t.value)))claims.push({value:t.value,unit:unit??scalarUnit(value,t,tokens)});
+    }else if(Array.isArray(value))value.forEach(v=>walk(v,unit));
+    else if(value&&typeof value==='object'){
+      const object=value as Record<string,unknown>,ownUnit=typeof object.unit==='string'?norm(object.unit):unit;
+      for(const [key,v]of Object.entries(object))if(key!=='unit')walk(v,ownUnit);
+    }
+  }
+  for(const fact of frame.customer_facts??[])walk(fact.value);
+  if(!claims.length)return[];if(claims.length>64)return null;
+  const numbers=literalCommerceNumberTokens(text);
+  const limitFor=(token:NumberToken)=>Math.min(text.length,token.end+256,...numbers.filter(n=>n.start>token.start).map(n=>n.start));
+  function make(token:NumberToken,marker:string,end:number):ReadingFactToken|null{
+    const candidate={value:token.value,marker,start:token.start,end,text:text.slice(token.start,end)};
+    if(numbers.some(other=>other!==token&&overlap(other,candidate)))return null;
+    return candidate;
+  }
+  function typed(token:NumberToken,unit:string):ReadingFactToken|null{
+    if(!unit||unit.length>64)return null;
+    const money=moneyPrefix(text,token);if(money)return money.marker===unit?money:null;
+    const start=token.end+(text.slice(token.end).match(/^\s*/u)?.[0].length??0),limit=limitFor(token);
+    // Increment raw code-point boundaries, never normalized string indices.
+    // This also handles NFKC expansion and combining sequences without
+    // swallowing a later character or a second numeric occurrence.
+    for(let end=start;end<limit;){
+      end+=(text.codePointAt(end)??0)>0xffff?2:1;
+      if(end>limit)break;
+      const written=text.slice(start,end).normalize('NFKC').toLowerCase();
+      if(written!==unit)continue;
+      const next=text.slice(end).normalize('NFKC');
+      const last=Array.from(unit).at(-1)!;
+      const wordUnit=/^[\p{L}\p{N}_]$/u.test(last)&&!/^\p{Script=Han}$/u.test(last);
+      const continuation=/^[\p{L}\p{N}\p{M}_]/u.test(next)&&!/^\p{Script=Han}/u.test(next);
+      if(/^\p{M}/u.test(next)||wordUnit&&continuation||compoundContinuation(next))continue;
+      return make(token,unit,end);
+    }return null;
+  }
+  function bare(token:NumberToken):ReadingFactToken|null{
+    const money=moneyPrefix(text,token);if(money)return money;
+    const start=token.end+(text.slice(token.end).match(/^\s*/u)?.[0].length??0),limit=limitFor(token);
+    const point=(at:number)=>text.slice(at,at+((text.codePointAt(at)??0)>0xffff?2:1));
+    const word=(value:string,first:boolean)=>new RegExp(first?'^(?:(?!\\p{Script=Han})[\\p{L}\\p{M}])+$':'^(?:(?!\\p{Script=Han})[\\p{L}\\p{M}\\p{N}])+$','u').test(value);
+    const first=point(start).normalize('NFKC');let end=start;
+    if(word(first,true)){
+      // Consume the complete normalized alphabetic/alphanumeric marker,
+      // including compatibility glyphs, at raw code-point boundaries.
+      while(end<limit){const raw=point(end);if(!word(raw.normalize('NFKC'),false))break;end+=raw.length;}
+    }else if(/^[\p{Script=Han}\p{M}]+$/u.test(first)){
+      while(end<limit){const raw=point(end);if(!/^[\p{Script=Han}\p{M}]+$/u.test(raw.normalize('NFKC')))break;end+=raw.length;}
+    }else{
+      const suffix=text.slice(start).match(/^([/.:：-])(?=\s*[0-9０-９])/u);
+      if(suffix)end=start+suffix[0].length;
+    }
+    if(end<=start||end>limit)return null;
+    const marker=norm(text.slice(start,end)),next=text.slice(end).normalize('NFKC');
+    if(!marker||marker.length>64)return null;
+    // Do not guess an abbreviated Han unit out of sentence text, or take
+    // an alphabetic prefix from a longer identifier/measurement.
+    if(/\p{Script=Han}/u.test(marker)){
+      if(numbers.some(n=>n.start===end)&&Array.from(marker).length!==1)return null;
+      if(/^[\p{L}\p{M}\p{N}_]/u.test(next)&&!numbers.some(n=>n.start===end))return null;
+    }else if(/^[\p{L}\p{M}\p{N}_]/u.test(next)&&!/^\p{Script=Han}/u.test(next))return null;
+    if(/^\p{M}/u.test(next)||compoundContinuation(next))return null;
+    return make(token,marker,end);
+  }
+
+  const options=claims.map(claim=>numbers.filter(t=>t.value===claim.value).map(t=>claim.unit!==null?typed(t,claim.unit):bare(t))
+    .filter((t):t is ReadingFactToken=>t!==null).filter(t=>!items.some(item=>overlap(t,item.token!)||
+      Math.abs(item.proposed.quantity!)===Math.abs(t.value)&&norm(item.unit!)===t.marker)));
+  if(options.some(o=>!o.length||o.length>32))return null;
+  let solutions=0,attempts=0,owned:ReadingFactToken[]=[];const used:ReadingFactToken[]=[];
+  function allocate(index:number):void{
+    if(solutions>1||++attempts>4096)return;if(index===options.length){solutions++;owned=used.slice();return;}
+    for(const token of options[index])if(!used.some(prior=>overlap(prior,token))){used.push(token);allocate(index+1);used.pop();}
+  }
+  allocate(0);return solutions===1&&attempts<=4096?owned:null;
+}
+
+/** Reading owns the proposed association. Verification binds complete literal
+ * occurrences, distinct subjects and actual prior refs, never clause adjacency
+ * or the relative position of a label and its count. */
+export function bindReadingQuantities(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):ReadingQuantityResult {
+  const f=input.semantic_frame;
+  const reject=(reason:string):ReadingQuantityResult=>({valid:false,reason});
+  if(!f||f.confidence<.72||f.ambiguity.is_ambiguous||!input.company_id||!input.conversation_id||!input.source_message_id||
+    !['ADD_ITEM','SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)||f.explicit_negations.length||
+    (f.demands??[]).some(d=>d.ambiguity.is_ambiguous||d.explicit_negations.length||Object.hasOwn(d,'source_quote')&&(!d.source_quote||!input.text.normalize('NFKC').replace(/\s+/gu,' ').includes(d.source_quote.normalize('NFKC').replace(/\s+/gu,' ')))))return reject('INVALID_OR_UNBOUND_READING');
+  const hints=semanticFrameToEntityHints(f),bindings:ReadingQuantityBinding[]=[];
+  for(const item of f.entities){
+    if(item.confidence<.72||!item.name||!item.entity_ref)return reject('UNATTESTED_SUBJECT');
+    const byRef=state.entities.filter(e=>e.entity_id===item.entity_ref||e.entity_id===hints.find(h=>h.aliases?.includes(item.entity_ref))?.entity_id);
+    const named=state.entities.filter(e=>quantitySubjectLabels(e).includes(clean(item.name).toLowerCase()));
+    if(byRef.length>1||named.length>1||byRef.length&&named.length&&byRef[0].entity_id!==named[0].entity_id)return reject('CONFLICTING_SUBJECT');
+    const old=byRef[0]??named[0]??null;
+    if(old&&!quantitySubjectLabels(old).includes(clean(item.name).toLowerCase()))return reject('WRONG_REFERENT_NAME');
+    const ownSpans=quantityLabelSpans(input.text,item.name);
+    const ref=old&&(f.referents??[]).filter(r=>r.source==='persistent_state'&&r.ref===old.entity_id&&r.confidence>=.72).length===1;
+    if(!ownSpans.length&&!ref)return reject('SUBJECT_NOT_IN_SOURCE_OR_PERSISTED_REFERENT');
+    const others=state.entities.filter(e=>e.entity_id!==old?.entity_id&&quantitySubjectLabels(e).some(l=>quantityLabelSpans(input.text,l).length));
+    if(!ownSpans.length&&ref&&others.length)return reject('REFERENT_CONTRADICTED_BY_SOURCE');
+    if(others.some(e=>quantitySubjectLabels(e).some(l=>l.length>clean(item.name).length&&l.includes(clean(item.name).toLowerCase())&&quantityLabelSpans(input.text,l).length)))return reject('PARTIAL_LABEL_BORROWS_OTHER_SUBJECT');
+    if(old&&(old.provenance.source_type!=='customer'||!old.provenance.source_message_id))return reject('PRIOR_SUBJECT_NOT_CUSTOMER_OWNED');
+    const id=old?.entity_id??hints.find(h=>h.aliases?.includes(item.entity_ref))?.entity_id;
+    if(!id||bindings.some(b=>b.entity_id===id))return reject('DUPLICATE_OR_UNRESOLVED_SUBJECT');
+    const quantity=item.quantity;
+    if(quantity===null){bindings.push({proposed:item,entity_id:id,previous:old,token:null,quantity:null,unit:item.unit,evidence:null});continue;}
+    if(!Number.isSafeInteger(quantity)||Math.abs(quantity)>100000||!item.unit||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
+    const tokens=literalCommerceQuantityTokens(input.text,item.unit).filter(t=>Math.abs(t.value)===Math.abs(quantity));
+    let token=tokens[0];
+    if(tokens.length!==1){
+      const claims=f.entities.filter(e=>e.quantity!==null&&Math.abs(e.quantity)===Math.abs(quantity)&&e.unit===item.unit);
+      if(tokens.length!==claims.length||claims.length<2||claims.some(e=>quantityLabelSpans(input.text,e.name).length!==1))return reject('MISSING_OR_AMBIGUOUS_LITERAL_TOKEN');
+      claims.sort((a,b)=>quantityLabelSpans(input.text,a.name)[0].start-quantityLabelSpans(input.text,b.name)[0].start);
+      token=tokens[claims.indexOf(item)];
+    }
+    if(!token)return reject('MISSING_OR_AMBIGUOUS_LITERAL_TOKEN');if(!f.additive&&(commerceQuantityHasExplicitSign(token.text)||token.value!==quantity)||f.additive&&(commerceQuantityHasExplicitSign(token.text)?token.value!==quantity:token.value<0&&quantity>=0))return reject('SIGNED_TOKEN_CONTRADICTION');
+    if(bindings.some(b=>b.token&&token.start<b.token.end&&token.end>b.token.start))return reject('LITERAL_TOKEN_ALREADY_CLAIMED');
+    let value=quantity,evidence:CommerceQuantityEvidence={version:1,kind:'literal',company_id:input.company_id,conversation_id:input.conversation_id,entity_id:id,source_message_id:input.source_message_id,state_revision:revision+1,value,unit:token.unit,token:{text:token.text,start:token.start,end:token.end,value:token.value}};
+    if(f.additive){
+      if(!old||!ref||old.attributes.unit!==token.unit||knownCommerceQuantity(old)===null||!old.quantity_evidence)return reject('DELTA_BASE_NOT_ATTESTED');
+      const rows=(input.history??[]).filter(r=>['visitor','customer','user'].includes(r.role??'')&&typeof r.id==='string'&&typeof r.content==='string').map(r=>({id:r.id!,content:r.content as string}));
+      if(!verifyCommerceQuantityEvidence(old,{...input,revision},rows))return reject('DELTA_BASE_SOURCE_OR_REVISION_INVALID');
+      value=old.quantity!+quantity;if(!Number.isSafeInteger(value)||value<0||value>100000||quantity===0)return reject('DELTA_OUT_OF_BOUNDS');
+      evidence={...evidence,kind:'derived',value,delta:quantity,base:{value:old.quantity!,state_revision:revision,evidence:structuredClone(old.quantity_evidence)}};
+    }
+    bindings.push({proposed:item,entity_id:id,previous:old,token,quantity:value,unit:token.unit,evidence});
+  }
+  if(readingFactTokenOwnership(input.text,f,bindings)===null)return reject('UNPROVEN_OR_OVERLAPPING_CUSTOMER_FACT_TOKEN');
+  const selected=new Set(bindings.map(b=>b.entity_id));
+  if(f.referents.some(r=>r.source==='persistent_state'&&(r.confidence<.72||!selected.has(r.ref))))return reject('FOREIGN_OR_WEAK_REFERENT');
+  // Two distinct current labels and distinct literal occurrences must agree
+  // in their source ordering, in either count-before-label or label-before-
+  // count text. A crossed Reading cannot borrow a different item's token.
+  const current=bindings.filter(b=>b.token&&quantityLabelSpans(input.text,b.proposed.name).length===1);
+  if(current.length>1){const labels=current.slice().sort((a,b)=>quantityLabelSpans(input.text,a.proposed.name)[0].start-quantityLabelSpans(input.text,b.proposed.name)[0].start),tokens=current.slice().sort((a,b)=>a.token!.start-b.token!.start);if(labels.some((b,i)=>b.entity_id!==tokens[i].entity_id))return reject('CROSSED_SUBJECT_TOKEN_BINDING');}
+  return{valid:true,bindings};
+}
+
+export function readingQuantityStateEvents(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):
+  {kind:'handled';events:CommerceStateEvent[];bindings:ReadingQuantityBinding[]}|{kind:'rejected';reason:string}|null {
+  const f=input.semantic_frame;
+  if(!f||!f.demands?.length||!['ADD_ITEM','SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)||!f.entities.length)return null;
+  // Other typed requirement/dimension consumers retain their existing proof
+  // boundary. This quantity path cannot independently admit nested facts.
+  if(f.entities.some(e=>Object.keys(e.constraints).length||Object.entries(persistedSemanticAttributes(e)).some(([,v])=>
+    typeof v!=='string'||!input.text.normalize('NFKC').includes(v.normalize('NFKC')))))return null;
+  if(f.entities.every(e=>e.quantity===null))return null;
+  if(![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v)))return null;
+  const result=bindReadingQuantities(input,state,revision);if(!result.valid)return{kind:'rejected',reason:result.reason};
+  const p:CommerceProvenance={source_type:'customer',source_message_id:input.source_message_id,recorded_at:input.occurred_at??null};
+  const events:CommerceStateEvent[]=[];
+  for(const b of result.bindings){
+    const old=b.previous;
+    if(old?.quantity_evidence?.source_message_id===input.source_message_id)continue;
+    if(old&&b.quantity===null)continue;
+    if(!old){
+      if(f.operation!=='ADD_ITEM')return{kind:'rejected',reason:'QUANTITY_TARGET_MISSING'};
+      const hint=semanticFrameToEntityHints(f).find(h=>h.entity_id===b.entity_id);
+      if(!hint)return{kind:'rejected',reason:'QUANTITY_SUBJECT_MISSING'};
+      events.push({type:'ENSURE_ENTITY',entity:{entity_id:b.entity_id,category:hint.category,model:b.proposed.model,brand:null,
+        quantity:b.quantity,quantity_evidence:b.evidence,status:'tentative',attributes:{...hint.attributes,
+          product_name:b.proposed.name,unit:b.unit,quantity_basis:b.quantity===null?'unknown':'customer_explicit',
+          semantic_attributes:persistedSemanticAttributes(b.proposed),capabilities:b.proposed.capabilities},constraints:{},provenance:p}});
+    }else{
+      const restoring=['cancelled','deferred'].includes(old.status);
+      if(restoring&&(!f.customer_correction||f.additive||b.quantity===null))return{kind:'rejected',reason:'RESTORE_NOT_AUTHORIZED'};
+      events.push({type:'UPDATE_ENTITY',entity_id:old.entity_id,patch:{quantity:b.quantity,quantity_evidence:b.evidence,
+        ...(restoring?{status:'tentative' as const}:{}),attributes:{unit:b.unit,quantity_basis:'customer_explicit'}},provenance:p});
+      if(old.quantity!==b.quantity||old.attributes.unit!==b.unit)events.push({type:'ADD_CORRECTION',correction:`${b.proposed.name} quantity: change from ${old.quantity===null?'unknown':old.quantity} ${old.attributes.unit??''} to ${b.quantity} ${b.unit??''}`});
+    }
+  }
+  return{kind:'handled',events,bindings:result.bindings};
+}
+
+export function readingLifecycleTarget(input:ReadingQuantityInput,state:ConversationCommerceState):
+  {kind:'one';entity:CommerceEntity;action:'cancelled'|'deferred';count:number|null;token:CommerceQuantityToken|null}|{kind:'ambiguous'}|null {
+  const f=input.semantic_frame;
+  if(!f||!f.demands?.length||!['CANCEL_ITEM','REMOVE_ITEM','DEFER'].includes(f.operation))return null;
+  if(f.confidence<.72||f.ambiguity.is_ambiguous||f.additive||f.requested_facts.length||
+    !input.company_id||!input.conversation_id||!input.source_message_id||
+    ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v))||
+    (f.demands??[]).some(d=>d.ambiguity.is_ambiguous||d.requested_facts.length||Object.hasOwn(d,'source_quote')&&(!d.source_quote||!input.text.normalize('NFKC').replace(/\s+/gu,' ').includes(d.source_quote.normalize('NFKC').replace(/\s+/gu,' ')))))return{kind:'ambiguous'};
+  if(f.entities.length>1)return null; // original independently bound compound path
+  const active=state.entities.filter(e=>!['cancelled','deferred'].includes(e.status));
+  const named=active.filter(e=>quantitySubjectLabels(e).some(l=>quantityLabelSpans(input.text,l).length));
+  const refs=[...new Set(f.referents.filter(r=>r.source==='persistent_state'&&r.confidence>=.72).map(r=>r.ref))];
+  if(named.length>1)return null; // existing independently bound compound/focus path
+  if(refs.length>1)return null; // original compound lifecycle proof must resolve each target
+  const target=refs.length?active.find(e=>e.entity_id===refs[0]):named[0]??(active.length===1?active[0]:null);
+  if(!target||target.provenance.source_type!=='customer'||!target.provenance.source_message_id||
+     named.length&&named[0].entity_id!==target.entity_id||f.referents.some(r=>r.source==='persistent_state'&&(r.confidence<.72||r.ref!==target.entity_id)))return{kind:'ambiguous'};
+  const proposed=f.entities[0];
+  if(proposed&&(proposed.confidence<.72||!quantitySubjectLabels(target).includes(clean(proposed.name).toLowerCase())||
+    state.entities.some(e=>e.entity_id===proposed.entity_ref&&e.entity_id!==target.entity_id)))return{kind:'ambiguous'};
+  const loose=resolveSourceOwnedSubject(state,input.text,{include_inactive:true});
+  const exact=resolveSourceOwnedSubject(state,input.text,{include_inactive:true,mode:'mutation',accepted_entity_ref:target.entity_id});
+  if(loose.kind!=='none'&&(exact.kind!=='one'||exact.entity.entity_id!==target.entity_id))return{kind:'ambiguous'};
+  const unit=typeof target.attributes.unit==='string'?target.attributes.unit:null;
+  if(proposed?.unit&&proposed.unit!==unit)return{kind:'ambiguous'};
+  const tokens=unit?literalCommerceQuantityTokens(input.text,unit):[];
+  if(tokens.length>1)return{kind:'ambiguous'};
+  // Any independently written count must be accounted for with its literal
+  // unit. A sparse Reading cannot turn a smaller/wrong-unit portion into all.
+  let residual=input.text;
+  for(const label of quantitySubjectLabels(target))for(const span of quantityLabelSpans(input.text,label))residual=residual.slice(0,span.start)+' '.repeat(span.end-span.start)+residual.slice(span.end);
+  for(const token of tokens)residual=residual.slice(0,token.start)+' '.repeat(token.end-token.start)+residual.slice(token.end);
+  if(/(?<![A-Za-z0-9])[+\-−]?[0-9０-９]+|[零〇一二兩两三四五六七八九十百千萬万]+|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|hundred|thousand)\b/iu.test(residual))return{kind:'ambiguous'};
+
+  const value=knownCommerceQuantity(target),token=tokens[0]??null;
+  if(token&&(value===null||token.value<0||token.value>value||proposed?.quantity!==null&&proposed?.quantity!==undefined&&proposed.quantity!==token.value))return{kind:'ambiguous'};
+  if(!token&&proposed?.quantity!==null&&proposed?.quantity!==undefined)return{kind:'ambiguous'};
+  return{kind:'one',entity:target,action:f.operation==='DEFER'?'deferred':'cancelled',count:token?.value??null,token};
+}
 
 function clean(value: unknown, max = 200): string {
   return typeof value === "string"
@@ -345,7 +622,7 @@ export function semanticFrameToStateEvents(
     const hint = hints.find((x) => x.entity_id === id);
 
     if (frame.operation === "ADD_ITEM") {
-      if (existing && frame.additive && entity.quantity !== null) {
+        if (existing && frame.additive && entity.quantity !== null && existing.quantity !== null) {
         events.push({
           type: "SET_ENTITY_QUANTITY",
           entity_id: id,
@@ -361,7 +638,7 @@ export function semanticFrameToStateEvents(
             category: hint?.category ?? categoryFor(entity),
             brand: null,
             model: entity.model,
-            quantity: entity.quantity ?? 0,
+            quantity: entity.quantity,
             status: "tentative",
             attributes: {
               ...(hint?.attributes ?? {}),
@@ -395,12 +672,12 @@ export function semanticFrameToStateEvents(
     if (
       (frame.operation === "SET_QUANTITY" || frame.customer_correction) &&
       entity.quantity !== null &&
-      existing
+      existing && (!frame.additive || existing.quantity !== null)
     ) {
       events.push({
         type: "SET_ENTITY_QUANTITY",
         entity_id: id,
-        quantity: entity.quantity,
+        quantity: frame.additive ? existing.quantity! + entity.quantity : entity.quantity,
         provenance: p,
       });
     }

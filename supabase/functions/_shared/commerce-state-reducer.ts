@@ -1,6 +1,7 @@
 import {
   COMMERCE_STATE_VERSION,
   createEmptyConversationCommerceState,
+  knownCommerceQuantity,
   type CommerceEntity,
   type CommerceEntityStatus,
   type CommerceFunnelStage,
@@ -19,7 +20,7 @@ export type CommerceStateEvent =
   | { type: "ADD_ENTITY"; entity: CommerceEntity }
   | { type: "UPDATE_ENTITY"; entity_id: string; patch: Partial<Omit<CommerceEntity, "entity_id">>; provenance?: CommerceProvenance }
   | { type: "SET_ENTITY_STATUS"; entity_id: string; status: CommerceEntityStatus; provenance: CommerceProvenance }
-  | { type: "SET_ENTITY_QUANTITY"; entity_id: string; quantity: number; provenance: CommerceProvenance }
+  | { type: "SET_ENTITY_QUANTITY"; entity_id: string; quantity: number | null; provenance: CommerceProvenance }
   | { type: "SET_ENTITY_ATTRIBUTE"; entity_id: string; key: string; value: unknown; provenance: CommerceProvenance }
   | { type: "SET_ENTITY_CONSTRAINT"; entity_id: string; key: string; value: unknown; provenance: CommerceProvenance }
   | { type: "REMOVE_ENTITY_CONSTRAINT"; entity_id: string; key: string; provenance: CommerceProvenance }
@@ -45,7 +46,7 @@ export interface CommerceTurnEntityHint {
   category: string;
   aliases?: string[];
   status?: CommerceEntityStatus;
-  quantity?: number;
+  quantity?: number | null;
   brand?: string | null;
   model?: string | null;
   attributes?: Record<string, unknown>;
@@ -123,13 +124,17 @@ function assertFiniteNonNegative(value: number, label: string): void {
   if (!Number.isFinite(value) || value < 0) throw new Error(`invalid_${label}`);
 }
 
+function assertQuantity(value: number | null): void {
+  if (value !== null) assertFiniteNonNegative(value, "entity_quantity");
+}
+
 function assertStateShape(state: ConversationCommerceState): void {
   if (state.version !== COMMERCE_STATE_VERSION) throw new Error("commerce_state_version_mismatch");
   const ids = new Set<string>();
   for (const entity of state.entities) {
     if (!entity.entity_id || ids.has(entity.entity_id)) throw new Error("duplicate_or_empty_entity_id");
     ids.add(entity.entity_id);
-    assertFiniteNonNegative(entity.quantity, "entity_quantity");
+    assertQuantity(entity.quantity);
   }
   const quoteIds = new Set<string>();
   for (const quote of state.quotes) {
@@ -156,12 +161,12 @@ export function reduceCommerceState(
         break;
       }
       case "ENSURE_ENTITY": {
-        assertFiniteNonNegative(event.entity.quantity, "entity_quantity");
+        assertQuantity(event.entity.quantity);
         if (findEntityIndex(next, event.entity.entity_id) < 0) next.entities.push(clone(event.entity));
         break;
       }
       case "ADD_ENTITY": {
-        assertFiniteNonNegative(event.entity.quantity, "entity_quantity");
+        assertQuantity(event.entity.quantity);
         if (findEntityIndex(next, event.entity.entity_id) >= 0) throw new Error("commerce_entity_already_exists");
         next.entities.push(clone(event.entity));
         break;
@@ -171,7 +176,9 @@ export function reduceCommerceState(
         if (idx < 0) throw new Error("commerce_entity_not_found");
         const old = next.entities[idx];
         const patch = clone(event.patch);
-        if (patch.quantity !== undefined) assertFiniteNonNegative(patch.quantity, "entity_quantity");
+        if (patch.quantity !== undefined) assertQuantity(patch.quantity);
+        if (patch.quantity !== undefined && patch.quantity !== old.quantity && old.quantity_evidence && patch.quantity_evidence === undefined) patch.quantity_evidence = null;
+        if (patch.attributes?.unit !== undefined && patch.attributes.unit !== old.attributes.unit && old.quantity_evidence && patch.quantity_evidence === undefined) patch.quantity_evidence = null;
         next.entities[idx] = {
           ...old,
           ...patch,
@@ -189,10 +196,10 @@ export function reduceCommerceState(
         break;
       }
       case "SET_ENTITY_QUANTITY": {
-        assertFiniteNonNegative(event.quantity, "entity_quantity");
+        assertQuantity(event.quantity);
         const idx = findEntityIndex(next, event.entity_id);
         if (idx < 0) throw new Error("commerce_entity_not_found");
-        next.entities[idx] = { ...next.entities[idx], quantity: event.quantity, provenance: clone(event.provenance) };
+        next.entities[idx] = { ...next.entities[idx], quantity: event.quantity, ...(next.entities[idx].quantity_evidence?{quantity_evidence:null}:{}), provenance: clone(event.provenance) };
         break;
       }
       case "SET_ENTITY_ATTRIBUTE": {
@@ -200,6 +207,7 @@ export function reduceCommerceState(
         if (idx < 0) throw new Error("commerce_entity_not_found");
         next.entities[idx] = {
           ...next.entities[idx],
+          ...(event.key === "unit" && event.value !== next.entities[idx].attributes.unit && next.entities[idx].quantity_evidence ? {quantity_evidence:null} : {}),
           attributes: { ...next.entities[idx].attributes, [event.key]: clone(event.value) },
           provenance: clone(event.provenance),
         };
@@ -318,7 +326,7 @@ function ensureHintEntityEvents(input: CommerceTurnInterpretationInput, hints: C
       category: hint.category,
       brand: hint.brand ?? null,
       model: hint.model ?? null,
-      quantity: hint.quantity ?? 1,
+      quantity: hint.quantity ?? null,
       status: hint.status ?? "researching",
       attributes: clone(hint.attributes ?? {}),
       constraints: clone(hint.constraints ?? {}),

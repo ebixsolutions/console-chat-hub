@@ -801,7 +801,7 @@ for(const c of hostedP0)test('Hosted P0 deterministic whole handler reaches mean
  const answer='先量度擺放位置和出入通道，並確認門或窗開啟需要的空間。安靜與慳電都重要；你最常使用的時段是甚麼？';
  const f=fixture(c.text,{fullChain:true,answer,semantic:wireDelta({intent:'customer_guidance',entities:[{name:c.product,kind:'physical_product',confidence:0.97}],customer_facts:Object.entries(c.facts).map(([key,value])=>({key,value_json:JSON.stringify(value)})),requested_facts:[]})});
  const r=await f.run();
- assert.notEqual(r.body.generation_success,false,JSON.stringify({r,events:f.events.slice(-6),requests:f.requests.map(x=>x.url)}));
+ assert.notEqual(r.body.generation_success,false,JSON.stringify({r,events:f.events.filter(e=>String(e).includes("P2_DIAG")),requests:f.requests.map(x=>x.url)}));
  assert.notEqual(r.body.response_route,'terminal_failure_recovery');
  assert(!/暫時未記低/.test(r.body.reply??''),JSON.stringify(r));
  assert.equal(r.status,200,JSON.stringify(r));assert.equal(f.commits[0]?.content,answer,JSON.stringify({r,events:f.events.slice(-5)}));
@@ -976,7 +976,7 @@ for(const actorCompany of ['3d6e17b5-ec79-4f75-aa7f-eaa824ff8493','4e0ea9f6-11d5
  const first=await initial.run();assert.equal(first.status,200);assert.notEqual(first.body.generation_success,false,JSON.stringify({first,events:initial.events.slice(-12)}));assert.equal(initial.commits.length,1);const initialState=initial.tables.conversation_commerce_state[0]?.state;
  assert.equal(initialState?.customer_constraints.customer_reported_facts.room_area.value.amount,180,'customer area retained');
  assert.equal(initialState?.customer_constraints.customer_reported_facts.budget.value.amount,6000,'customer budget retained');
- assert(initialState.entities.every(e=>e.quantity===0 && e.attributes.quantity_basis!=='customer_explicit'),
+ assert(initialState.entities.every(e=>e.quantity===null && e.attributes.quantity_basis!=='customer_explicit'),
    'two elderly people are not two products');
  assert.equal(initialState.conversion.quotation_status,'none','customer budget is not a quotation');
  assert.notEqual(initialState.conversion.funnel_stage,'quotation','advice cannot advance quotation funnel');
@@ -1174,7 +1174,7 @@ test('Director raw original RAG JSON runs complete Preview generation and guarde
  const sample=JSON.parse(fs.readFileSync(path.join(root,'tests/c3-widget-live-auth/fixtures/director-original-rag-response.json'),'utf8'));
  const answer='這份「四電一腦」生產者責任計劃資料列出空調機、洗衣機、雪櫃、電視機、電腦、列印機、掃描器及顯示器，並說明相同種類及數量舊電器的除舊服務。';
  const f=fixture(sample.query,{originalPreview:true,fullChain:true,originalRagResponse:sample,answer,semantic:wireDelta({intent:'merchant_policy',requested_facts:['四電一腦'],entities:[]})});
- const r=await f.run();assert.equal(r.status,200,JSON.stringify({r,events:f.events.slice(-6)}));assert.equal(f.commits.length,1,JSON.stringify(r));assert.equal(f.commits[0].content,answer,JSON.stringify({r,metadata:f.commits[0].metadata,events:f.events}));assert.notEqual(r.body.response_route,'terminal_failure_recovery');
+ const r=await f.run();assert.equal(r.status,200,JSON.stringify({r,events:f.events.filter(e=>String(e).includes("P2_DIAG"))}));assert.equal(f.commits.length,1,JSON.stringify(r));assert.equal(f.commits[0].content,answer,JSON.stringify({r,metadata:f.commits[0].metadata,events:f.events}));assert.notEqual(r.body.response_route,'terminal_failure_recovery');
  assert(f.requests.some(q=>q.url.includes('/rag/context-search')));assert(f.requests.some(q=>q.url.endsWith(':generateContent')&&!q.body.systemInstruction?.parts?.[0]?.text?.includes('commerce semantic interpreter')));
  assert.equal(f.commits[0].metadata.reference_authority.provenance.currentness,'unknown');assert.equal(f.commits[0].metadata.reference_authority.provenance.version,null);assert.equal(f.commits[0].metadata.citations[0].relevance,'low');assert.equal(f.commits[0].metadata.citation_lineage.evidence_state,'unknown');
 });
@@ -1248,7 +1248,7 @@ for(const [industry,values] of [
  const answer={subscription:'You specified zero seats, no automatic renewal and an undecided renewal date. First decide which people actually need access before committing to a plan.',service:'Your opening is 70 cm wide by 55 cm high, with no west sun. Confirm which room this opening belongs to before deciding on installation needs.',rental:'You need two rental units, with the date undecided and no delivery required. Confirm the use dates before committing to the rental.'}[industry];
  const f=fixture(question,{originalPreview:true,fullChain:true,enforceSmallTransport:true,answer,
   semantic:providerWire({intent:'customer_guidance',customer_facts:Object.entries(values).map(([key,value])=>({key,value})),...(industry==='rental'?{entities:[{name:'rental unit',kind:'rental',confidence:0.98,quantity:2}]}:{})})});
- const r=await f.run();assert.equal(r.status,200);assert.equal(f.commits.length,1);assert(!f.commits[0].metadata.degraded,JSON.stringify({r,events:f.events.slice(-6),metadata:f.commits[0].metadata}));
+ const r=await f.run();assert.equal(r.status,200);assert.equal(f.commits.length,1);assert(!f.commits[0].metadata.degraded,JSON.stringify({r,events:f.events.filter(e=>String(e).includes("P2_DIAG")),metadata:f.commits[0].metadata}));
  const facts=f.tables.conversation_memory_state.at(-1).memory.current_customer_facts;
  for(const [key,value] of Object.entries(values)){const fact=facts.find(x=>x.key===key);assert(fact);assert.deepEqual(fact.value,value);assert.equal(fact.source_message_id,source);}
  assert.equal(f.requests.filter(x=>x.body?.systemInstruction?.parts?.[0]?.text?.includes('commerce semantic interpreter')).length,1);
@@ -1805,7 +1805,7 @@ test('Task1C resolved request full handler: canonical referent beyond recent his
  const intervening=Array.from({length:130},(_,i)=>({id:uuid(5000+i),conversation_id:ticket,role:'visitor',content:'thanks',created_at:new Date(Date.parse(oldRow.created_at)+(i+1)*1000).toISOString(),is_recalled:false,metadata:{}}));
  const f=fixture(question,{...seed,history:[...intervening.reverse(),oldRow],source,originalPreview:true,fullChain:true,semantic,
   originalRagResponse:task1cRagDocuments(document),answer});
- await f.run();assert.equal(f.commits[0]?.content,answer,JSON.stringify({commits:f.commits,events:f.events.slice(-6)}));
+ await f.run();assert.equal(f.commits[0]?.content,answer,JSON.stringify({commits:f.commits,events:f.events.filter(e=>String(e).includes("P2_DIAG"))}));
  assert(f.tables.messages.findIndex(row=>row.id===oldSource)>100,'original customer source remains in storage beyond the recent query window');
  const rag=f.requests.filter(r=>r.url.includes('context-search'));assert.equal(rag.length,1);assert(rag[0].body.query.includes(model));
  const generation=f.requests.find(r=>r.url.endsWith(':generateContent')&&!r.body.generationConfig.responseSchema);assert(generation);
@@ -2529,7 +2529,7 @@ test('Task3 source-bound T9–T12 handler shares the request, verifies a late ma
    verifierIds:['E1'],verifierResolution:turn===10?'unsupported':'supported',
    verifierDemandResolutions:[{demand_id:'demand-1',status:'supported',evidence_ids:['E1']}]});
   const result=await f.run();
-  assert.equal(result.status,200,JSON.stringify({turn,result,events:f.events.slice(-6)}));
+  assert.equal(result.status,200,JSON.stringify({turn,result,events:f.events.filter(e=>String(e).includes("P2_DIAG"))}));
   const kb=f.requests.filter(r=>r.url.includes('context-search'));assert.equal(kb.length,1);
   assert.match(kb[0].body.query,/Panasonic/u);assert.match(kb[0].body.query,/冷氣機/u);
   assert.doesNotMatch(kb[0].body.query,/大金|9999|CW-SUL70BA/u);
@@ -3364,7 +3364,7 @@ for(const preview of [false,true])for(const [variant,verdicts,count,delivered] o
     route:result.body?.response_route,commits:f.commits.map(row=>({route:row.metadata?.response_route,content:row.content})),
     requests:f.requests.map(row=>new URL(row.url).pathname),event_tail:f.events.slice(-5),
   }));
-  assert.equal(result.status,200,JSON.stringify({result,commits:f.commits,events:f.events.slice(-6)}));
+  assert.equal(result.status,200,JSON.stringify({result,commits:f.commits,events:f.events.filter(e=>String(e).includes("P2_DIAG"))}));
   assert.equal(f.commits.length,1,'exactly one persisted assistant reply');
   assert.equal(f.requests.filter(row=>row.url.includes('/rag/context-search')).length,1,'same genuine KB route, no routing bypass');
   const message=f.commits[0];
@@ -4270,3 +4270,47 @@ for(const [{row,key},idx] of f3Pairs.map((pair,index)=>[pair,index])){
    b2_commit_count:1,scope:'ISOLATED_SCRIPTED_HANDLER_ONLY',original_full_oracle:'NOT_PROVEN'}));
  });
 }
+
+// P2 R7: the complete Handler must consume independently proved ambiguity.
+for(const variant of ['valid-two','altered-source','wrong-company','stale-revision'])test('P2 Reading actual Handler quantity ambiguity '+variant,async()=>{
+ const first=t06RealHandlerFixture({preview:true,verdicts:[t06Valid],sourceOffset:190});
+ const seeded=await first.run();assert.equal(seeded.status,200);
+ const prior=first.tables,commerce=prior.conversation_commerce_state[0],memory=prior.conversation_memory_state[0];
+ const oldSource=uuid(8790),nextSource=uuid(9891),question='How many did I request for that item?';
+ const original=prior.messages.find(m=>m.id===oldSource&&m.role==='visitor');assert(original);
+ original.content='Alpha:3 units; Beta:5 units.';
+ const {literalCommerceQuantityTokens}=first.load(path.join(root,'supabase/functions/_shared/commerce-state-contract.ts'));
+ commerce.state.entities=[['Alpha',3],['Beta',5]].map(([name,q],i)=>({
+  entity_id:'generic:p2-'+i,category:'service',quantity:q,status:'tentative',model:null,brand:null,
+  attributes:{product_name:name,unit:'units',quantity_basis:'customer_explicit'},constraints:{},
+  provenance:{source_type:'customer',source_message_id:oldSource},
+  quantity_evidence:{version:1,kind:'literal',company_id:commerce.company_id,conversation_id:ticket,
+   entity_id:'generic:p2-'+i,source_message_id:oldSource,state_revision:commerce.revision,value:q,unit:'units',
+   token:(()=>{const t=literalCommerceQuantityTokens(original.content,'units').find(t=>t.value===q);return{text:t.text,start:t.start,end:t.end,value:t.value};})()}
+ }));
+ commerce.state.conversion.tentative_entity_ids=commerce.state.entities.map(e=>e.entity_id);
+ const {buildCanonicalConversationMemory}=first.load(path.join(root,'supabase/functions/_shared/conversation-long-memory.ts'));
+ memory.memory=buildCanonicalConversationMemory({company_id:commerce.company_id,conversation_id:ticket,source_message_id:oldSource,
+  commerce_state_revision:commerce.revision,commerce_state:commerce.state,newest_first:prior.messages,
+  visitor_turn_count:1,next_memory_revision:memory.revision,source_created_at:original.created_at});
+ memory.memory_hash=hash(JSON.stringify(memory.memory));memory.commerce_state_revision=commerce.revision;
+ if(variant==='altered-source')original.content='Alpha:9 units; Beta:8 units.';
+ if(variant==='wrong-company')commerce.state.entities[0].quantity_evidence.company_id=uuid(9911);
+ if(variant==='stale-revision')commerce.state.entities[0].quantity_evidence.state_revision=commerce.revision+1;
+ const ambiguity={is_ambiguous:true,reasons:['subject_not_resolvable'],clarification_question:null};
+ const f=fixture(question,{company:commerce.company_id,source:nextSource,previous:prior,history:prior.messages,
+  fullChain:true,originalPreview:true,captureEvidence:true,
+  semantic:task1SemanticContextWire([task1SemanticContextDemand(question,{source_type:'general',requested_facts:['quantity'],ambiguity})],
+   {intent:'customer_fact_recall',requested_facts:['quantity'],language:'en',ambiguity}),answer:'UNTRUSTED_GENERATED_ANSWER'});
+ const before=structuredClone(commerce),result=await f.run();assert.equal(result.status,200,JSON.stringify({result,events:f.events.slice(-5)}));
+ assert.equal(f.commits.length,1);const reply=f.commits[0];assert.equal(f.requests.filter(r=>r.url.includes('/rag/context-search')).length,0);
+ assert.deepEqual(f.tables.conversation_commerce_state[0],before,'recall is read only');
+ if(variant==='valid-two'){
+  assert.equal(reply.metadata.recall_fact_type,'reading_quantity_clarification',JSON.stringify({content:reply.content,metadata:reply.metadata,events:f.events.filter(e=>String(e).includes("P2_DIAG"))}));assert.match(reply.content,/Which item/);
+  assert(reply.metadata.recall_provenance.length>=2&&reply.metadata.recall_provenance.every(e=>e.source_kind==='reading_field_quantity_evidence'));
+ }else{
+  assert.notEqual(reply.metadata.recall_fact_type,'reading_quantity_clarification');
+  assert.doesNotMatch(reply.content,/Alpha: ?3|Beta: ?5|UNTRUSTED_GENERATED_ANSWER/);
+ }
+ assert.equal(reply.metadata.b2_commit_source,'commit_ai_reply_tx');
+});

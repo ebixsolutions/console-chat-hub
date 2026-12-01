@@ -784,7 +784,7 @@ export function registerFullJourneyHandlerTests({ test, assert, fixture, uuid, r
     const stored=item(mixed.f,model), reply=mixed.f.commits[0];
     assert.equal(stored.constraints.max_width_mm,600,'Valid dimension was lost before the merchant answer');
     assert.equal(stored.provenance.source_message_id,mixed.source);
-    assert.equal(stored.quantity,0,'Research requirement invented a requested quantity');
+    assert.equal(stored.quantity,null,'Research requirement invented a requested quantity');
     assert.equal(state(mixed.f).entities.length,2);
     assert.deepEqual(item(mixed.f,retained.subject),original);
     assert.equal(mixed.f.tables.conversation_commerce_state[0].revision,mixed.before.revision+1);

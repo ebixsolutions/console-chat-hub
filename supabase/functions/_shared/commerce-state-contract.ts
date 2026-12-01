@@ -75,11 +75,136 @@ export interface CommerceEntity {
   category: string;
   brand?: string | null;
   model?: string | null;
-  quantity: number;
+  quantity: number | null;
+  quantity_evidence?: CommerceQuantityEvidence | null;
   status: CommerceEntityStatus;
   attributes: Record<string, unknown>;
   constraints: Record<string, unknown>;
   provenance: CommerceProvenance;
+}
+
+/** Server-bound field lineage. A later update to another entity field cannot
+ * become the source of an earlier quantity. Values remain subject to the
+ * scoped Visitor-source read when consumed; this is not model authority. */
+export interface CommerceQuantityEvidence {
+  version: 1;
+  kind: "literal" | "derived";
+  company_id: string;
+  conversation_id: string;
+  entity_id: string;
+  source_message_id: string;
+  state_revision: number;
+  value: number;
+  unit: string;
+  token: { text: string; start: number; end: number; value: number };
+  base?: { value: number; state_revision: number; evidence: CommerceQuantityEvidence };
+  delta?: number;
+}
+
+/** Old unattested zeroes represented absence. This is read compatibility,
+ * never a migration or a licence to turn an unknown value into zero. */
+export function knownCommerceQuantity(entity: Pick<CommerceEntity, "quantity" | "attributes" | "provenance" | "quantity_evidence">): number | null {
+  const value = entity.quantity;
+  if (value === null || !Number.isFinite(value) || value < 0) return null;
+  if (value === 0 && !entity.quantity_evidence) return null;
+  return value;
+}
+
+export function totalKnownCommerceQuantity(entities: readonly CommerceEntity[]): number | null {
+  const values = entities.map(entity=>entity.attributes.quantity_basis==="system_default"?null:knownCommerceQuantity(entity));
+  return values.some(value => value === null) ? null : (values as number[]).reduce((sum, value) => sum + value, 0);
+}
+
+export interface CommerceQuantityToken { text: string; start: number; end: number; value: number; unit: string }
+
+export function quantityTokenValue(token: string): number | null {
+  const text = token.normalize("NFKC").trim().toLowerCase().replace(/−/g, "-").replace(/^[負负]/u, "-").replace(/^正/u,"+").replace(/^(?:minus|negative)\s+/u,"-").replace(/^(?:plus|positive)\s+/u,"+");
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(text)) return Number(text);
+  if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/u.test(text)) return Number(text.replace(/,/g,""));
+  if (/^[+-]/u.test(text)) { const body=text.slice(1).trim(); if(/^[+\-−負负正]/u.test(body))return null; const value=quantityTokenValue(body); return value===null?null:(text[0]==="-"?-value:value); }
+  const digits: Record<string, number> = {零:0,〇:0,一:1,二:2,兩:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9};
+  if (/^[零〇一二兩两三四五六七八九]{2,}$/.test(text)) return Number([...text].map(char=>digits[char]).join(""));
+  const powers: Record<string, number> = {十:10,百:100,千:1000,萬:10000,万:10000};
+  if (/^[零〇一二兩两三四五六七八九十百千萬万]+$/.test(text)) {
+    if(/[零〇][十百千萬万]/u.test(text)||(text.match(/[萬万]/gu)??[]).length>1)return null;
+    let total=0,part=0,digit=0,lastPower=10000;
+    for (const char of text) {
+      if (char in digits) digit=digits[char];
+      else if (powers[char]>=10000) { total+=(part+digit||1)*powers[char];part=0;digit=0;lastPower=10000; }
+      else { if(powers[char]>=lastPower)return null;lastPower=powers[char];part+=(digit||1)*powers[char];digit=0; }
+    }
+    return total+part+digit;
+  }
+  const words:Record<string,number>={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+  const terms=text.split(/[ -]+/);let total=0,part=0;
+  for (const word of terms) {
+    if (word in words) part+=words[word];
+    else if(word==="hundred")part=(part||1)*100;
+    else if(word==="thousand"){total+=(part||1)*1000;part=0;}
+    else if(word!=="and")return null;
+  }
+  return terms.length ? total+part : null;
+}
+
+export function commerceQuantityHasExplicitSign(text:string):boolean {
+  return /^(?:[+\-−負负正]|(?:minus|negative|plus|positive)\s+)/iu.test(text.normalize("NFKC").trimStart());
+}
+
+/** Numeric syntax, not utterance/industry classification. The unit is supplied
+ * by the Reading and the actual written bytes are retained in the token. */
+/** Complete numeric occurrences used only to allocate existing Reading claims.
+ * Offsets refer to original bytes/UTF-16 source positions, as field evidence does. */
+const COMMERCE_LITERAL_NUMBER_PATTERN="(?:(?:[+\\-−負负正＋－﹢﹣⁺⁻₊₋]|(?:minus|negative|plus|positive)\\s+)\\s*)?(?:[0-9０-９]{1,3}(?:[,，][0-9０-９]{3})+(?:[.．][0-9０-９]+)?|[0-9０-９]+(?:[.．][0-9０-９]+)?|[零〇一二兩两三四五六七八九十百千萬万]+|(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)(?:[ -]+(?:one|two|three|four|five|six|seven|eight|nine|hundred|thousand))*)";
+export function literalCommerceNumberTokens(source:string):Array<{value:number;text:string;start:number;end:number}>{
+  const out:Array<{value:number;text:string;start:number;end:number}>=[];
+  for(const m of source.matchAll(new RegExp(COMMERCE_LITERAL_NUMBER_PATTERN,"giu"))){
+    const start=m.index!,end=start+m[0].length,before=source.slice(0,start).normalize("NFKC"),after=source.slice(end).normalize("NFKC");
+    if(/[\p{N}.零〇一二兩两三四五六七八九十百千萬万點点]$/u.test(before)||/[+\-−負负正]\s*$/u.test(before)||/[A-Za-z_]$/u.test(before)||
+       /^[.點点]\s*[\p{N}零〇一二兩两三四五六七八九]/u.test(after)||/^[eE][+\-]?\d/u.test(after)||
+       /[A-Za-z]$/u.test(m[0])&&/^[A-Za-z_]/u.test(after))continue;
+    const value=quantityTokenValue(m[0]);if(value===null||!Number.isFinite(value))continue;
+    out.push({value,text:m[0],start,end});
+  }return out;
+}
+
+export function literalCommerceQuantityTokens(source:string,unit:string):CommerceQuantityToken[] {
+  if(!unit||unit.trim()!==unit||unit.length>64||!/^\p{L}[\p{L}\p{M}\p{N} '/-]*$/u.test(unit.normalize("NFKC")))return[];
+  if(/^(?:USD|HKD|TWD|NTD|CNY|RMB|EUR|GBP|JPY|CAD|AUD|SGD|dollars?|元|蚊)$/iu.test(unit.normalize("NFKC")))return[];
+  if(/^(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)$/iu.test(unit.normalize("NFKC")))return[];
+  const escaped=unit.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  const number=COMMERCE_LITERAL_NUMBER_PATTERN;
+  const pattern=new RegExp("("+number+")(\\s*)("+escaped+")(?![A-Za-z0-9])","giu"),out:CommerceQuantityToken[]=[];
+  for(const m of source.matchAll(pattern)){
+    const start=m.index!,end=start+m[0].length,before=source.slice(0,start),after=source.slice(end);
+    if(/[0-9０-９][,，]$/u.test(before)||/[\p{N}.．零〇一二兩两三四五六七八九十百千萬万點点]$/u.test(before.normalize("NFKC"))||/[+\-−負负正]\s*$/u.test(before.normalize("NFKC"))||/[A-Za-z_]$/u.test(before)||
+       /(?:[$€£¥￥]|\b(?:USD|HKD|TWD|CNY))\s*$/iu.test(before.normalize("NFKC"))||/^[/:：]/u.test(after))continue;
+    const value=quantityTokenValue(m[1]);if(value===null||!Number.isSafeInteger(value)||Math.abs(value)>100000)continue;
+    // Calendar/time syntax cannot become an item counter, including a unit
+    // echo supplied by an incorrect Reading. No business noun list is used.
+    const dateSpans=[...source.matchAll(/[0-9０-９]{1,4}\s*(?:[-/]\s*[0-9０-９]{1,2}\s*[-/]\s*[0-9０-９]{1,4}|月\s*[0-9０-９]{1,2}\s*[日號号]|[:：]\s*[0-9０-９]{2})/gu)];
+    if(dateSpans.some(d=>start<d.index!+d[0].length&&end>d.index!))continue;
+    out.push({text:m[0],start,end,value,unit:m[3]});
+  }
+  return out;
+}
+
+export function verifyCommerceQuantityEvidence(entity:CommerceEntity,scope:{company_id:string;conversation_id:string;revision:number},
+  rows:ReadonlyArray<{id:string;content:string}>,depth=0):boolean {
+  const proof=entity.quantity_evidence;
+  if(!proof||depth>16||typeof proof.unit!=="string"||!proof.token||!Number.isSafeInteger(proof.token.start)||!Number.isSafeInteger(proof.token.end)||proof.token.start<0||proof.token.end<=proof.token.start||proof.version!==1||proof.company_id!==scope.company_id||proof.conversation_id!==scope.conversation_id||
+     proof.entity_id!==entity.entity_id||proof.value!==entity.quantity||proof.unit!==entity.attributes.unit||
+     !Number.isSafeInteger(proof.state_revision)||proof.state_revision<1||proof.state_revision>scope.revision||
+     !Number.isSafeInteger(proof.value)||proof.value<0||proof.value>100000)return false;
+  const sources=rows.filter(row=>row.id===proof.source_message_id);if(sources.length!==1)return false;
+  const token=proof.token;
+  if(sources[0].content.slice(token.start,token.end)!==token.text||
+     !literalCommerceQuantityTokens(sources[0].content,proof.unit).some(t=>t.start===token.start&&t.end===token.end&&t.value===token.value))return false;
+  if(proof.kind==="literal")return !proof.base&&proof.delta===undefined&&token.value===proof.value&&!commerceQuantityHasExplicitSign(token.text);
+  if(proof.kind!=="derived"||!proof.base||!Number.isSafeInteger(proof.delta)||proof.delta===0||
+     Math.abs(proof.delta!)!==Math.abs(token.value)||(commerceQuantityHasExplicitSign(token.text)&&proof.delta!==token.value)||proof.base.state_revision>=proof.state_revision||
+     (proof.base.value+proof.delta!)!==proof.value||proof.base.evidence.source_message_id===proof.source_message_id)return false;
+  return verifyCommerceQuantityEvidence({...entity,quantity:proof.base.value,quantity_evidence:proof.base.evidence},
+    {...scope,revision:proof.base.state_revision},rows,depth+1);
 }
 
 export interface CommerceQuote {

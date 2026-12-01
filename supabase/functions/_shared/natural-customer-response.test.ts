@@ -401,7 +401,7 @@ Deno.test("C3 production-parity semantic ASK_FACT still persists and scopes prod
   const initial=await run(21,initialText,acceptedItem("雪櫃","generic:source-fridge",600,initialText),[]);
   const fridge=state.entities.find(e=>e.attributes.product_name==="雪櫃");
   assert(initial?.persist_result==="success" &&
-    fridge?.category==="generic_product"&&fridge.quantity===0 &&
+    fridge?.category==="generic_product"&&fridge.quantity===null &&
     fridge.constraints.max_width_mm===600 &&
     fridge.provenance.source_message_id==="21000000-0000-4000-8000-000000000021" &&
     state.current_industry===null,

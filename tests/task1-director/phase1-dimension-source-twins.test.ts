@@ -1,7 +1,8 @@
+import {runWithVisitorFixture} from "../fixtures/visitor-source-runtime.ts";
 /** Source-bound dimension writer regressions. Synthetic storage/Reading inputs;
  * actual runtime code, no Hosted/model/RLS claim. Original callbacks unchanged. */
 import { createEmptyConversationCommerceState, type ConversationCommerceState } from "../../supabase/functions/_shared/commerce-state-contract.ts";
-import { persistCommerceTurn, runCommerceStateRuntime, sourceBoundDimensionComparison, readSourceBoundDimensionComparison, type CommerceRuntimeInput, type CommerceStateDbClient } from "../../supabase/functions/_shared/commerce-state-runtime-base.ts";
+import { persistCommerceTurn, runCommerceStateRuntime as originalCommerceRuntime, sourceBoundDimensionComparison, readSourceBoundDimensionComparison, type CommerceRuntimeInput, type CommerceStateDbClient } from "../../supabase/functions/_shared/commerce-state-runtime-base.ts";
 import { normalizeCommerceSemanticFrame, type CommerceSemanticFrame } from "../../supabase/functions/_shared/commerce-semantic-frame.ts";
 import { applyCustomerRequestDecision, resolveCustomerRequestDecision } from "../../supabase/functions/_shared/commerce-state-authority.ts";
 import { buildCanonicalConversationMemory, buildBoundedConversationContext } from "../../supabase/functions/_shared/conversation-long-memory.ts";
@@ -583,3 +584,5 @@ Deno.test("P1 rejected dimension proof preserves the independent answer-only pat
     noTransaction(s.live.state);
   }
 });
+
+function runCommerceStateRuntime(db:Parameters<typeof originalCommerceRuntime>[0],input:Parameters<typeof originalCommerceRuntime>[1]){return runWithVisitorFixture(originalCommerceRuntime,db,input,owner);}

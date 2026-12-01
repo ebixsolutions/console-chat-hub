@@ -95,8 +95,9 @@ export function projectTicketSummary(
         f.key === `entity:${text(e.entity_id)}:quantity` && f.entity_id === e.entity_id &&
         f.authority === "canonical_commerce" && text(f.source_message_id) &&
         typeof f.value === "number" && f.value === e.quantity);
+      const countProof=obj(e.quantity_evidence);
       const quantity =
-        a.quantity_basis !== "system_default" && (a.quantity_basis === "customer_explicit" || requested) && typeof e.quantity === "number"
+        a.quantity_basis !== "system_default" && (a.quantity_basis === "customer_explicit" || requested) && typeof e.quantity === "number" && (e.quantity !== 0 || countProof?.version === 1 && countProof.value === 0 && countProof.entity_id === e.entity_id && Boolean(text(countProof.source_message_id)) && countProof.unit === a.unit)
           ? `${e.quantity}${text(a.unit) ? " " + human(a.unit) : ""}（客人確認）`
           : "數量未確認";
       const result = [

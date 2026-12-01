@@ -92,7 +92,7 @@ export function canonicalUnitPartitions(
         child.provenance.source_type !== "customer" ||
         child.provenance.source_message_id !== source ||
         child.attributes.quantity_basis !== "customer_explicit" ||
-        !Number.isSafeInteger(child.quantity) || child.quantity < 1) return [];
+        child.quantity===null || !Number.isSafeInteger(child.quantity) || child.quantity < 1) return [];
     const parentId = child.attributes.customer_part_of_entity_id;
     if (typeof parentId !== "string" || !parentId || parentId === child.entity_id ||
         child.entity_id !== parentId + ":unit-status:" + source ||
@@ -110,7 +110,7 @@ export function canonicalUnitPartitions(
         Object.prototype.hasOwnProperty.call(parent.attributes,"customer_part_of_entity_id") ||
         ["cancelled","deferred","superseded"].includes(parent.status) ||
         parent.category !== child.category || parent.model !== child.model || parent.brand !== child.brand ||
-        !Number.isSafeInteger(parent.quantity) || parent.quantity < 1 ||
+        parent.quantity===null || !Number.isSafeInteger(parent.quantity) || parent.quantity < 1 ||
         !Number.isSafeInteger(parent.quantity + child.quantity) ||
         parent.constraints.customer_inactive_unit_count !== child.quantity ||
         parent.constraints.customer_inactive_unit_status !== child.status) return [];
@@ -140,6 +140,7 @@ export function renderUnitPartition(
   return "已記錄你嘅" + label + "要求：保留 " + retained + " " + unit + "；" + inactiveLabel + "：" + inactive + " " + unit + "。";
 }
 export function renderCanonicalUnitPartition(pair:CanonicalUnitPartition, language:string):string {
+  if(pair.parent.quantity===null||pair.child.quantity===null)return language==='en'?'Quantity not provided.':'數量未提供。';
   return renderUnitPartition({label:pair.label,unit:pair.unit,retained:pair.parent.quantity,
     inactive:pair.child.quantity,status:pair.status},language);
 }

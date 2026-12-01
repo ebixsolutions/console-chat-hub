@@ -115,7 +115,7 @@ test('new generic request after unrelated browser counts is source-bound without
   assert.equal(state.current_industry,null,'no industry can be activated');
   const old=state.entities.find(e=>e.entity_id==='generic:original-spec');
   assert(old,'original product reference remains historical context');
-  assert.equal(old.quantity,0,'unknown original number must not be invented as one');
+  assert.equal(old.quantity,null,'unknown original number must not be invented as one');
   assert.equal(old.provenance.source_message_id,'source-0','browser counts cannot change original source');
   if(i===3){
    const fresh=state.entities.find(e=>e.entity_id==='generic:fresh-need');
@@ -143,7 +143,7 @@ test('T06 original no-semantic-frame four-turn source survives browser correctio
   const original=state.entities.find(e=>e.model==='CW-SUL70BA');
   assert(original,'customer source-owned first model persists without a semantic frame, turn '+index);
   assert.equal(original.provenance.source_message_id,'noframe-0');
-  assert.equal(original.quantity,0,'8/6 browser tabs must not become merchandise quantity');
+  assert.equal(original.quantity,null,'8/6 browser tabs must not become merchandise quantity');
   assert.equal(original.attributes.quantity_basis,'system_default');
   assert.equal(state.current_industry,null,'legacy profile cannot reactivate');
   if(index===3){

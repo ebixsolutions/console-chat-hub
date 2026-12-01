@@ -1066,7 +1066,7 @@ function psFrame(action,text,scope=null,ref=psRef){
 }
 function psDb(category,label){
  let live=createEmptyConversationCommerceState(),revision=1,source=psOwner,writes=0;
- live.entities=[{entity_id:psRef,category,quantity:0,status:"researching",attributes:{product_name:label},
+ live.entities=[{entity_id:psRef,category,quantity:null,status:"researching",attributes:{product_name:label},
   constraints:{},provenance:{source_type:"customer",source_message_id:psOwner,recorded_at:null}}];
  return {db:{from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:{company_id:TID,conversation_id:CID,
   revision,state:structuredClone(live),source_message_id:source},error:null})})})}),
@@ -1082,7 +1082,7 @@ for(const [category,label,scope] of [["air_conditioner","冷氣","細房"],["cus
    history:[owner],semantic_frame:psFrame("observe",text)});
   assert.equal(a?.state_path,psPath);assert.equal(a.persist_result,"success");assert.match(a.reply,/700 × 550 mm/);
   const before=store.snapshot();assert.equal(before.writes,1);assert.equal(before.state.customer_constraints.paired_site_observation.scope,null);
-  assert.equal(before.state.entities[0].quantity,0);assert.equal(before.state.entities[0].attributes.window_opening_observation,undefined);
+  assert.equal(before.state.entities[0].quantity,null);assert.equal(before.state.entities[0].attributes.window_opening_observation,undefined);
   const b=await runCommerceStateRuntime(store.db,{...r4aBase,source_message_id:psScope,text:scope,
    history:[owner,{id:psMeasure,role:"visitor",content:text}],semantic_frame:psFrame("bind_scope",scope,scope)});
   const after=store.snapshot(),r=after.state.customer_constraints.paired_site_observation;

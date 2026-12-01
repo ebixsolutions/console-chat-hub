@@ -418,7 +418,7 @@ export function resolveSemanticContextualCandidate(input: {
     if(input.state.entities.some(entity=>entity.entity_id===entity_id))return invalid();
     // This temporary descriptor is never persisted with zero quantity. Only
     // a fully validated allocation below may materialize the researched item.
-    newEntity={entity_id,category:goal.subject_label,quantity:0,status:"researching",
+    newEntity={entity_id,category:goal.subject_label,quantity:null,status:"researching",
       attributes:{product_name:goal.subject_label,contextual_goal_id:goal.goal_id,
         subject_source_message_id:goal.source_message_id,subject_source_revision:goal.recorded_revision},
       constraints:{},provenance:{source_type:"customer",source_message_id:goal.source_message_id}};
@@ -438,7 +438,7 @@ export function resolveSemanticContextualCandidate(input: {
     return invalid();
   if(f.customer_correction){
     const context=input.context;
-    if(newEntity || !validSourceContext(context) || item.entity_ref!==target.entity_id ||
+    if(newEntity || target.quantity===null || !validSourceContext(context) || item.entity_ref!==target.entity_id ||
       f.referents.length!==1 || f.referents[0].ref!==target.entity_id ||
       f.referents[0].source!=="persistent_state" || f.referents[0].confidence<0.9 ||
       !named.includes(target) || named.some(entity=>entity.entity_id!==target.entity_id) ||
@@ -799,7 +799,7 @@ export function contextualUpdateEvents(
   }
   const updates = [...merged.values()];
   const events: CommerceStateEvent[] = [
-    ...(!existingTarget && decision.new_entity ? [{type:"ENSURE_ENTITY" as const,entity:{...decision.new_entity,quantity:0}},
+    ...(!existingTarget && decision.new_entity ? [{type:"ENSURE_ENTITY" as const,entity:{...decision.new_entity,quantity:null}},
       {type:"SET_CONTEXT" as const,topic:decision.new_entity.category,intent:"scoped allocation"}]:[]),{
     type: "SET_ENTITY_ATTRIBUTE",
     entity_id: target.entity_id,

@@ -1,3 +1,4 @@
+import {runWithVisitorFixture} from "../fixtures/visitor-source-runtime.ts";
 /**
  * Phase1 non-industry twins for five named legacy recall cases.
  * These exercise the actual native reducer/runtime/B2 with synthetic, explicitly
@@ -5,7 +6,7 @@
  * Originals remain unchanged and blocking until their separate named decision.
  */
 import { createEmptyConversationCommerceState, type ConversationCommerceState } from "../../supabase/functions/_shared/commerce-state-contract.ts";
-import { runCommerceStateRuntime, type CommerceRuntimeInput, type CommerceStateDbClient } from "../../supabase/functions/_shared/commerce-state-runtime-base.ts";
+import { runCommerceStateRuntime as originalCommerceRuntime, type CommerceRuntimeInput, type CommerceStateDbClient } from "../../supabase/functions/_shared/commerce-state-runtime-base.ts";
 import { prepareConversationRecall, type ConversationRecallInput } from "../../supabase/functions/_shared/conversation-recall.ts";
 import { buildCanonicalConversationMemory } from "../../supabase/functions/_shared/conversation-long-memory.ts";
 import { buildB2AuthoritativeReadbackProof, evaluateB2BeforeCommit, executeB2PersistenceGate } from "../../supabase/functions/_shared/pre-send-conversion-supervisor.ts";
@@ -389,3 +390,5 @@ Deno.test("Phase1 twin recap partition: named scope and global recap retain inac
     }
   });
 });
+
+function runCommerceStateRuntime(db:Parameters<typeof originalCommerceRuntime>[0],input:Parameters<typeof originalCommerceRuntime>[1]){return runWithVisitorFixture(originalCommerceRuntime,db,input,owner);}

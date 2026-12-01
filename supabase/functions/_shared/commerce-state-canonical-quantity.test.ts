@@ -62,7 +62,7 @@ Deno.test("Task3C canonical quantity never supplies default or unconfirmed count
   }
   const zero = snapshot(); zero.entities[0].quantity = 0; zero.entities[0].attributes.quantity_basis = "customer_explicit";
   const result = await query(zero, reading("training-kit"));
-  assert(result?.state_path === "entities.0.quantity", JSON.stringify(result));
+  assert(result?.state_path !== "entities.0.quantity", "Legacy zero without field evidence remains unknown: "+JSON.stringify(result));
 });
 Deno.test("Task3C canonical quantity refuses absent, weak, ambiguous and competing interpretations", async () => {
   const variants: Array<{ label: string; state: ConversationCommerceState; frame: CommerceSemanticFrame | null }> = [];
@@ -180,7 +180,7 @@ Deno.test("Task3C no-reading singleton requires a current sourced customer quant
 
 Deno.test("Task3C no-reading compatibility retains explicit zero and a sole valid customer record", async () => {
   const zero=snapshot();zero.entities[0].quantity=0;zero.entities[0].attributes.quantity_basis="customer_explicit";
-  const none=await query(zero,null);assert(none?.state_path==="entities.0.quantity"&&none.reply?.includes("0"),JSON.stringify(none));
+  const none=await query(zero,null);assert(none?.state_path!=="entities.0.quantity", "Legacy source label alone cannot attest zero: "+JSON.stringify(none));
   const s=snapshot();s.entities.push({...structuredClone(s.entities[0]),entity_id:"system-container",quantity:99,
     provenance:{source_type:"system",source_message_id:"not-customer"}});
   const result=await query(s,null);

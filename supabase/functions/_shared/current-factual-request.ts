@@ -1,3 +1,4 @@
+import {knownCommerceQuantity} from "./commerce-state-contract.ts";
 import {
   classifyCanonicalConversationTurn, factualSubject, literalFactualSubject, resolveFactualFollowup,
   type SemanticHistoryRow,
@@ -1488,7 +1489,7 @@ export function serializeCurrentFactualQuery(
   const readEntity = (entity: typeof entities[number]) => ({
     subject: entity.model ?? entity.attributes.model ?? entity.attributes.product_name ?? entity.attributes.name ?? entity.category,
     unit: typeof entity.attributes.unit === "string" ? clean(entity.attributes.unit) : null,
-    quantity: entity.attributes.quantity_basis === "customer_explicit" ? entity.quantity : null,
+    quantity: entity.attributes.quantity_basis === "customer_explicit" ? knownCommerceQuantity(entity) : null,
     constraints: normalizeDecisionContext(entity.constraints), attributes: normalizeDecisionContext(entity.attributes.semantic_attributes),
   });
   const prior = entities.filter(entity => !current.some(next => matches(entity, next))).map(readEntity);
@@ -1496,7 +1497,7 @@ export function serializeCurrentFactualQuery(
     const candidates = entities.filter(previous => matches(previous, entity));
     const previous = candidates.length === 1 ? candidates[0] : null;
     return {subject: entity.model ?? entity.name, unit: entity.unit ?? previous?.attributes.unit ?? null,
-      quantity: entity.quantity ?? (previous?.attributes.quantity_basis === "customer_explicit" ? previous.quantity : null),
+      quantity: entity.quantity ?? (previous?.attributes.quantity_basis === "customer_explicit" ? knownCommerceQuantity(previous) : null),
       constraints: mergeDecisionContext(previous?.constraints, entity.constraints),
       attributes: mergeDecisionContext(previous?.attributes.semantic_attributes, entity.attributes)};
   });

@@ -1,3 +1,4 @@
+import {knownCommerceQuantity} from "./commerce-state-contract.ts";
 import { deriveTypedCustomerMoneyFacts } from "./customer-money-facts.ts";
 import type { ConversationCommerceState } from "./commerce-state-contract.ts";
 import type {
@@ -225,10 +226,10 @@ export function deriveServiceRuntimeInputs(input: {
       const active = (input.commerce?.entities ?? []).filter((entity) =>
         !["cancelled", "deferred"].includes(entity.status)
       );
-      return active.length === 1 ? active[0].quantity : undefined;
+      return active.length === 1 && active[0].attributes.quantity_basis !== "system_default" ? knownCommerceQuantity(active[0]) ?? undefined : undefined;
     })(),
     fallback_quantity_source_message_id: input.commerce?.entities.length === 1
-      ? input.commerce.entities[0].provenance.source_message_id ?? undefined
+      ? input.commerce.entities[0].quantity_evidence?.source_message_id ?? input.commerce.entities[0].provenance.source_message_id ?? undefined
       : undefined,
   });
   const calculation = {

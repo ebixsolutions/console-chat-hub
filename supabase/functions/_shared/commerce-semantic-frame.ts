@@ -1079,11 +1079,14 @@ function decodeProviderSemanticTree(value: Record<string, unknown>): Record<stri
   // native vocabulary's types/required fields/enums BEFORE normalization can
   // coerce a malformed quantity or turn a string context into an empty object.
   // Canonical bounds, sanitization and business authority remain unchanged.
-  const vocabulary = semanticSchemaMismatch(delta,COMMERCE_SEMANTIC_DELTA_SCHEMA);
+  const signedRelative=delta.additive===true&&["ADD_ITEM","SET_QUANTITY","UPDATE_ITEM"].includes(String(value.operation));
+  const validationSchema=signedRelative?structuredClone(COMMERCE_SEMANTIC_DELTA_SCHEMA):COMMERCE_SEMANTIC_DELTA_SCHEMA;
+  if(signedRelative)delete (validationSchema.properties.entities.items.properties.quantity as {minimum?:number}).minimum;
+  const vocabulary = semanticSchemaMismatch(delta,validationSchema);
   if(vocabulary)return fail("canonical_vocabulary",vocabulary);
   for(const entry of [...(Array.isArray(delta.entities)?delta.entities:[]),...(Array.isArray(delta.referents)?delta.referents:[])]) {
     if(isRecord(entry)&&(typeof entry.confidence!=="number"||entry.confidence<0||entry.confidence>1 ||
-      entry.quantity!==undefined&&entry.quantity!==null&&(typeof entry.quantity!=="number"||entry.quantity<0)))return fail("canonical_range");
+      entry.quantity!==undefined&&entry.quantity!==null&&(typeof entry.quantity!=="number"||!Number.isFinite(entry.quantity)||(entry.quantity<0&&!signedRelative))))return fail("canonical_range");
   }
   return {...delta,operation:value.operation,confidence:value.confidence};
 }
@@ -1770,7 +1773,7 @@ export function normalizeCommerceSemanticFrame(value: unknown, onReject?: Reject
     const name = clean(raw.name, 200);
     if (!name) return reject("canonical_entity_name");
     const q = raw.quantity == null ? null : Number(raw.quantity);
-    const quantity = q === null || !Number.isFinite(q) || q < 0 ? null : q;
+    const quantity = q === null || !Number.isFinite(q) || (q < 0 && value.additive !== true) ? null : q;
     let attributes: Record<string, DecisionValue>, constraints: Record<string, DecisionValue>;
     const contexts: Record<string, Record<string, DecisionValue>> = {};
     for (const container of ["attributes", "constraints"] as const) {

@@ -1,5 +1,5 @@
 import { createEmptyConversationCommerceState, type ConversationCommerceState } from "./commerce-state-contract.ts";
-import { reduceTurn, runCommerceStateRuntime, type CommerceRuntimeInput, type CommerceStateDbClient } from "./commerce-state-runtime-base.ts";
+import { reduceTurn, runCommerceStateRuntime as runCommerceStateRuntimeBase, type CommerceRuntimeInput, type CommerceStateDbClient } from "./commerce-state-runtime-base.ts";
 import type { CommerceSemanticFrame } from "./commerce-semantic-frame.ts";
 
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
@@ -43,6 +43,17 @@ function store(previous: ConversationCommerceState) {
     },
   };
   return { db, live };
+}
+
+const visitorFixtures=new WeakMap<object,Map<string,{id:string;conversation_id:string;role:string;content:string;is_recalled:boolean}>>();
+async function runCommerceStateRuntime(db:CommerceStateDbClient,turn:CommerceRuntimeInput){
+  let rows=visitorFixtures.get(db);
+  if(!rows){rows=new Map();visitorFixtures.set(db,rows);const original=db.from.bind(db);
+    db.from=((table:string)=>table==="conversations"?{select:()=>({eq:()=>({maybeSingle:async()=>({data:{id:owner.conversation_id,company_id:owner.company_id},error:null})})})}:
+      table==="messages"?{select:()=>({eq:(_column:string,id:string)=>({maybeSingle:async()=>({data:rows!.get(id)??null,error:null})})})}:original(table)) as CommerceStateDbClient["from"];
+  }
+  rows.set(turn.source_message_id,{id:turn.source_message_id,conversation_id:owner.conversation_id,role:"visitor",content:turn.text,is_recalled:false});
+  return await runCommerceStateRuntimeBase(db,turn);
 }
 
 Deno.test("Task3C source-bound full-entity correction uses the existing exact lifecycle receipt across industries", async () => {

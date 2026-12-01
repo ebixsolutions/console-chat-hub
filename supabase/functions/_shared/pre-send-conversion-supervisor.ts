@@ -1,3 +1,4 @@
+import {knownCommerceQuantity} from "./commerce-state-contract.ts";
 import { PAIRED_SITE_KEY,PAIRED_SITE_PATH,PAIRED_SITE_REASON,readPairedSiteReceipt,pairedSiteReply,pairedSiteSourceMatches,pairedSiteOwnerSourceMatches, SCOPED_AREA_KEY,SCOPED_AREA_PATH,SCOPED_AREA_REASON,readScopedAreaReceipt,scopedAreaReply,scopedAreaSources } from "./contextual-customer-update.ts";
 /**
  * B2 — fail-closed pre-send conversion supervisor.
@@ -317,7 +318,7 @@ function isTrustedReadOnlyRecap(input: B2EvaluationInput, draft: string): boolea
   // A canonical portfolio may consist entirely of deferred/cancelled entities.
   // Their inactive facts and exact proof bindings are validated below.
   if (!s.state.entities.length || !active.every((e) =>
-    p.memory.active_entities.some((me) => me.entity_id === e.entity_id && me.quantity === e.quantity)
+    p.memory.active_entities.some((me) => me.entity_id === e.entity_id && me.quantity === knownCommerceQuantity(e))
   )) return false;
   const inactive = s.state.entities.filter((e) => e.status === "cancelled" || e.status === "deferred");
   if (inactive.some(e => !p.memory.cancelled_or_superseded.some(f => f.entity_id === e.entity_id && f.value === e.status && f.source_message_id === e.provenance.source_message_id))) return false;
@@ -337,7 +338,7 @@ function isTrustedReadOnlyRecap(input: B2EvaluationInput, draft: string): boolea
         if (typeof value === "string" && !draft.includes(value)) return false;
       }
     }
-    if (entity.quantity > 0 && /(?:共|total|數量|数量)/i.test(draft) &&
+    if (entity.quantity !== null && entity.quantity > 0 && /(?:共|total|數量|数量)/i.test(draft) &&
       !new RegExp(`(?:共|total|數量|数量).{0,10}(?:${entity.quantity}|${["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][entity.quantity] ?? "(?!)"})\\s*(?:部|台|units?)`, "i").test(draft)) return false;
   }
   for (const fact of p.memory.cancelled_or_superseded) {
@@ -1346,7 +1347,7 @@ function isTrustedLifecycleCommit(input: B2EvaluationInput, draft: string): bool
     INSTALLATION_CONFIRMED.test(draft) || INSTALLATION_COMPLETED.test(draft) ||
     extractMoneyMentions(draft).length > 0) return false;
   const transition = verifyEntityLifecycleTransition(proof.source_text, proof.previous_state,
-    input.snapshot.state, proof.source_message_id);
+    input.snapshot.state, proof.source_message_id,null,proof.reading);
   return transition.valid && equalJson(transition.plans, proof.plans) &&
     equalJson(transition.targetIds, proof.target_entity_ids);
 }

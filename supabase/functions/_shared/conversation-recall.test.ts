@@ -302,7 +302,7 @@ Deno.test("Task3C original Ticket source sequence stops six-browser-tabs from be
       language:"zh-TW",history:turns.slice(0,index).map(content=>({role:"visitor",content})),
     },buildCommerceEntityHints(turns.slice(0,index+1).reverse()));
     const old=state.entities.find(e=>e.model==="CW-SUL70BA");
-    assert(old && old.quantity===0 && old.attributes.quantity_basis==="system_default",
+    assert(old && old.quantity===null && old.attributes.quantity_basis==="system_default",
       "unknown original item and explicit SKU must survive without assumed appliance quantity");
     assert(old.provenance.source_message_id==="70000000-0000-4000-8000-000000000001",
       "browser 8/6 cannot replace the original Visitor source");

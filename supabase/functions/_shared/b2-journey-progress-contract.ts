@@ -1,3 +1,5 @@
+import {readingLifecycleTarget,type ReadingQuantityInput} from "./commerce-semantic-adapter.ts";
+import {knownCommerceQuantity} from "./commerce-state-contract.ts";
 import { matchesReferenceLabel } from "./industry-agent-registry.ts";
 import { resolveSourceOwnedSubject, sourceOwnedSubjectLabels } from "./commerce-subject-resolution.ts";
 import type { ConversationCommerceState } from "./commerce-state-contract.ts";
@@ -18,8 +20,17 @@ export interface B2LifecyclePlan {
 /** Lifecycle and focus are separate clauses. An unbound lifecycle verb is never inferred from history. */
 export function resolveEntityLifecyclePlan(
   text: string, state: ConversationCommerceState,
-  options: { accepted_entity_ref?: string | null } = {},
+  options: { accepted_entity_ref?: string | null; reading?:ReadingQuantityInput | null } = {},
 ): { kind: "mutation"; plans: B2LifecyclePlan[] } | { kind: "ambiguous"; action: "deferred" | "cancelled" } | { kind: "none" } {
+  if(options.reading){
+    const reading=readingLifecycleTarget({...options.reading,text},state);
+    if(reading?.kind==="ambiguous")return{kind:"ambiguous",action:options.reading.semantic_frame?.operation==="DEFER"?"deferred":"cancelled"};
+    if(reading?.kind==="one"){
+      const q=knownCommerceQuantity(reading.entity);
+      if(reading.count!==null&&(q===null||reading.count!==q))return{kind:"none"};
+      return{kind:"mutation",plans:[{target_category:reading.entity.category,target_entity_id:reading.entity.entity_id,action:reading.action,focus_category:null}]};
+    }
+  }
   const normalized = requirementMutationText(text).trim().toLowerCase();
   const operation = (part: string): "deferred" | "cancelled" => /取消|唔要|不要|cancel\b/i.test(part) && !/暫時唔|暫時不|暂时不/i.test(part) ? "cancelled" : "deferred";
   const ambiguous = () => ({kind:"ambiguous" as const,action:operation(normalized)});
@@ -112,6 +123,7 @@ export function resolveEntityLifecyclePlan(
 
 export interface B2TrustedLifecycleCommit {
   contract: "entity-lifecycle-commit-v1";
+  reading?:ReadingQuantityInput;
   company_id: string;
   source_message_id: string;
   source_text: string;
@@ -128,9 +140,9 @@ export interface B2TrustedLifecycleCommit {
 
 export function verifyEntityLifecycleTransition(
   text: string, before: ConversationCommerceState, after: ConversationCommerceState,
-  sourceMessageId: string, acceptedEntityRef: string | null = null,
+  sourceMessageId: string, acceptedEntityRef: string | null = null, reading?:ReadingQuantityInput,
 ): { valid: true; plans: B2LifecyclePlan[]; targetIds: string[] } | { valid: false } {
-  const resolved = resolveEntityLifecyclePlan(text, before, {accepted_entity_ref:acceptedEntityRef});
+  const resolved = resolveEntityLifecyclePlan(text, before, {accepted_entity_ref:acceptedEntityRef,reading});
   if (resolved.kind !== "mutation" || before.entities.length !== after.entities.length ||
     JSON.stringify(b2JourneyTransactionBoundary(before)) !== JSON.stringify(b2JourneyTransactionBoundary(after))) return { valid: false };
   const targetIds: string[] = [];
@@ -168,6 +180,7 @@ export function verifyEntityLifecycleTransition(
     const committed = after.entities[index];
     if (entity.entity_id !== committed.entity_id || entity.category !== committed.category ||
       entity.quantity !== committed.quantity ||
+      !sameCanonicalJson(entity.quantity_evidence??null,committed.quantity_evidence??null) ||
       !sameCanonicalJson(entity.attributes, committed.attributes) ||
       !sameCanonicalJson(entity.constraints, committed.constraints) ||
       entity.model !== committed.model || entity.brand !== committed.brand ||

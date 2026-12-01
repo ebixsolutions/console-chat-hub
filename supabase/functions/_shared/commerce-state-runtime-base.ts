@@ -22,8 +22,12 @@ import { matchesReferenceLabel } from "./industry-agent-registry.ts";
 import { resolveSourceOwnedSubject,sourceOwnedSubjectLabels,customerOwnedDisplayLabel,safeCustomerDisplayText,canonicalUnitPartitions,renderCanonicalUnitPartition } from "./commerce-subject-resolution.ts";
 import {
   type ConversationCommerceState,
+  type CommerceQuantityEvidence,
   createEmptyConversationCommerceState,
   isConversationCommerceState,
+  knownCommerceQuantity,
+  totalKnownCommerceQuantity,
+  verifyCommerceQuantityEvidence,
 } from "./commerce-state-contract.ts";
 import { isCanonicalConversationMemory } from "./conversation-long-memory.ts";
 import { exactProductIdentifiers } from "./natural-customer-response.ts";
@@ -66,6 +70,9 @@ import {
   mergeCommerceEntityHints,
   semanticFrameToEntityHints,
   semanticFrameToStateEvents,
+  bindReadingQuantities,
+  readingQuantityStateEvents,
+  readingLifecycleTarget,
   sourceBoundMixedCustomerFactEvents,
   sourceBoundCustomerDeclarationClauses,
 } from "./commerce-semantic-adapter.ts";
@@ -1880,7 +1887,7 @@ export async function loadCommerceState(
     throw new Error("commerce_state_scope_mismatch");
   }
   const revision = typeof data["revision"] === "number" ? data["revision"] : Number(data["revision"] ?? 0);
-  const state = data["state"];
+  const state = structuredClone(data["state"]);
   return {
     state: state as ConversationCommerceState,
     revision: Number.isFinite(revision) && revision > 0 ? revision : 0,
@@ -2161,7 +2168,7 @@ function deriveA3RuntimeEvents(
       events.push({
         type: "SET_ENTITY_QUANTITY",
         entity_id: active[0].entity_id,
-        quantity: active[0].quantity + quantity,
+        quantity: active[0].quantity === null ? null : active[0].quantity + quantity,
         provenance,
       });
       events.push({ type: "SET_ENTITY_STATUS", entity_id: active[0].entity_id, status: "tentative", provenance });
@@ -2192,7 +2199,8 @@ function deriveA3RuntimeEvents(
     }
     if (quantity !== null && (additive || mentioned.length === 1)) {
       const existing = previous.entities.find((entity) => entity.entity_id === hint.entity_id);
-      const nextQuantity = additive && existing ? existing.quantity + quantity : quantity;
+      if(additive && existing && existing.quantity === null) continue;
+      const nextQuantity = additive && existing ? existing.quantity! + quantity : quantity;
       events.push({ type: "SET_ENTITY_QUANTITY", entity_id: hint.entity_id, quantity: nextQuantity, provenance });
     }
     if (quantity !== null || explicitCreation) {
@@ -2676,7 +2684,7 @@ function hasSourceBoundQuantityMutation(
   // An echoed model unit is a proposal, not the target's declared dimension.
   // A known entity unit or an actually selected industry supplies that basis.
   const unit = target?.attributes.unit ?? (target
-    ? industryEntityQuantityUnit(target.entity_id, input.language, target.quantity) : null);
+    ? target.quantity === null ? null : industryEntityQuantityUnit(target.entity_id, input.language, target.quantity) : null);
   const extraUnits = [unit]
     .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
     .map(value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -2708,7 +2716,8 @@ function hasSourceBoundQuantityMutation(
       (matches.length === 1 ? countTokenValue(matches[0][1]) : null);
     if (localQuantity === null) continue;
     const additive = detectAdditiveEntityCreationSignal(clause);
-    const expected = additive && target ? target.quantity + localQuantity : localQuantity;
+    if(additive && target && target.quantity === null)continue;
+    const expected = additive && target ? target.quantity! + localQuantity : localQuantity;
     if (event.quantity !== expected) continue;
     const literal = matches.filter(match => countTokenValue(match[1]) === localQuantity).at(-1);
     if (!literal) continue;
@@ -2773,7 +2782,7 @@ function verifiedLifecycleProposal(input:CommerceRuntimeInput,state:Conversation
   // name one complete, customer-owned canonical subject in the current source.
   // A stored unit is a data constraint, never a classifier vocabulary. An
   // unpartitioned group needs clarification rather than invented child rows.
-  if(entity.quantity>1){
+  if(entity.quantity!==null&&entity.quantity>1){
     const proposed=frame.entities.length===1?frame.entities[0]:null;
     const unit=typeof entity.attributes.unit==="string"?entity.attributes.unit.trim():null;
     const name=proposed?.name.normalize("NFKC").trim().toLowerCase()??"";
@@ -2809,6 +2818,10 @@ function verifiedLifecycleProposal(input:CommerceRuntimeInput,state:Conversation
   return {entity,action};
 }
 function acceptedLifecycleEntityRef(input:CommerceRuntimeInput,state:ConversationCommerceState):string|null {
+  const reading=readingLifecycleTarget(input,state);
+  if(reading?.kind==='one'&&!isReadOnlyCommerceQuestion(input.text,input.semantic_frame)&&
+     !isHistoricalOrConditionalCustomerCalculationRequest(input.text))return reading.entity.entity_id;
+  if(reading?.kind==='ambiguous')return null;
   const proposal=verifiedLifecycleProposal(input,state);
   if(!proposal)return null;
   // Single source of lifecycle interpretation guard: no independent second
@@ -2920,6 +2933,11 @@ function resolveBoundLifecyclePlan(
   // proposal. It cannot start lifecycle handling against a confident,
   // non-lifecycle customer request such as "do not check models yet".
   const frame=input.semantic_frame;
+  const reading=readingLifecycleTarget(input,state);
+  if(reading&&!isReadOnlyCommerceQuestion(input.text,frame)&&!isHistoricalOrConditionalCustomerCalculationRequest(input.text)){
+    if(reading.kind==='ambiguous')return{kind:'ambiguous',action:frame?.operation==='DEFER'?'deferred':'cancelled'};
+    return{kind:'mutation',plans:[{target_category:reading.entity.category,target_entity_id:reading.entity.entity_id,action:reading.action,focus_category:null}]};
+  }
   if(frame && frame.confidence>=0.72 && !frame.ambiguity.is_ambiguous &&
      !["DEFER","CANCEL_ITEM","REMOVE_ITEM"].includes(frame.operation))
     return {kind:"none"};
@@ -3221,7 +3239,7 @@ function reduceSingleTurn(
           ? affirmativeAggregateGoal : candidates.length===1
           ?attestedItemQuantity(input.text,candidates[0].name,
              candidates[0].quantity,candidates[0].unit):null;
-        event={...event,entity:{...event.entity,quantity:attested??0,
+        event={...event,entity:{...event.entity,quantity:attested,
           attributes:{...event.entity.attributes,
             quantity_basis:attested===null?"system_default":"customer_explicit"}}};
       }
@@ -3524,6 +3542,7 @@ function sourceBoundPartialUnitRetention(
     .map(m=>countTokenValue(m[1])??words[m[1].toLowerCase()]??null)
     .filter((n):n is number=>n!==null);
   const explicitTotal=counted.includes(proposed.quantity);
+  if(entity.quantity===null)return null;
   const delta=entity.quantity-proposed.quantity;
   const cancelled=/(?:取消|唔要|不要|cancel\b|remove\b)/iu.test(text) &&
     !/(?:唔係|不是|並非|并非)\s*(?:要)?取消/iu.test(text);
@@ -3819,7 +3838,7 @@ function sourceBoundLegacyCollapsedCancellation(
     !active[0].provenance.source_message_id)return null;
   const entity=active[0],unit=entity.attributes.unit;
   if(typeof unit!=="string"||!/^[\p{L}\p{N}]{1,12}$/u.test(unit)||
-    !Number.isInteger(entity.quantity)||entity.quantity<2||entity.quantity>100)return null;
+    entity.quantity===null||!Number.isInteger(entity.quantity)||entity.quantity<2||entity.quantity>100)return null;
   const prior=(input.history??[]).find(row=>
     row.id===entity.provenance.source_message_id&&
     ["visitor","user","customer"].includes(row.role));
@@ -3924,7 +3943,7 @@ function contextualGoalLifecycle(input: CommerceRuntimeInput, previous: Conversa
       reference.source !== "persistent_state" || reference.confidence < 0.9)) return null;
   const virtualId = "contextual-item:" + goal.goal_id;
   const view = { ...previous, entities: [...previous.entities, {
-    entity_id: virtualId, category: goal.subject_label, quantity: 0, status: "researching" as const,
+    entity_id: virtualId, category: goal.subject_label, quantity: null, status: "researching" as const,
     attributes: { product_name: goal.subject_label }, constraints: {},
     provenance: { source_type: "customer" as const, source_message_id: goal.source_message_id },
   }] };
@@ -4177,7 +4196,7 @@ function sourceBoundDimensionReduction(previous: ConversationCommerceState,
     if (!targets.has(entity.entity_id) && JSON.stringify(entity) !== JSON.stringify(old)) return false;
     if (targets.has(entity.entity_id) && old && (entity.quantity !== old.quantity || entity.status !== old.status)) return false;
     if (mixedDimensionStatement && targets.has(entity.entity_id)) {
-      if (!old && (entity.quantity !== 0 || entity.status !== "tentative")) return false;
+      if (!old && (entity.quantity !== null || entity.status !== "tentative")) return false;
       if (old) {
         const { constraints: _priorConstraints, provenance: _priorProvenance, ...priorIdentity } = old;
         const { constraints: _nextConstraints, provenance: _nextProvenance, ...nextIdentity } = entity;
@@ -4456,6 +4475,49 @@ function reduceTurnCandidate(previous: ConversationCommerceState,input: Commerce
       // part after exact sentence/source validation; no invented entity.
       !input.semantic_frame.customer_facts?.length) return previous;
   if (isHistoricalOrConditionalCustomerCalculationRequest(input.text)) return previous;
+  const readingFrame=input.semantic_frame;
+  if(readingFrame?.entities.some(item=>[item.model,item.sku].some(identity=>identity&&
+    !matchesReferenceLabel(input.text,identity)&&!previous.entities.some(e=>e.entity_id===item.entity_ref&&
+      (e.model===identity||e.attributes.sku===identity)&&(!readingFrame.demands?.length||readingFrame.referents.some(ref=>ref.ref===e.entity_id&&ref.source==="persistent_state"&&ref.confidence>=.72))))))return previous;
+
+  if(readingFrame&&(readingFrame.confidence<.72||readingFrame.ambiguity.is_ambiguous)&&readingFrame.entities.length)return previous;
+  if(readingFrame&&['ASK_FACT','ASK_CALCULATION','NO_STATE_CHANGE'].includes(readingFrame.operation)&&['customer_fact_recall','merchant_fact_query'].includes(readingFrame.intent)&&
+     !readingFrame.customer_correction&&!readingFrame.additive&&!readingFrame.customer_facts?.length&&
+     readingFrame.entities.every(e=>!Object.keys(e.attributes).length&&!Object.keys(e.constraints).length))return previous;
+  if(readingFrame&&['ASK_FACT','ASK_CALCULATION','NO_STATE_CHANGE'].includes(readingFrame.operation)&&readingFrame.entities.some(e=>e.quantity!==null))return reduceCommerceState(previous,sourceBoundMixedCustomerFactEvents(readingFrame,previous,input.text,input.source_message_id,input.occurred_at??null));
+  if(readingFrame&&['ASK_FACT','ASK_CALCULATION','NO_STATE_CHANGE'].includes(readingFrame.operation)&&readingFrame.intent!=='customer_guidance'&&readingFrame.entities.length&&!readingFrame.customer_facts?.length&&readingFrame.entities.every(e=>!Object.keys(e.attributes).length&&!Object.keys(e.constraints).length))return previous;
+  const readingQuantity=readingQuantityStateEvents(input,previous,sourceContext?.state_revision??0);
+  if(readingQuantity?.kind==='rejected')return reduceCommerceState(previous,sourceBoundMixedCustomerFactEvents(readingFrame,previous,input.text,input.source_message_id,input.occurred_at??null));
+  if(readingQuantity?.kind==='handled'){
+    // Existing unit replacement integrity remains an independent veto. A
+    // newly accepted count cannot bypass the original field replacement gate.
+    if(readingQuantity.bindings.some(b=>b.previous&&b.previous.attributes.unit!==b.unit)&&
+      sourceBoundQuantityUnit(input,previous)===null)return previous;
+    let next=reduceCommerceState(previous,readingQuantity.events);
+    const facts=sourceBoundMixedCustomerFactEvents(readingFrame,next,input.text,input.source_message_id,input.occurred_at??null);
+    if(facts.length)next=reduceCommerceState(next,facts);
+    return next;
+  }
+  const lifecycleReading=readingLifecycleTarget(input,previous);
+  if(lifecycleReading?.kind==='ambiguous')return previous;
+  if(lifecycleReading?.kind==='one'&&!isReadOnlyCommerceQuestion(input.text,readingFrame)){
+    const target=lifecycleReading.entity,quantity=knownCommerceQuantity(target),count=lifecycleReading.count;
+    const source={source_type:'customer' as const,source_message_id:input.source_message_id,recorded_at:input.occurred_at??null};
+    if(count!==null&&quantity!==null&&count<quantity){
+      if(!target.quantity_evidence||!lifecycleReading.token||count===0)return previous;
+      const childId=target.entity_id+':unit-status:'+input.source_message_id;
+      const revision=sourceContext?.state_revision??0;
+      const common={version:1 as const,company_id:input.company_id,conversation_id:input.conversation_id,source_message_id:input.source_message_id,
+        state_revision:revision+1,unit:String(target.attributes.unit),token:{...lifecycleReading.token}};
+      return reduceCommerceState(previous,[{type:'UPDATE_ENTITY',entity_id:target.entity_id,patch:{quantity:quantity-count,constraints:{...target.constraints,customer_inactive_unit_count:count,customer_inactive_unit_status:lifecycleReading.action},
+        quantity_evidence:{...common,entity_id:target.entity_id,kind:'derived',value:quantity-count,delta:-count,
+          base:{value:quantity,state_revision:revision,evidence:target.quantity_evidence}}},provenance:source},
+        {type:'ADD_ENTITY',entity:{...target,entity_id:childId,quantity:count,status:lifecycleReading.action,
+          attributes:{...target.attributes,customer_part_of_entity_id:target.entity_id,quantity_basis:'customer_explicit',customer_unit_partition:'source_bound_status'},constraints:{...target.constraints,source_bound_partial_unit:true},
+          quantity_evidence:{...common,entity_id:childId,kind:'literal',value:count},provenance:source}}]);
+    }
+    return reduceCommerceState(previous,[{type:'SET_ENTITY_STATUS',entity_id:target.entity_id,status:lifecycleReading.action,provenance:source}]);
+  }
   const oldCollapsed=sourceBoundLegacyCollapsedCancellation(previous,input);
   if(oldCollapsed)return reduceCommerceState(previous,oldCollapsed);
   // A high-confidence lifecycle proposal without an accepted B2 target/action
@@ -4502,7 +4564,7 @@ function reduceTurnCandidate(previous: ConversationCommerceState,input: Commerce
       const model=models[0],source={source_type:"customer" as const,source_message_id:input.source_message_id,recorded_at:input.occurred_at??null};
       state=reduceCommerceState(state,[{type:"ENSURE_ENTITY",entity:{
         entity_id:"generic:"+model.toLowerCase(),category:"generic_product",
-        brand:null,model,quantity:0,status:"tentative",
+        brand:null,model,quantity:null,status:"tentative",
         attributes:{product_name:model,customer_subject_aliases:[model],unit:null,quantity_basis:"system_default"},
         constraints:{},provenance:source,
       }}]);
@@ -4662,6 +4724,22 @@ function rpcResult(data: unknown): { result: string; applied_revision: number | 
   return { result, applied_revision: typeof applied === "number" ? applied : null };
 }
 
+async function verifiedQuantitySources(db:CommerceStateDbClient,input:Pick<CommerceRuntimeInput,"company_id"|"conversation_id">,state:ConversationCommerceState):Promise<Array<{id:string;content:string}>|null>{
+  try{
+    const ticket=await db.from("conversations").select("id,company_id").eq("id",input.conversation_id).maybeSingle();
+    if(ticket.error||!isRecord(ticket.data)||ticket.data.id!==input.conversation_id||ticket.data.company_id!==input.company_id)return null;
+    const ids=new Set<string>();
+    const collect=(p:CommerceQuantityEvidence|null|undefined,depth=0):void=>{if(!p||depth>16)return;ids.add(p.source_message_id);if(p.base)collect(p.base.evidence,depth+1);};
+    state.entities.forEach(e=>collect(e.quantity_evidence));
+    if(!ids.size||ids.size>128)return null;
+    const results=await Promise.all([...ids].map(id=>db.from("messages").select("id,conversation_id,role,content,is_recalled").eq("id",id).maybeSingle()));
+    if(results.some(r=>r.error||!isRecord(r.data)||r.data.conversation_id!==input.conversation_id||r.data.role!=="visitor"||r.data.is_recalled!==false||typeof r.data.content!=="string"))return null;
+    const rows=results.map(r=>r.data as Record<string,unknown>);
+    if(new Set(rows.map(r=>r.id)).size!==ids.size||rows.some(r=>typeof r.id!=="string"||!ids.has(r.id)))return null;
+    return rows.map(r=>({id:r.id as string,content:r.content as string}));
+  }catch{return null;}
+}
+
 export async function persistCommerceTurn(
   db: CommerceStateDbClient,
   input: CommerceRuntimeInput,
@@ -4677,6 +4755,31 @@ export async function persistCommerceTurn(
   const loaded = await loadCommerceState(db, input.conversation_id, input.company_id);
   let expected = loaded.revision;
   let previous = loaded.state;
+  // Reading proposes; only same-ticket server-read Visitor text can authorize
+  // these field proofs. Re-read every base source in the derived lineage.
+  const readingMutation=readingQuantityStateEvents(input,previous,expected)!==null ||
+    readingLifecycleTarget(input,previous)?.kind==="one";
+  if(readingMutation){
+    try {
+      const ticket=await db.from("conversations").select("id,company_id").eq("id",input.conversation_id).maybeSingle();
+      const source=await db.from("messages").select("id,conversation_id,role,content,is_recalled").eq("id",input.source_message_id).maybeSingle();
+      const row=source.data;
+      if(ticket.error||!isRecord(ticket.data)||ticket.data.id!==input.conversation_id||ticket.data.company_id!==input.company_id||
+        source.error||!isRecord(row)||row.id!==input.source_message_id||row.conversation_id!==input.conversation_id||
+        row.is_recalled!==false||!["visitor","customer","user"].includes(String(row.role))||typeof row.content!=="string"||
+        (row.content!==input.text && customerBusinessText(requirementMutationText(clean(row.content)))!==input.text))throw Error("source");
+      const ids=new Set<string>([input.source_message_id]);
+      const collect=(p:CommerceQuantityEvidence|null|undefined):void=>{if(!p)return;ids.add(p.source_message_id);if(p.base)collect(p.base.evidence);};
+      previous.entities.forEach(e=>collect(e.quantity_evidence));
+      const readRows=await Promise.all([...ids].map(id=>db.from("messages").select("id,conversation_id,role,content,is_recalled").eq("id",id).maybeSingle()));
+      const originals={data:readRows.map(result=>result.data).filter(isRecord)};
+      if(readRows.some(result=>result.error)||originals.data.length!==ids.size||
+        new Set(originals.data.map(r=>r.id)).size!==ids.size||originals.data.some(r=>
+          r.conversation_id!==input.conversation_id||r.is_recalled!==false||
+          !["visitor","customer","user"].includes(String(r.role))||typeof r.content!=="string"))throw Error("lineage");
+      input={...input,text:row.content,history:originals.data.map((r:Record<string,unknown>)=>({id:String(r.id),role:String(r.role),content:String(r.content)}))};
+    }catch{return{previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};}
+  }
   const aggregateQuantity = sourceBoundAffirmativeAggregateGoal(input, previous);
   const selected = input.semantic_frame?.entities[0];
   const independentlyCountedNewItem = selected && !previous.entities.some(entity => entity.entity_id === selected.entity_ref) &&
@@ -4720,6 +4823,11 @@ export async function persistCommerceTurn(
         result: "no_semantic_change",
       };
     }
+    const newProofs=next.entities.filter(e=>e.quantity_evidence?.source_message_id===input.source_message_id);
+    if(newProofs.length){
+      const rows=(input.history??[]).filter(r=>r.id&&r.role==="visitor").map(r=>({id:r.id!,content:r.content}));
+      if(newProofs.some(e=>!verifyCommerceQuantityEvidence(e,{...input,revision:expected+1},rows)))return{previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};
+    }
     const { data, error } = await db.rpc(COMMERCE_STATE_RPC, {
       p_conversation_id: input.conversation_id,
       p_company_id: input.company_id,
@@ -4738,7 +4846,7 @@ export async function persistCommerceTurn(
     }
     const parsed = rpcResult(data);
     if (parsed.result === "success") {
-      if ((aggregateQuantity !== null || input.semantic_frame?.entities.some(item => Object.keys(item.constraints).some(key => dimensionKeyAxis(key))) ||
+      if ((readingMutation || aggregateQuantity !== null || input.semantic_frame?.entities.some(item => Object.keys(item.constraints).some(key => dimensionKeyAxis(key))) ||
           hasContextualScopeFactProposal(input) || hasContextualScopeAllocation(input) || hasScopedAreaProposal(input.semantic_frame) || hasPairedSiteProposal(input.semantic_frame) ||
           contextualGoalLifecycle(input, previous, contextualSourceContext(input, expected))) &&
         parsed.applied_revision !== expected + 1) {
@@ -4754,7 +4862,7 @@ export async function persistCommerceTurn(
       };
     }
     if (parsed.result === "source_message_already_applied" &&
-      (hasContextualScopeFactProposal(input) || hasContextualScopeAllocation(input) || hasScopedAreaProposal(input.semantic_frame) || hasPairedSiteProposal(input.semantic_frame))) {
+      (readingMutation || hasContextualScopeFactProposal(input) || hasContextualScopeAllocation(input) || hasScopedAreaProposal(input.semantic_frame) || hasPairedSiteProposal(input.semantic_frame))) {
       // A dedup receipt does not commit the candidate built in this attempt.
       // Read the canonical state before any source-bound acknowledgement.
       const reloaded = await loadCommerceState(db, input.conversation_id, input.company_id);
@@ -4764,7 +4872,7 @@ export async function persistCommerceTurn(
     }
     if (parsed.result === "revision_conflict" && attempt === 0) {
       const reloaded = await loadCommerceState(db, input.conversation_id, input.company_id);
-      if(aggregateQuantity !== null || hasScopedAreaProposal(input.semantic_frame)||hasPairedSiteProposal(input.semantic_frame))return {previous_state:reloaded.state,state:reloaded.state,previous_revision:reloaded.revision,revision:reloaded.revision,result:"revision_conflict"};
+      if(readingMutation || aggregateQuantity !== null || hasScopedAreaProposal(input.semantic_frame)||hasPairedSiteProposal(input.semantic_frame))return {previous_state:reloaded.state,state:reloaded.state,previous_revision:reloaded.revision,revision:reloaded.revision,result:"revision_conflict"};
       // A withdrawal is bound to the initial server-read field/revision, not
       // an invented old value from the model. On conflict never delete a newer
       // requirement (including a same-value replacement with new provenance).
@@ -5020,7 +5128,8 @@ function buildQuantityAnswer(state: ConversationCommerceState, language: Commerc
   const active = state.entities.filter((e) => e.status !== "cancelled" && e.status !== "deferred");
   if (!active.length) return null;
   if (active.some(e=>customerRequestedQuantity(e) === null)) return language === "en" ? "The requested quantity is not yet confirmed." : language === "zh-CN" ? "所需数量尚未确认。" : "所需數量尚未確認。";
-  const total = active.reduce((sum, e) => sum + e.quantity, 0);
+  const total = totalKnownCommerceQuantity(active);
+  if(total===null)return language==='en'?'The requested quantity is not yet confirmed.':language==='zh-CN'?'所需数量尚未确认。':'所需數量尚未確認。';
   const breakdown = active.map((e) => `${entityLabel(e, language)} x${e.quantity}`).join("、");
   if (language === "en") return `You currently have ${total} unit(s) in total: ${breakdown}.`;
   if (language === "zh-CN") return `你目前合共 ${total} 个单位：${breakdown}。`;
@@ -5074,14 +5183,23 @@ export async function buildVerifiedPartialUnitStatusAnswer(
       !Number.isSafeInteger(persisted.previous_revision) ||
       persisted.revision !== persisted.previous_revision + 1) return null;
   const frame = input.semantic_frame;
-  if (!frame || frame.requested_facts.length || (frame.demands ?? []).some(d =>
-      d.requested_facts.length || d.source_type !== "general")) return null;
-  const events = sourceBoundPartialUnitRetention(persisted.previous_state, input);
-  if (!events) return null;
-  let expected = reduceCommerceState(persisted.previous_state, events);
-  const owned = sourceBoundMixedCustomerFactEvents(frame, expected, input.text,
-    input.source_message_id, input.occurred_at ?? null);
-  if (owned.length) expected = reduceCommerceState(expected, owned);
+  const reading=readingLifecycleTarget(input,persisted.previous_state);
+  const readingPartial=reading?.kind==="one"&&reading.count!==null&&knownCommerceQuantity(reading.entity)!==null&&reading.count>0&&reading.count<knownCommerceQuantity(reading.entity)!;
+  if(!frame||frame.requested_facts.length)return null;
+  let expected:ConversationCommerceState;
+  if(readingPartial){
+    const rows=await verifiedQuantitySources(db,input,persisted.state);
+    const current=rows?.filter(r=>r.id===input.source_message_id);
+    if(!rows||current?.length!==1)return null;
+    expected=reduceTurn(persisted.previous_state,{...input,text:current[0].content,history:rows.map(r=>({...r,role:"visitor"}))},[],contextualSourceContext(input,persisted.previous_revision));
+  }else{
+    if((frame.demands??[]).some(d=>d.requested_facts.length||d.source_type!=="general"))return null;
+    const events=sourceBoundPartialUnitRetention(persisted.previous_state,input);
+    if(!events)return null;
+    expected=reduceCommerceState(persisted.previous_state,events);
+    const owned=sourceBoundMixedCustomerFactEvents(frame,expected,input.text,input.source_message_id,input.occurred_at??null);
+    if(owned.length)expected=reduceCommerceState(expected,owned);
+  }
   if (JSON.stringify(expected) !== JSON.stringify(persisted.state) ||
       JSON.stringify(b2JourneyTransactionBoundary(persisted.previous_state)) !==
         JSON.stringify(b2JourneyTransactionBoundary(expected))) return null;
@@ -5115,8 +5233,8 @@ export async function buildVerifiedPartialUnitStatusAnswer(
       parent.category !== before.category || parent.model !== child.model ||
       parent.model !== before.model || customerOwnedDisplayLabel(child) !== label ||
       customerOwnedDisplayLabel(before) !== label ||
-      !Number.isSafeInteger(parent.quantity) || parent.quantity < 1 ||
-      !Number.isSafeInteger(child.quantity) || child.quantity < 1 ||
+      parent.quantity===null || !Number.isSafeInteger(parent.quantity) || parent.quantity < 1 ||
+      child.quantity===null || !Number.isSafeInteger(child.quantity) || child.quantity < 1 ||
       !Number.isSafeInteger(before.quantity) || parent.quantity + child.quantity !== before.quantity ||
       parent.constraints.customer_inactive_unit_count !== child.quantity ||
       parent.constraints.customer_inactive_unit_status !== child.status) return null;
@@ -5735,6 +5853,10 @@ export async function runCommerceStateRuntime(
   ) {
     const loaded = await loadCommerceState(db, input.conversation_id, input.company_id);
     const quantityRead = canonicalQuantityReferent(input, loaded.state, loaded.revision);
+    if(quantityRead.kind==="resolved"&&quantityRead.entity.quantity_evidence){
+      const rows=await verifiedQuantitySources(db,input,loaded.state);
+      if(!rows||!verifyCommerceQuantityEvidence(quantityRead.entity,{...input,revision:loaded.revision},rows))return{authority:"INSUFFICIENT_INFORMATION",reply:null,state_path:null,revision:loaded.revision,persist_result:"read_only",reason:"quantity_field_source_not_verified",route:"commerce_state_answer"};
+    }
     if (quantityRead.kind === "unresolved") return {
       authority: "INSUFFICIENT_INFORMATION", state_path: null, reply: null,
       revision: loaded.revision, persist_result: "read_only",
@@ -5755,6 +5877,12 @@ export async function runCommerceStateRuntime(
       calculation_currency: null,
       requires_professional_site_check: false,
     });
+    const quantityPath=decision.state_path?.match(/^entities\.(\d+)\.quantity$/u);
+    if(quantityPath){
+      const entity=loaded.state.entities[Number(quantityPath[1])];
+      const rows=entity?.quantity_evidence&&quantityRead.kind!=="resolved"?await verifiedQuantitySources(db,input,loaded.state):null;
+      if(!entity||knownCommerceQuantity(entity)===null||entity.quantity_evidence&&quantityRead.kind!=="resolved"&&(!rows||!verifyCommerceQuantityEvidence(entity,{...input,revision:loaded.revision},rows)))return{authority:"INSUFFICIENT_INFORMATION",reply:null,state_path:null,revision:loaded.revision,persist_result:"read_only",reason:"quantity_field_source_not_verified",route:"commerce_state_answer"};
+    }
     if (decision.authority === "CONVERSATION_STATE" && decision.state_path) {
       return {
         authority: decision.authority,
@@ -5819,10 +5947,7 @@ export async function runCommerceStateRuntime(
   const deterministicHints = buildCommerceEntityHints(conversationTexts);
   const semanticHints = semanticFrameToEntityHints(input.semantic_frame);
   const industry = resolveIndustryRuntime({texts:conversationTexts, semantic_frame:input.semantic_frame});
-  const proposedHints = mergeCommerceEntityHints(
-    semanticHints,
-    mergeCommerceEntityHints(industry.hints, deterministicHints),
-  );
+  const proposedHints = input.semantic_frame ? semanticHints : mergeCommerceEntityHints(industry.hints, deterministicHints);
   const canonicalHints: CommerceTurnEntityHint[] = contextualBefore.state.entities.map(entity=>({
     entity_id:entity.entity_id,category:entity.category,model:entity.model,brand:entity.brand,
     aliases:[entity.category,entity.model,entity.attributes.sku,entity.attributes.product_name]
@@ -6057,7 +6182,7 @@ export async function runCommerceStateRuntime(
   }
   const lifecycleVerified = persisted.result === "success"
     ? verifyEntityLifecycleTransition(text, persisted.previous_state, state, input.source_message_id,
-        acceptedLifecycleEntityRef(input,persisted.previous_state))
+        acceptedLifecycleEntityRef(input,persisted.previous_state),input.semantic_frame&&readingLifecycleTarget(input,persisted.previous_state)?.kind==='one'?{company_id:input.company_id,conversation_id:input.conversation_id,source_message_id:input.source_message_id,text,semantic_frame:input.semantic_frame}:undefined)
     : { valid: false } as const;
   if (lifecycleVerified.valid) {
     const focus = lifecycleVerified.plans[0].focus_category;
@@ -6107,6 +6232,7 @@ export async function runCommerceStateRuntime(
       persist_result: "success", reason: "authoritative_scoped_lifecycle_applied", route: "commerce_state_answer",
       trusted_lifecycle_commit: {
         contract: "entity-lifecycle-commit-v1", company_id: input.company_id,
+        ...(input.semantic_frame&&readingLifecycleTarget(input,persisted.previous_state)?.kind==='one'?{reading:{company_id:input.company_id,conversation_id:input.conversation_id,source_message_id:input.source_message_id,text,semantic_frame:input.semantic_frame}}:{}),
         source_message_id: input.source_message_id, source_text: text,
         previous_revision: persisted.previous_revision, committed_revision: persisted.revision,
         plans: lifecycleVerified.plans, target_entity_ids: lifecycleVerified.targetIds,
@@ -6115,6 +6241,12 @@ export async function runCommerceStateRuntime(
         transaction_after: b2JourneyTransactionBoundary(state),
       },
     };
+  }
+  const readingPortion=readingLifecycleTarget(input,persisted.previous_state);
+  if(readingPortion?.kind==="one"&&readingPortion.count!==null&&knownCommerceQuantity(readingPortion.entity)!==null&&readingPortion.count<knownCommerceQuantity(readingPortion.entity)!){
+    const reply=await buildVerifiedPartialUnitStatusAnswer(db,runtimeInput,persisted);
+    return{authority:"CONVERSATION_STATE",reply,revision:persisted.revision,persist_result:persisted.result,
+      reason:reply?"source_bound_partial_unit_status_committed":"partial_unit_status_commit_unverified",route:"commerce_state_answer"};
   }
   if (resolveBoundLifecyclePlan(input, persisted.previous_state).kind === "mutation") {
     return { authority: "CONVERSATION_STATE", reply: null, revision: persisted.revision,

@@ -1,3 +1,4 @@
+import {knownCommerceQuantity} from "./commerce-state-contract.ts";
 import type { CommerceEntity, ConversationCommerceState } from "./commerce-state-contract.ts";
 
 export const C2_HANDOFF_SCHEMA_VERSION = "c2-handoff-1.0.0" as const;
@@ -27,7 +28,7 @@ export type C2HandoffEntity = {
   category: string;
   brand: string | null;
   model: string | null;
-  quantity: number;
+  quantity: number | null;
   status: string;
   attributes?: Record<string, unknown>;
   constraints?: Record<string, unknown>;
@@ -236,7 +237,7 @@ export function buildC2HandoffPackage(input: PackageInput): C2HandoffPackage {
       category: clean(entity.category, 120),
       brand: clean(entity.brand, 120) || null,
       model: clean(entity.model, 120) || null,
-      quantity: Number.isFinite(entity.quantity) ? entity.quantity : 0,
+      quantity: entity.attributes.quantity_basis === "system_default" ? null : knownCommerceQuantity(entity),
       status: entity.status,
       attributes: entity.attributes,
       constraints: entity.constraints,
@@ -322,7 +323,7 @@ export function buildC2HandoffPackage(input: PackageInput): C2HandoffPackage {
 export function renderC2HandoffSummary(pkg: C2HandoffPackage): string {
   const entityLines = pkg.active_entities.length
     ? pkg.active_entities.map((entity) =>
-      `- ${entity.category || "Entity"} ${entity.model ?? entity.entity_id}: quantity ${entity.quantity}; ${entity.status}`
+      `- ${entity.category || "Entity"} ${entity.model ?? entity.entity_id}: quantity ${entity.quantity ?? "unknown"}; ${entity.status}`
     )
     : ["- —"];
   const correctionLines = pkg.latest_corrections.length

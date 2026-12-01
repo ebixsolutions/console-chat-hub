@@ -4915,15 +4915,15 @@ async function orchestrationGenerateReply(
     _a3SemanticFrame.requested_facts.length === 0);
   const _c3SemanticCustomerRecall = _a3SemanticFrame &&
     _a3SemanticFrame.intent === "customer_fact_recall" &&
-    _a3SemanticFrame.operation === "ASK_FACT" && _a3SemanticFrame.confidence >= 0.72 &&
-    !_a3SemanticFrame.ambiguity.is_ambiguous && !_a3SemanticFrame.customer_correction &&
+    (_a3SemanticFrame.operation === "ASK_FACT" || (_a3SemanticFrame.operation === "NO_STATE_CHANGE"&&_a3SemanticFrame.ambiguity.is_ambiguous&&_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) && _a3SemanticFrame.confidence >= 0.72 &&
+    (!_a3SemanticFrame.ambiguity.is_ambiguous || (_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) && !_a3SemanticFrame.customer_correction &&
     !_a3SemanticFrame.additive && _a3SemanticFrame.customer_facts?.length === 0 &&
     [_a3SemanticFrame.transaction_state, _a3SemanticFrame.payment_state,
       _a3SemanticFrame.booking_state, _a3SemanticFrame.fulfillment_state]
       .every(state => state === "none" || state === "unknown") &&
     _a3SemanticFrame.demands?.length === 1 &&
-    _a3SemanticFrame.demands[0].source_type === "general" &&
-    !_a3SemanticFrame.demands[0].ambiguity.is_ambiguous &&
+    (_a3SemanticFrame.demands[0].source_type === "general" || (_a3SemanticFrame.ambiguity.is_ambiguous&&_a3SemanticFrame.demands[0].source_type === "unknown"&&_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) &&
+    (!_a3SemanticFrame.demands[0].ambiguity.is_ambiguous || (_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) &&
     !_explicitHandoffRequested && classifyLocalTopicRisk(_h1LastMsg)?.level !== "high"
       ? {intent: "customer_fact_recall" as const, conversation_id,
         company_id:_criticalE2ExpectedTenantId ?? "",source_message_id:_h1SourceMessageId,
@@ -5325,7 +5325,10 @@ async function orchestrationGenerateReply(
         !_currentFactualRequest?.transaction_required);
       const readOnlyQuoteStatus = !_explicitHandoffRequested && !_mixedRequest &&
         isSourceBoundQuoteStatusQuestion(_h1LastMsg,_a3SemanticFrame);
-      if ((readOnlyRecap || readOnlyEffectiveRetention || readOnlyQuoteStatus || _c3UnverifiedDimensionContextAnswerOnly) && persistedMemory && commerceRow &&
+      const readOnlyReadingQuantity=Boolean(_c3BoundQuantityReading&&_c3SemanticCustomerRecall?.requested_facts.length===1&&
+        _c3SemanticCustomerRecall.requested_facts[0]==="quantity"&&!_mixedRequest&&!_explicitHandoffRequested&&
+        !_currentFactualRequest?.transaction_required);
+      if ((readOnlyReadingQuantity || readOnlyRecap || readOnlyEffectiveRetention || readOnlyQuoteStatus || _c3UnverifiedDimensionContextAnswerOnly) && persistedMemory && commerceRow &&
         isCanonicalConversationMemory(persistedMemory.memory) &&
         persistedMemory.conversation_id === conversation_id &&
         persistedMemory.company_id === _criticalE2ExpectedTenantId &&
@@ -5789,8 +5792,18 @@ async function orchestrationGenerateReply(
     persisted_readback:Boolean(_c3TrustedPersistedMemoryReadback),
     source_status:_c3RecallSources.status, route_accepted:_c3VerifiedPartitionRecall,
   });
-  const _c3CustomerRecallRoute = _c3VerifiedPartitionRecall || _c3SourceAttestedCustomerRecall || _c3CurrentEffectiveRecall ||
-    _c3R1Verified || Boolean(
+  const _c3ReadingFieldRecall=Boolean(!_mixedRequest&&!_explicitHandoffRequested&&
+    !_currentFactualRequest?.transaction_required&&_c3TrustedPersistedMemoryReadback&&
+    _c3RecallSources.status==="verified"&&_c3Recall.decision.handled&&
+    _c3Recall.decision.provenance.company_id===_criticalE2ExpectedTenantId&&
+    _c3Recall.decision.provenance.conversation_id===conversation_id&&
+    _c3Recall.decision.provenance.source_message_id===_h1SourceMessageId&&
+    _c3Recall.decision.provenance.commerce_state_revision===_c3CommerceSnapshot?.revision&&
+    _c3Recall.decision.provenance.evidence.length>0&&
+    _c3Recall.decision.provenance.evidence.every(e=>
+      ["reading_field_quantity_evidence","verified_history_quantity_absence"].includes(e.source_kind)));
+  const _c3CustomerRecallRoute = _c3ReadingFieldRecall || _c3VerifiedPartitionRecall ||
+    _c3SourceAttestedCustomerRecall || _c3CurrentEffectiveRecall || _c3R1Verified || Boolean(
     _c3SemanticCustomerRecall && !_mixedRequest && !_explicitHandoffRequested &&
     !_c3Recall.decision.handled && _c3Recall.decision.reason === "AMBIGUOUS" &&
     !_currentFactualRequest?.transaction_required);

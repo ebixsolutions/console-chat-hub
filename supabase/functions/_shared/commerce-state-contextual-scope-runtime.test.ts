@@ -1,5 +1,5 @@
 import { createEmptyConversationCommerceState, type ConversationCommerceState } from "./commerce-state-contract.ts";
-import { loadCommerceState, persistCommerceTurn, runCommerceStateRuntime,
+import { loadCommerceState, persistCommerceTurn, runCommerceStateRuntime as runCommerceStateRuntimeBase,
   type CommerceRuntimeInput, type CommerceStateDbClient, type CommerceStateQueryResult } from "./commerce-state-runtime-base.ts";
 import { normalizeCommerceSemanticFrame, type CommerceSemanticFrame } from "./commerce-semantic-frame.ts";
 import type { SourceBoundContextualGoal, SourceBoundScopeFact, ScopedCustomerValue } from "./contextual-customer-update.ts";
@@ -78,6 +78,17 @@ function storage() {
 }
 function savedGoal(state: ConversationCommerceState): SourceBoundContextualGoal {
   return state.customer_constraints.contextual_goal as SourceBoundContextualGoal;
+}
+
+const visitorFixtures=new WeakMap<object,Map<string,{id:string;conversation_id:string;role:string;content:string;is_recalled:boolean}>>();
+async function runCommerceStateRuntime(db:CommerceStateDbClient,turn:CommerceRuntimeInput){
+  let rows=visitorFixtures.get(db);
+  if(!rows){rows=new Map();visitorFixtures.set(db,rows);const original=db.from.bind(db);
+    db.from=((table:string)=>table==="conversations"?{select:()=>({eq:()=>({maybeSingle:async()=>({data:{id:owner.conversation_id,company_id:owner.company_id},error:null})})})}:
+      table==="messages"?{select:()=>({eq:(_column:string,id:string)=>({maybeSingle:async()=>({data:rows!.get(id)??null,error:null})})})}:original(table)) as CommerceStateDbClient["from"];
+  }
+  rows.set(turn.source_message_id,{id:turn.source_message_id,conversation_id:owner.conversation_id,role:"visitor",content:turn.text,is_recalled:false});
+  return await runCommerceStateRuntimeBase(db,turn);
 }
 
 Deno.test("Task3C runtime stores background scope counts before allocating source-bound quantities", async () => {
