@@ -1,3 +1,4 @@
+import {BOUNDED_JSON_STORAGE_LIMITS} from '../../supabase/functions/_shared/bounded-json-storage.ts';
 import {decodeCommerceSemanticWire,normalizeCommerceSemanticFrame} from "../../supabase/functions/_shared/commerce-semantic-frame.ts";
 import {createEmptyConversationCommerceState,knownCommerceQuantity,totalKnownCommerceQuantity,verifyCommerceQuantityEvidence} from '../../supabase/functions/_shared/commerce-state-contract.ts';
 import {runCommerceStateRuntime} from '../../supabase/functions/_shared/commerce-state-runtime.ts';
@@ -100,14 +101,19 @@ import {evaluateB2BeforeCommit} from '../../supabase/functions/_shared/pre-send-
 for(const operation of ['CANCEL_ITEM','DEFER'] as const) Deno.test('P2 L01 Reading lifecycle proof roundtrip, Memory, resume and B2 '+operation,async()=>{
  const x=setup(),initial='Alpha:4 units; Beta:6 units.',f=frame(initial,'Alpha',4);
  f.entities.push({...clone(f.entities[0]),entity_ref:'beta',name:'Beta',quantity:6});
- f.demands[0].subject_refs=['alpha','beta'];await x.turn(initial,f);
+ f.demands[0].subject_refs=['alpha','beta'];
+ const initialReading=normalizeCommerceSemanticFrame(decodeCommerceSemanticWire(v8Fixture(f)));
+ check(initialReading,'initial Reading must pass the V8 normalizer');
+ await x.turn(initial,initialReading);
  const before=clone(x.live.state),keep=clone(before.entities[0]),target=before.entities[1];
  check(keep.quantity===4&&target.quantity===6&&target.quantity_evidence);
  const text=operation==='CANCEL_ITEM'?'Drop Beta.':'Put Beta aside.';
  const reading=frame(text,'Beta',null,'units',{operation,entities:[],customer_correction:true,
    referents:[{ref:target.entity_id,source:'persistent_state',confidence:.99}]});
  reading.demands[0].subject_refs=[target.entity_id];reading.demands[0].customer_correction=true;
- const t=await x.turn(text,reading),receipt=t.out?.trusted_lifecycle_commit;
+ const normalized=normalizeCommerceSemanticFrame(decodeCommerceSemanticWire(v8Fixture(reading)));
+ check(normalized,'lifecycle Reading must pass the V8 normalizer');
+ const t=await x.turn(text,normalized),receipt=t.out?.trusted_lifecycle_commit;
  check(receipt?.reading,'actual committed lifecycle must retain the Reading');
  check(x.live.revision===2&&x.live.state.entities[1].status===(operation==='CANCEL_ITEM'?'cancelled':'deferred'));
  check(JSON.stringify(x.live.state.entities[0])===JSON.stringify(keep),'sibling drift');
@@ -119,7 +125,9 @@ for(const operation of ['CANCEL_ITEM','DEFER'] as const) Deno.test('P2 L01 Readi
  const snapshot={...scope,source_message_id:t.id,source_message_content:text,commerce_state_revision:x.live.revision,commerce_state_source_message_id:t.id,state:x.live.state};
  const metadata={response_route:'commerce_state_answer',commerce_reason:'authoritative_scoped_lifecycle_applied',commerce_authority:'CONVERSATION_STATE',
    commerce_state_persist_result:'success',commerce_state_persistence_classification:'COMMITTED',commerce_state_revision:x.live.revision};
- for(const stored of [receipt,compactLifecycleReceipt(receipt),packLifecycleReceipt(receipt)]){
+ const packed=packLifecycleReceipt(receipt);
+ check(packed && JSON.stringify(packed.committed_state_json).length <= BOUNDED_JSON_STORAGE_LIMITS.encodedCharacters,'encoded state exceeds storage budget');
+ for(const stored of [receipt,compactLifecycleReceipt(receipt),packed]){
    check(stored,'lossless receipt storage failed');const full=readStoredLifecycleReceipt(JSON.parse(JSON.stringify(stored)));
    check(full&&JSON.stringify(full.reading)===JSON.stringify(receipt.reading),'Reading lost in stored receipt');
    const m={...memory,pending_lifecycle_reply:stored};

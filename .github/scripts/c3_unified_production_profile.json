@@ -1736,13 +1736,13 @@
   "authorized_task3c_d4_no_industry_sha256": {
     "supabase/functions/_shared/conversation-long-memory.test.ts": "5c09c4f0aa601066efeba7ca6667a3d9606856388d4c7671c02c2f806c7a0cf3",
     "supabase/functions/_shared/commerce-state-authority.ts": "4bc9ba8a144c21d32104cb5764d7c06a850e2d17f3b7e62268ac17d6524c60d3",
-    "supabase/functions/_shared/commerce-state-runtime-base.ts": "bf79c1d5e9fe68746087a2eff1a0d13f428a0337bb494b81e1dc5e9bb6c4ae40",
+    "supabase/functions/_shared/commerce-state-runtime-base.ts": "62454ac7d01a7848f04e2705562a3ffe90d0ee581168da55d33da43df5399ccf",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
     "supabase/functions/_shared/commerce-semantic-adapter.ts": "b741532897f5138a95474b5cb11d252fc29502f5ea9273b55b2b156a37d5de78",
     "supabase/functions/_shared/commerce-subject-resolution.ts": "4df2883890cb1ea73dd0b97529b283f1ebefd5ed8b4698e74d6bdf224ff8aa67",
     "supabase/functions/_shared/conversation-recall.ts": "d832c256dbaf4b20f5b4edb4dda5f81e1666186b4fa49e18e0c5fca95361e6fc",
-    "supabase/functions/generate-reply/index.ts": "8424555b0e5c26a57f751d06dac25e9a2f3a4aa0b211bc5d243473d2d842e8bb",
+    "supabase/functions/generate-reply/index.ts": "1de01b4a2389fb5e6241df5011d02915158bad61fa3dc2c524408773be3fe5c5",
     "supabase/functions/_shared/conversation-service-planner.ts": "bc930c8e90824f2cb75fb7a9b6883f2aede57b18cf5d5906aa828e83baec6c51",
     "tests/task1-director/quantity-source-scope.test.mjs": "600e817e687554f8fb60716026784c07b7284ec265ffec6b39e646d0eee27102",
     "supabase/functions/_shared/conversation-recall.test.ts": "6846692a07deb8e0ea541f08bd6b58a939e043720ce36169cfcf4d9098d3e1c0",
@@ -1911,7 +1911,7 @@
     "tests/task3c/reading-first-exact-unit-span.test.ts": "cd6ea4056938d88de561183a7ac6603709e04743ebd2acc7eee9cad661a6cd12",
     "tests/task3c/reading-first-l1.test.ts": "3efb462d23e3bbf831fd646d6b7b324748777512c47c536c8ab09e493163404d",
     "tests/task3c/reading-first-original16-regression.ts": "43b9962957f1902da1260787d80f71facf444c0e7dfdb85d50ffb4535ba339e6",
-    "tests/task3c/reading-first-runtime.test.ts": "b76a2b1963eb39dc98acb425b2aab2893a21f488d284088d75987b4729d60edf",
+    "tests/task3c/reading-first-runtime.test.ts": "7ab01fea5123a0945d72bd73b9d1a678ce5f3e13f8166474bfff46173f0ebb7f",
     "tests/task3c/reading-first-standing-validation.json": "8fd20ff7e2f127f3a3988497ec7925fa759f6794264859a37ee283bb2a327623"
   }
 }

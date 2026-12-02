@@ -6137,6 +6137,30 @@ export async function runCommerceStateRuntime(
       revision:persisted.revision, persist_result:"success", reason:"source_bound_dimension_committed",
       state_path:rows.length === 1 ? path : "commerce.authoritative_projection", route:"commerce_state_answer" };
   }
+  const reading = runtimeInput.semantic_frame;
+  if (persisted.result === "success" && reading?.operation === "SET_QUANTITY" && reading.additive &&
+      reading.entities.length === 1 && !reading.requested_facts.length && reading.demands?.length === 1 &&
+      !reading.demands[0].requested_facts.length && ["unknown","general"].includes(reading.demands[0].source_type) &&
+      reading.demands[0].source_quote === input.text) {
+    const targets = state.entities.filter(entity => entity.quantity_evidence?.kind === "derived" &&
+      entity.quantity_evidence.source_message_id === input.source_message_id &&
+      entity.quantity_evidence.state_revision === persisted.revision);
+    if (targets.length === 1) {
+      const target = targets[0];
+      const rows = await verifiedQuantitySources(db, input, state);
+      const unchanged = (snapshot: ConversationCommerceState) => snapshot.entities.filter(e => e.entity_id !== target.entity_id);
+      if (typeof target.attributes.product_name === "string" && target.attributes.product_name.trim() &&
+          rows && verifyCommerceQuantityEvidence(target, {...input, revision:persisted.revision}, rows) &&
+          JSON.stringify(unchanged(state)) === JSON.stringify(unchanged(persisted.previous_state)) &&
+          JSON.stringify(b2JourneyTransactionBoundary(state)) === JSON.stringify(b2JourneyTransactionBoundary(persisted.previous_state))) {
+        const value = target.quantity + " " + target.quantity_evidence!.unit;
+        const reply = language === "en" ? `Updated ${target.attributes.product_name} to ${value}.` :
+          language === "zh-CN" ? `已将${target.attributes.product_name}的数量更新为 ${value}。` : `已將${target.attributes.product_name}的數量更新為 ${value}。`;
+        return {authority:"CONVERSATION_STATE", reply, revision:persisted.revision, persist_result:"success",
+          reason:"reading_relative_quantity_committed", state_path:`entities.${state.entities.indexOf(target)}.quantity`, route:"commerce_state_answer"};
+      }
+    }
+  }
   const quantityUnit = sourceBoundQuantityUnit(runtimeInput, persisted.previous_state);
   const pureQuantityTurn = quantityUnit && runtimeInput.semantic_frame?.requested_facts.length === 0 &&
     (runtimeInput.semantic_frame.demands ?? []).every(demand => demand.source_type === "general" &&

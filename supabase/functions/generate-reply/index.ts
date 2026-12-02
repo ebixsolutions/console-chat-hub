@@ -86,7 +86,7 @@ import {
   requiresCurrentMerchantEvidence,
 } from "../_shared/natural-customer-response.ts";
 import { productKbSemanticContract } from "../_shared/product-kb-semantic-contract.ts";
-import { isSourceBoundOperationFailureRequest, renderR2PolicyEvidenceClarification, resolveCurrentFactualRequest, type CurrentFactualRequest } from "../_shared/current-factual-request.ts";
+import { hasCurrentFactualReadHint, isSourceBoundOperationFailureRequest, renderR2PolicyEvidenceClarification, resolveCurrentFactualRequest, type CurrentFactualRequest } from "../_shared/current-factual-request.ts";
 import { buildCurrentFactualRequestPrompt, currentFactualFollowupContext, currentFactualRequestContext, currentFactualRequestReceipt, renderUnverifiedFactualNextStep } from "../_shared/factual-request-context.ts";
 import {selectFactualEvidence, buildFactualCitationMetadata, canUseSingleDemandDirectAnswer, resolveSourceRecordedPartialRecovery, type FactualEvidenceBundle} from "../_shared/factual-evidence-selection.ts";
 import {buildGroundingEvidencePrompt, type GroundingEvidence} from "../_shared/grounding-evidence.ts";
@@ -6013,6 +6013,19 @@ async function orchestrationGenerateReply(
     _c3ServicePlan.knowledge_state !== "lookup_required" &&
     !_c3ServicePlan.safe_assumptions.includes("query_context_limit") &&
     !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent);
+  // An unknown-source demand may repeat the entire customer update. Admit only
+  // the committed operation when the independent factual and safety checks agree.
+  const _readingUpdate = Boolean((_c3LifecycleReceipt?.reading || _a3Commerce?.reason === "reading_relative_quantity_committed") &&
+    _a3SemanticFrame && !_a3SemanticFrame.requested_facts.length && _a3SemanticFrame.demands?.length === 1 &&
+    !_a3SemanticFrame.demands[0].requested_facts.length && ["general","unknown"].includes(_a3SemanticFrame.demands[0].source_type) &&
+    _a3SemanticFrame.demands[0].source_quote === _h1LastMsg && !_mixedRequest && !_explicitHandoffRequested &&
+    !_currentFactualRequest?.transaction_required && !_currentFactualRequest?.requested_facts.length && !hasCurrentFactualReadHint(_h1LastMsg) && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
+    !_factualContextLimit && !_criticalE2ThreatSignal && !resolveAuthoritativeComplianceReview(_criticalE2ExpectedTenantId) &&
+    classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" && _criticalE2ExpectedTenantId &&
+    _c3Memory && _c3CommerceSnapshot && _c3Memory.company_id === _criticalE2ExpectedTenantId && _c3Memory.conversation_id === conversation_id &&
+    _c3Memory.source_message_id === source_message_id && _c3CommerceSnapshot?.source_message_id === source_message_id &&
+    _c3CommerceSnapshot.company_id === _criticalE2ExpectedTenantId && _c3CommerceSnapshot.conversation_id === conversation_id &&
+    _c3Memory.commerce_state_revision === _c3CommerceSnapshot.revision && _c3CommerceSnapshot.revision === _a3Commerce?.revision);
   const _c3PairedSiteConfirmation = (_c3VerifiedPairedSiteConfirmation||_c3VerifiedScopedAreaConfirmation) &&
     !_explicitHandoffRequested && !_mixedRequest && !_c3ResolvedAddressCorrection &&
     _customerRequestDecision.kind !== "merchant_facts" && !_customerRequestDecision.merchant_request &&
@@ -6161,7 +6174,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
   // An unproved customer quotation must not be embellished with the very
   // canonical value whose source is in conflict. Keep the attested reply or
   // its single neutral clarification; original B2 still governs persistence.
-  const _c3PlannedReply = _c3PairedSiteConfirmation ? null : _c3ObservationRecapSelected ? _c3CustomerOnlyReply ?? _c3Recall.reply : _c3CustomerRecallRoute ? _c3Recall.reply : (_customerGuidance || _mixedRequest || _purePriorGroundedTransform) &&
+  const _c3PlannedReply = (_readingUpdate || _c3PairedSiteConfirmation) ? null : _c3ObservationRecapSelected ? _c3CustomerOnlyReply ?? _c3Recall.reply : _c3CustomerRecallRoute ? _c3Recall.reply : (_customerGuidance || _mixedRequest || _purePriorGroundedTransform) &&
     !_c3ServicePlan.safe_assumptions.includes("query_context_limit") ? null : _c3IsGroundedReadOnlyRecap
     ? _c3CustomerOnlyReply ?? _c3Recall.reply
     : _c3Resolution.bypass_service_plan && !_c3ServicePlan.safe_assumptions.includes("query_context_limit")
@@ -6328,8 +6341,8 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
     (_a3Commerce?.reason === "explicit_address_correction_applied"
       ? null
       : _a3Commerce?.reply ?? null);
-  if (_c3CommerceReply && !_explicitHandoffRequested && (_c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
-    (_c3RejectedCustomerRequirement || _c3VerifiedDimensionComparison || _c3CanUseLocalCommerceReply())) {
+  if (_c3CommerceReply && !_explicitHandoffRequested && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
+    (_readingUpdate || _c3RejectedCustomerRequirement || _c3VerifiedDimensionComparison || _c3CanUseLocalCommerceReply())) {
     const commerceReply = _a3Commerce?.reason ===
         "previous_quote_not_authoritative_for_current_price"
       ? historicalQuoteValidityReply(_visitorLang)
@@ -6413,6 +6426,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
         JSON.stringify({
           success: true,
           reply: protectedDelivery.clarification??commerceReply,
+          ...(_readingUpdate ? {no_answer:false} : {}),
           response_route: protectedDelivery.clarification?"commerce_count_safe_clarification":commerceRoute,
           commerce_authority: protectedDelivery.clarification?"INSUFFICIENT_INFORMATION":commerceAuthority,
           commerce_state_revision: commerceRevision,
