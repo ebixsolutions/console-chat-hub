@@ -215,3 +215,44 @@ Deno.test('P2 Q05 no bare absolute, wrong unit, date, price, ambiguity or contra
  check(literalInheritedUnitDeltaTokens('Make it one fewer.','units',1).length===0);
  check(x.live.revision===1&&x.live.state.entities[0].quantity===8);
 });
+
+Deno.test("P2 ADD acknowledges every committed quantity and retains prior requirements",async()=>{
+ const x=setup(), a="Alpha: 3 units.";
+ const first=await x.turn(a,frame(a));
+ check(first.out.reason==="reading_add_requirements_committed");
+ check(first.out.reply==="I've noted your requirements: Alpha: 3 units.");
+ const keep=clone(x.live.state.entities[0]), b="Beta: 5 sessions; Gamma: 2 crates.";
+ const f=frame(b,"Beta",5,"sessions");
+ f.entities=[{...f.entities[0],entity_ref:"beta"},{...f.entities[0],entity_ref:"gamma",name:"Gamma",quantity:2,unit:"crates"}];
+ f.demands[0].subject_refs=["beta","gamma"];
+ const next=await x.turn(b,f);
+ check(next.out.reason==="reading_add_requirements_committed");
+ check(next.out.reply==="I've noted your requirements: Beta: 5 sessions; Gamma: 2 crates.");
+ check(next.out.revision===2&&JSON.stringify(x.live.state.entities[0])===JSON.stringify(keep));
+ check(x.live.rpc_calls.length===2);
+});
+Deno.test("P2 ADD rejects changed authoritative readback after successful CAS",async()=>{
+ const x=setup(),original=x.db.rpc;
+ x.db.rpc=async(name:string,args:any)=>{const result=await original(name,args);
+   if(result.data?.result==="success")x.live.state.entities[0].quantity=99;return result;};
+ const a="Alpha: 3 units.", next=await x.turn(a,frame(a));
+ check(next.out.reason!=="reading_add_requirements_committed");
+ check(next.out.reply===null);
+});
+for(const [label,patch] of [
+ ["merchant-fact",{requested_facts:["price"]}],
+ ["transaction",{transaction_state:"confirmed"}],
+ ["ambiguous",{ambiguity:{is_ambiguous:true,reasons:["unclear"],clarification_question:null}}],
+ ["wrong-unit",{}],
+] as const)Deno.test("P2 ADD cannot acknowledge "+label,async()=>{
+ const x=setup(),a=label==="merchant-fact"?"Alpha: 3 units. What is the price?":"Alpha: 3 units.";
+ const f=frame(a,"Alpha",3,label==="wrong-unit"?"sessions":"units",patch);
+ if(label==="merchant-fact"){f.demands[0].requested_facts=["price"];f.demands[0].source_type="product";}
+ const result=await x.turn(a,f);
+ check(result.out.reason!=="reading_add_requirements_committed");
+});
+Deno.test("P2 ADD recalled source cannot produce committed acknowledgement",async()=>{
+ const x=setup(),a="Alpha: 3 units.";
+ const result=await x.turn(a,frame(a),{row:{is_recalled:true}});
+ check(result.out.reason!=="reading_add_requirements_committed");
+});

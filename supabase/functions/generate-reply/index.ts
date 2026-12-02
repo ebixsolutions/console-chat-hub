@@ -6015,7 +6015,10 @@ async function orchestrationGenerateReply(
     !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent);
   // An unknown-source demand may repeat the entire customer update. Admit only
   // the committed operation when the independent factual and safety checks agree.
-  const _readingUpdate = Boolean((_c3LifecycleReceipt?.reading || _a3Commerce?.reason === "reading_relative_quantity_committed") &&
+  const _readingAddOutcome = _a3Commerce?.reason === "reading_add_requirements_committed";
+  const _readingUpdate = Boolean((_c3LifecycleReceipt?.reading || _a3Commerce?.reason === "reading_relative_quantity_committed" ||
+    (_readingAddOutcome && _a3Commerce?.authority === "CONVERSATION_STATE" &&
+      _a3Commerce.persist_result === "success" && _a3Commerce.route === "commerce_state_answer")) &&
     _a3SemanticFrame && !_a3SemanticFrame.requested_facts.length && _a3SemanticFrame.demands?.length === 1 &&
     !_a3SemanticFrame.demands[0].requested_facts.length && ["general","unknown"].includes(_a3SemanticFrame.demands[0].source_type) &&
     _a3SemanticFrame.demands[0].source_quote === _h1LastMsg && !_mixedRequest && !_explicitHandoffRequested &&
@@ -6046,7 +6049,7 @@ async function orchestrationGenerateReply(
   // A product clarification may coexist with customer-owned changes. Commit
   // those changes and refresh bounded context before emitting an AI reply.
   // Explicit R1 is handled by its control transaction farther below.
-  if (!_explicitHandoffRequested && !_c3PairedSiteConfirmation && !_c3CustomerRecallRoute && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _c3ServicePlan.knowledge_state !== "lookup_required" && !_c3ServicePlan.safe_assumptions.includes("query_context_limit")) {
+  if (!_explicitHandoffRequested && !(_readingAddOutcome && _readingUpdate) && !_c3PairedSiteConfirmation && !_c3CustomerRecallRoute && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _c3ServicePlan.knowledge_state !== "lookup_required" && !_c3ServicePlan.safe_assumptions.includes("query_context_limit")) {
     const immediate = await persistNaturalImmediateResponse(
       supabaseAdmin, conversation_id, _h1SourceMessageId,
       _effectiveNaturalCustomerIntent, _w2FixedLanguage, undefined, undefined, _w2PresentationLocale,
@@ -6063,7 +6066,7 @@ async function orchestrationGenerateReply(
     { explicit_handoff: isHandoffIntent(_h1LastMsg) },
   );
   if (
-    !_explicitHandoffRequested && !_c3PairedSiteConfirmation && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _canonicalTurn.operation === "CUSTOMER_CONTEXT_UPDATE" &&
+    !_explicitHandoffRequested && !(_readingAddOutcome && _readingUpdate) && !_c3PairedSiteConfirmation && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _canonicalTurn.operation === "CUSTOMER_CONTEXT_UPDATE" &&
     _c3ServicePlan.knowledge_state !== "lookup_required" && !_c3ServicePlan.safe_assumptions.includes("query_context_limit") &&
     !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent)
   ) {
@@ -6341,7 +6344,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
     (_a3Commerce?.reason === "explicit_address_correction_applied"
       ? null
       : _a3Commerce?.reply ?? null);
-  if (_c3CommerceReply && !_explicitHandoffRequested && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
+  if (_c3CommerceReply && (!_readingAddOutcome || _readingUpdate) && !_explicitHandoffRequested && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
     (_readingUpdate || _c3RejectedCustomerRequirement || _c3VerifiedDimensionComparison || _c3CanUseLocalCommerceReply())) {
     const commerceReply = _a3Commerce?.reason ===
         "previous_quote_not_authoritative_for_current_price"

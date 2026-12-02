@@ -6138,6 +6138,76 @@ export async function runCommerceStateRuntime(
       state_path:rows.length === 1 ? path : "commerce.authoritative_projection", route:"commerce_state_answer" };
   }
   const reading = runtimeInput.semantic_frame;
+  // A pure Reading ADD with quantities is a customer-owned requirement,
+  // not a merchant lookup. Rebind every claimed subject/quantity to the
+  // authoritative source and the actual same-tenant CAS readback.
+  const addDemand = reading?.demands?.[0];
+  if (persisted.result === "success" && reading?.operation === "ADD_ITEM" &&
+      reading.confidence >= .72 && !reading.ambiguity.is_ambiguous &&
+      !reading.explicit_negations.length && !reading.requested_facts.length &&
+      reading.demands?.length === 1 && addDemand && !addDemand.ambiguity.is_ambiguous &&
+      !addDemand.explicit_negations.length && !addDemand.requested_facts.length &&
+      ["unknown","general"].includes(addDemand.source_type) &&
+      addDemand.source_quote === input.text &&
+      [reading.transaction_state,reading.payment_state,reading.booking_state,reading.fulfillment_state]
+        .every(value => ["none","unknown"].includes(value)) &&
+      !isReadOnlyCommerceQuestion(input.text,reading) &&
+      state.entities.some(e => e.quantity_evidence?.source_message_id === input.source_message_id &&
+        e.quantity_evidence.state_revision === persisted.revision)) {
+    const invalid = (): CommerceRuntimeOutcome => ({authority:"CONVERSATION_STATE",reply:null,
+      revision:persisted.revision,persist_result:"quantity_unit_readback_unverified",
+      reason:"quantity_unit_commit_unverified",route:"commerce_state_answer"});
+    const rows = await verifiedQuantitySources(db,input,state);
+    const source = rows?.find(row => row.id === input.source_message_id);
+    if (!rows || !source || source.content !== input.text ||
+        persisted.revision !== persisted.previous_revision + 1) return invalid();
+    const checked = readingQuantityStateEvents({...runtimeInput,text:source.content,
+      history:rows.map(row => ({...row,role:"visitor"}))},persisted.previous_state,persisted.previous_revision);
+    if (checked?.kind !== "handled" || !checked.bindings.length ||
+        checked.bindings.length !== reading.entities.length) return invalid();
+    // Compare JSON values, not object insertion order (Postgres JSONB).
+    const canonical = (value:unknown) => JSON.stringify(value,(_key,v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v);
+    let readback:LoadedCommerceState;
+    try { readback = await loadCommerceState(db,input.conversation_id,input.company_id,true); }
+    catch { return invalid(); }
+    if (readback.revision !== persisted.revision || canonical(readback.state) !== canonical(state) ||
+        canonical(b2JourneyTransactionBoundary(readback.state)) !==
+          canonical(b2JourneyTransactionBoundary(persisted.previous_state))) return invalid();
+    const ids = new Set(checked.bindings.map(b => b.entity_id));
+    const untouched = (s:ConversationCommerceState) => s.entities.filter(e => !ids.has(e.entity_id));
+    if (ids.size !== checked.bindings.length ||
+        canonical(untouched(readback.state)) !== canonical(untouched(persisted.previous_state))) return invalid();
+    const labels:string[] = [];
+    for (const b of checked.bindings) {
+      const matches = readback.state.entities.filter(e => e.entity_id === b.entity_id);
+      const target = matches[0];
+      const label = target && customerOwnedDisplayLabel(target);
+      if (matches.length !== 1 || !target || !label ||
+          label !== safeCustomerDisplayText(b.proposed.name,b.entity_id) ||
+          target.provenance.source_type !== "customer" ||
+          target.provenance.source_message_id !== input.source_message_id ||
+          target.status !== (b.previous?.status ?? "tentative") ||
+          ["confirmed","cancelled","deferred","superseded"].includes(target.status) ||
+          target.quantity !== b.quantity || (target.attributes.unit ?? null) !== b.unit) return invalid();
+      if (b.quantity !== null) {
+        if (!b.evidence || canonical(target.quantity_evidence) !== canonical(b.evidence) ||
+            target.quantity_evidence?.source_message_id !== input.source_message_id ||
+            target.quantity_evidence.state_revision !== persisted.revision ||
+            !verifyCommerceQuantityEvidence(target,{...input,revision:readback.revision},rows)) return invalid();
+        labels.push(label + ": " + b.quantity + " " + b.unit);
+      } else {
+        if (b.previous || target.quantity_evidence || b.evidence) return invalid();
+        labels.push(label);
+      }
+    }
+    const reply = (language === "en" ? "I've noted your requirements: " :
+      language === "zh-CN" ? "已记录你的需求：" : "已記錄你的需求：") +
+      labels.join(language === "en" ? "; " : "；") + (language === "en" ? "." : "。");
+    return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
+      reason:"reading_add_requirements_committed",state_path:"commerce.authoritative_projection",route:"commerce_state_answer"};
+  }
   if (persisted.result === "success" && reading?.operation === "SET_QUANTITY" && reading.additive &&
       reading.entities.length === 1 && !reading.requested_facts.length && reading.demands?.length === 1 &&
       !reading.demands[0].requested_facts.length && ["unknown","general"].includes(reading.demands[0].source_type) &&
