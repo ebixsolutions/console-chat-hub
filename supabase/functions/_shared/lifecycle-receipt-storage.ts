@@ -3,7 +3,7 @@ import { isConversationCommerceState, type CommerceEntity,
 import { sameCanonicalJson } from "./canonical-json.ts";
 import { encodeBoundedJsonStorage, decodeBoundedJsonStorage,
   type BoundedJsonStorage } from "./bounded-json-storage.ts";
-import { b2JourneyTransactionBoundary, verifyEntityLifecycleTransition,
+import { b2JourneyTransactionBoundary, verifyLifecycleReceiptTransition,
   type B2TrustedLifecycleCommit } from "./b2-journey-progress-contract.ts";
 
 /** Lossless storage only. B2 continues to receive the complete original proof.
@@ -102,8 +102,7 @@ export function readStoredLifecycleReceipt(value: unknown): B2TrustedLifecycleCo
       if (Object.hasOwn(value, "previous_state_delta") || !isConversationCommerceState(value.previous_state)) return null;
       receipt = structuredClone(value) as unknown as B2TrustedLifecycleCommit;
     }
-    const transition = verifyEntityLifecycleTransition(receipt.source_text, receipt.previous_state,
-      receipt.committed_state, receipt.source_message_id);
+    const transition = verifyLifecycleReceiptTransition(receipt);
     if (!transition.valid || !sameCanonicalJson(transition.plans, receipt.plans) ||
       !sameCanonicalJson(transition.targetIds, receipt.target_entity_ids) ||
       !sameCanonicalJson(receipt.transaction_before, b2JourneyTransactionBoundary(receipt.previous_state)) ||

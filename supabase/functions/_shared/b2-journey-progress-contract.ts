@@ -142,6 +142,15 @@ export function verifyEntityLifecycleTransition(
   text: string, before: ConversationCommerceState, after: ConversationCommerceState,
   sourceMessageId: string, acceptedEntityRef: string | null = null, reading?:ReadingQuantityInput,
 ): { valid: true; plans: B2LifecyclePlan[]; targetIds: string[] } | { valid: false } {
+  // A supplied Reading is part of the proof, not an optional hint to fall
+  // back from. Reject a mismatched or malformed Reading before legacy parsing.
+  if (reading !== undefined) {
+    try {
+      if (!reading || reading.text !== text || reading.source_message_id !== sourceMessageId ||
+        !reading.company_id?.trim() || !reading.conversation_id?.trim() ||
+        readingLifecycleTarget(reading, before)?.kind !== "one") return { valid: false };
+    } catch { return { valid: false }; }
+  }
   const resolved = resolveEntityLifecyclePlan(text, before, {accepted_entity_ref:acceptedEntityRef,reading});
   if (resolved.kind !== "mutation" || before.entities.length !== after.entities.length ||
     JSON.stringify(b2JourneyTransactionBoundary(before)) !== JSON.stringify(b2JourneyTransactionBoundary(after))) return { valid: false };
@@ -187,6 +196,26 @@ export function verifyEntityLifecycleTransition(
       (!targetIds.includes(entity.entity_id) && !sameCanonicalJson(entity, committed))) return { valid: false };
   }
   return { valid: true, plans: resolved.plans, targetIds };
+}
+
+/** One transition proof for storage, Memory readback, replay and final B2.
+ * Legacy receipts without a Reading keep their original proof path. */
+export function verifyLifecycleReceiptTransition(
+  receipt: B2TrustedLifecycleCommit,
+  scope?: { company_id: string; conversation_id: string; source_message_id: string },
+): ReturnType<typeof verifyEntityLifecycleTransition> {
+  if (!Number.isSafeInteger(receipt.previous_revision) || receipt.previous_revision < 0 ||
+    !Number.isSafeInteger(receipt.committed_revision) ||
+    receipt.committed_revision !== receipt.previous_revision + 1 ||
+    (scope && (receipt.company_id !== scope.company_id ||
+      receipt.source_message_id !== scope.source_message_id || !scope.conversation_id))) return { valid: false };
+  const reading = receipt.reading;
+  if (Object.hasOwn(receipt, "reading") && (!reading ||
+    reading.company_id !== receipt.company_id || reading.source_message_id !== receipt.source_message_id ||
+    reading.text !== receipt.source_text || typeof reading.conversation_id !== "string" ||
+    !reading.conversation_id.trim() || (scope && reading.conversation_id !== scope.conversation_id))) return { valid: false };
+  return verifyEntityLifecycleTransition(receipt.source_text, receipt.previous_state,
+    receipt.committed_state, receipt.source_message_id, null, reading);
 }
 
 export interface B2JourneyTransactionBoundary {

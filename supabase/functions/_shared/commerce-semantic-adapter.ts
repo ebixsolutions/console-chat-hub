@@ -6,7 +6,7 @@ import type {
   CommerceProvenance,
   ConversationCommerceState,
 } from "./commerce-state-contract.ts";
-import {knownCommerceQuantity,literalCommerceQuantityTokens,verifyCommerceQuantityEvidence,commerceQuantityHasExplicitSign,literalCommerceNumberTokens} from "./commerce-state-contract.ts";
+import {knownCommerceQuantity,literalCommerceQuantityTokens,verifyCommerceQuantityEvidence,commerceQuantityHasExplicitSign,literalCommerceNumberTokens,literalInheritedUnitDeltaTokens} from "./commerce-state-contract.ts";
 import type {
   CommerceStateEvent,
   CommerceTurnEntityHint,
@@ -182,7 +182,25 @@ export function bindReadingQuantities(input:ReadingQuantityInput,state:Conversat
     const quantity=item.quantity;
     if(quantity===null){bindings.push({proposed:item,entity_id:id,previous:old,token:null,quantity:null,unit:item.unit,evidence:null});continue;}
     if(!Number.isSafeInteger(quantity)||Math.abs(quantity)>100000||!item.unit||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
-    const tokens=literalCommerceQuantityTokens(input.text,item.unit).filter(t=>Math.abs(t.value)===Math.abs(quantity));
+    const literalTokens=literalCommerceQuantityTokens(input.text,item.unit);
+    let tokens=literalTokens.filter(t=>Math.abs(t.value)===Math.abs(quantity));
+    let inheritedUnit=false;
+    // Only an exact, single, source-bound relative correction may inherit its
+    // existing verified unit. Never fall back from an explicit wrong count.
+    const d=f.demands?.[0];
+    const normalized=(v:string)=>v.normalize('NFKC').replace(/\s+/gu,' ').trim();
+    if(!literalTokens.length&&f.additive&&f.customer_correction&&
+       ['SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)&&f.entities.length===1&&
+       old&&ref&&!['cancelled','deferred','superseded'].includes(old.status)&&old.quantity_evidence&&
+       old.attributes.unit===item.unit&&knownCommerceQuantity(old)!==null&&
+       !f.customer_facts?.length&&!f.requested_facts.length&&
+       f.demands?.length===1&&d&&d.customer_correction&&d.source_quote&&
+       normalized(d.source_quote)===normalized(input.text)&&d.subject_refs.length===1&&
+       d.subject_refs[0]===old.entity_id&&!d.requested_facts.length&&!Object.keys(d.constraints).length&&
+       [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v))){
+      tokens=literalInheritedUnitDeltaTokens(input.text,item.unit,quantity);
+      inheritedUnit=tokens.length===1;
+    }
     let token=tokens[0];
     if(tokens.length!==1){
       const claims=f.entities.filter(e=>e.quantity!==null&&Math.abs(e.quantity)===Math.abs(quantity)&&e.unit===item.unit);
@@ -198,7 +216,7 @@ export function bindReadingQuantities(input:ReadingQuantityInput,state:Conversat
       const rows=(input.history??[]).filter(r=>['visitor','customer','user'].includes(r.role??'')&&typeof r.id==='string'&&typeof r.content==='string').map(r=>({id:r.id!,content:r.content as string}));
       if(!verifyCommerceQuantityEvidence(old,{...input,revision},rows))return reject('DELTA_BASE_SOURCE_OR_REVISION_INVALID');
       value=old.quantity!+quantity;if(!Number.isSafeInteger(value)||value<0||value>100000||quantity===0)return reject('DELTA_OUT_OF_BOUNDS');
-      evidence={...evidence,kind:'derived',value,delta:quantity,base:{value:old.quantity!,state_revision:revision,evidence:structuredClone(old.quantity_evidence)}};
+      evidence={...evidence,kind:'derived',value,delta:quantity,...(inheritedUnit?{unit_source:'attested_base' as const}:{}),base:{value:old.quantity!,state_revision:revision,evidence:structuredClone(old.quantity_evidence)}};
     }
     bindings.push({proposed:item,entity_id:id,previous:old,token,quantity:value,unit:token.unit,evidence});
   }

@@ -28,7 +28,7 @@ import {
   type B2TrustedLifecycleCommit,
   readVerifiedScopedQuantityCorrection,
   scopedQuantityCorrectionSourceMarker,
-  verifyEntityLifecycleTransition,
+  verifyLifecycleReceiptTransition,
 } from "./b2-journey-progress-contract.ts";
 import { roomSizeCorrection } from "./conversation-long-memory.ts";
 import { isCanonicalConversationMemory, type CanonicalConversationMemory } from "./conversation-long-memory.ts";
@@ -1346,8 +1346,8 @@ function isTrustedLifecycleCommit(input: B2EvaluationInput, draft: string): bool
     DELIVERY_CONFIRMED.test(draft) || DELIVERY_COMPLETED.test(draft) ||
     INSTALLATION_CONFIRMED.test(draft) || INSTALLATION_COMPLETED.test(draft) ||
     extractMoneyMentions(draft).length > 0) return false;
-  const transition = verifyEntityLifecycleTransition(proof.source_text, proof.previous_state,
-    input.snapshot.state, proof.source_message_id,null,proof.reading);
+  const transition = verifyLifecycleReceiptTransition(proof, { company_id: input.snapshot.company_id,
+    conversation_id: input.snapshot.conversation_id, source_message_id: input.snapshot.source_message_id });
   return transition.valid && equalJson(transition.plans, proof.plans) &&
     equalJson(transition.targetIds, proof.target_entity_ids);
 }

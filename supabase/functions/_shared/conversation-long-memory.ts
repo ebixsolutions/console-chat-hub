@@ -13,7 +13,7 @@ import { compactLifecycleReceipt, packLifecycleReceipt, readStoredLifecycleRecei
   type StoredLifecycleReceipt } from "./lifecycle-receipt-storage.ts";
 import { type B2TrustedCorrectionCommit, type B2TrustedLifecycleCommit, type B2TrustedScopedJourneyProgress,
   type ScopedQuantityCorrectionCommit, readVerifiedScopedQuantityCorrection, scopedQuantityCorrectionSummary,
-  verifyEntityLifecycleTransition, resolveEntityLifecyclePlan } from "./b2-journey-progress-contract.ts";
+  verifyLifecycleReceiptTransition, resolveEntityLifecyclePlan } from "./b2-journey-progress-contract.ts";
 import {
   projectConversationRuntimeState,
   deriveRequirementFacts,
@@ -231,8 +231,8 @@ export function verifyCommittedLifecycleMemory(input: {
     memory.commerce_state_revision !== receipt.committed_revision ||
     commerce.revision !== receipt.committed_revision ||
     !sameCanonicalJson(commerce.state, receipt.committed_state) ||
-    !verifyEntityLifecycleTransition(receipt.source_text, receipt.previous_state,
-      commerce.state, receipt.source_message_id).valid) return false;
+    !verifyLifecycleReceiptTransition(receipt, { company_id: memory.company_id,
+      conversation_id: memory.conversation_id, source_message_id: memory.source_message_id }).valid) return false;
   return commerce.state.entities.every((entity) => {
     const active = memory.active_entities.filter((item) => item.entity_id === entity.entity_id);
     const inactive = memory.cancelled_or_superseded.filter((item) =>

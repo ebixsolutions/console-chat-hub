@@ -90,3 +90,120 @@ Deno.test('P2 R1 grouped numerals remain complete and cannot attest a suffix zer
 Deno.test('P2 R1 numeric/calendar primitives exclude malformed Han powers and date units',async()=>{for(const[text,q,unit]of [['Alpha:零十 units.',10,'units'],['Alpha:十百 units.',110,'units'],['Alpha:15 March.',15,'March'],['Alpha:3 ＵＳＤ.',3,'ＵＳＤ']]as const){const x=setup();await x.turn(text,frame(text,'Alpha',q,unit));check(x.live.revision===0,text);}for(const[text,n]of [['一百零一',101],['一千零一',1001],['十萬',100000],['兩萬三千四百五十六',23456]]as const){const x=setup(),q='Alpha:'+text+' units.';await x.turn(q,frame(q,'Alpha',n));check(x.live.state.entities[0]?.quantity===n,q);}});
 
 Deno.test('P2 R4 legacy quantity recall also rejects a signed original as a positive historical total',async()=>{const x=setup();await x.turn('Alpha:4 units.',frame('Alpha:4 units.','Alpha',4));const e=x.live.state.entities[0];e.quantity_evidence=null;x.live.messages[0].content='Alpha:負4 units.';const question='How many units did I previously request for Alpha?',sid='recall-source';const m=buildCanonicalConversationMemory({...scope,source_message_id:sid,source_created_at:'2026-12-01T00:00:00Z',commerce_state_revision:x.live.revision,commerce_state:x.live.state,newest_first:x.live.messages,visitor_turn_count:2,next_memory_revision:2});const f=frame(question,'Alpha',null,'units',{operation:'ASK_FACT',intent:'customer_fact_recall',entities:[],requested_facts:['quantity'],referents:[{ref:e.entity_id,source:'persistent_state',confidence:.99}]});f.demands[0].subject_refs=[e.entity_id];f.demands[0].source_type='general';f.demands[0].requested_facts=['quantity'];const r=prepareConversationRecall({...scope,source_message_id:sid,question,memory:m,commerce:{...scope,source_message_id:x.live.messages[0].id,revision:x.live.revision,state:x.live.state},quantity_reading:{...scope,source_message_id:sid,commerce_revision:x.live.revision,frame:f},trusted_visitor_source_status:'verified',trusted_visitor_source_rows:x.live.messages.map((r:any)=>({id:r.id,content:r.content}))},'en');check(!r.decision.handled,JSON.stringify(r));});
+
+import {commerceQuantityUnitSourceMessageId,literalInheritedUnitDeltaTokens} from '../../supabase/functions/_shared/commerce-state-contract.ts';
+import {readStoredLifecycleReceipt,compactLifecycleReceipt,packLifecycleReceipt} from '../../supabase/functions/_shared/lifecycle-receipt-storage.ts';
+import {verifyCommittedLifecycleMemory} from '../../supabase/functions/_shared/conversation-long-memory.ts';
+import {resumeCommittedLifecycleReply} from '../../supabase/functions/_shared/revision-bound-reply.ts';
+import {evaluateB2BeforeCommit} from '../../supabase/functions/_shared/pre-send-conversion-supervisor.ts';
+
+for(const operation of ['CANCEL_ITEM','DEFER'] as const) Deno.test('P2 L01 Reading lifecycle proof roundtrip, Memory, resume and B2 '+operation,async()=>{
+ const x=setup(),initial='Alpha:4 units; Beta:6 units.',f=frame(initial,'Alpha',4);
+ f.entities.push({...clone(f.entities[0]),entity_ref:'beta',name:'Beta',quantity:6});
+ f.demands[0].subject_refs=['alpha','beta'];await x.turn(initial,f);
+ const before=clone(x.live.state),keep=clone(before.entities[0]),target=before.entities[1];
+ check(keep.quantity===4&&target.quantity===6&&target.quantity_evidence);
+ const text=operation==='CANCEL_ITEM'?'Drop Beta.':'Put Beta aside.';
+ const reading=frame(text,'Beta',null,'units',{operation,entities:[],customer_correction:true,
+   referents:[{ref:target.entity_id,source:'persistent_state',confidence:.99}]});
+ reading.demands[0].subject_refs=[target.entity_id];reading.demands[0].customer_correction=true;
+ const t=await x.turn(text,reading),receipt=t.out?.trusted_lifecycle_commit;
+ check(receipt?.reading,'actual committed lifecycle must retain the Reading');
+ check(x.live.revision===2&&x.live.state.entities[1].status===(operation==='CANCEL_ITEM'?'cancelled':'deferred'));
+ check(JSON.stringify(x.live.state.entities[0])===JSON.stringify(keep),'sibling drift');
+ const sourceCreated='2026-12-02T00:00:01Z';
+ const memory=buildCanonicalConversationMemory({...scope,source_message_id:t.id,source_created_at:sourceCreated,
+   commerce_state_revision:x.live.revision,commerce_state:x.live.state,newest_first:x.live.messages.slice().reverse().map((m:any)=>({...m,created_at:sourceCreated})),
+   visitor_turn_count:2,next_memory_revision:2,pending_lifecycle_reply:receipt});
+ const commerce={...scope,source_message_id:t.id,revision:x.live.revision,state:x.live.state};
+ const snapshot={...scope,source_message_id:t.id,source_message_content:text,commerce_state_revision:x.live.revision,commerce_state_source_message_id:t.id,state:x.live.state};
+ const metadata={response_route:'commerce_state_answer',commerce_reason:'authoritative_scoped_lifecycle_applied',commerce_authority:'CONVERSATION_STATE',
+   commerce_state_persist_result:'success',commerce_state_persistence_classification:'COMMITTED',commerce_state_revision:x.live.revision};
+ for(const stored of [receipt,compactLifecycleReceipt(receipt),packLifecycleReceipt(receipt)]){
+   check(stored,'lossless receipt storage failed');const full=readStoredLifecycleReceipt(JSON.parse(JSON.stringify(stored)));
+   check(full&&JSON.stringify(full.reading)===JSON.stringify(receipt.reading),'Reading lost in stored receipt');
+   const m={...memory,pending_lifecycle_reply:stored};
+   check(verifyCommittedLifecycleMemory({memory:m,receipt:stored,commerce}),'Memory must revalidate same transition');
+   check(resumeCommittedLifecycleReply({...scope,source_message_id:t.id,memory:m,commerce})?.reply===receipt.reply);
+   check(evaluateB2BeforeCommit({proposed_response:receipt.reply,persistence_kind:'ai_reply',metadata,snapshot,trusted_lifecycle_commit:full}).decision==='allow');
+ }
+ for(const field of ['company_id','source_message_id','text'] as const){
+   const bad=clone(receipt);bad.reading[field]='tampered';check(readStoredLifecycleReceipt(bad)===null,field);
+   check(evaluateB2BeforeCommit({proposed_response:receipt.reply,persistence_kind:'ai_reply',metadata,snapshot,trusted_lifecycle_commit:bad}).decision!=='allow',field);
+ }
+ const wrongTicket=clone(receipt);wrongTicket.reading.conversation_id='foreign-ticket';
+ check(!verifyCommittedLifecycleMemory({memory,receipt:wrongTicket,commerce}));
+ check(evaluateB2BeforeCommit({proposed_response:receipt.reply,persistence_kind:'ai_reply',metadata,snapshot,trusted_lifecycle_commit:wrongTicket}).decision!=='allow');
+ const badTarget=clone(receipt);badTarget.reading.semantic_frame.referents[0].ref=keep.entity_id;check(readStoredLifecycleReceipt(badTarget)===null);
+ const badRevision=clone(receipt);badRevision.committed_revision++;check(readStoredLifecycleReceipt(badRevision)===null);
+ const stale={...commerce,revision:commerce.revision+1};check(!verifyCommittedLifecycleMemory({memory,receipt,commerce:stale}));
+ check(resumeCommittedLifecycleReply({...scope,source_message_id:t.id,memory,commerce:stale})===null);
+ const noReading=clone(receipt);delete noReading.reading;check(readStoredLifecycleReceipt(noReading)===null,'new nonlexical receipt must not fall back');
+ const stable=JSON.stringify(x.live.state),revision=x.live.revision;
+ await runCommerceStateRuntime(x.db,{...scope,source_message_id:t.id,text,semantic_frame:reading,history:x.live.messages,language:'en'});
+ check(x.live.revision===revision&&JSON.stringify(x.live.state)===stable,'replay must not mutate again');
+});
+
+Deno.test('P2 Q05 inherited unit relative proof, recursive lineage, recall and replay',async()=>{
+ const x=setup();const first=await x.turn('Alpha:8 units.',frame('Alpha:8 units.','Alpha',8));
+ const id=x.live.state.entities[0].entity_id;
+ let lastSource='';
+ for(const [text,delta,expected,raw] of [['Make it two fewer.',-2,6,'two'],['Make it one more.',1,7,'one']] as const){
+   const f=frame(text,'Alpha',delta,'units',{operation:'SET_QUANTITY',customer_correction:true,additive:true,
+     referents:[{ref:id,source:'persistent_state',confidence:.99}]});
+   f.entities[0].entity_ref=id;f.demands[0].subject_refs=[id];f.demands[0].customer_correction=true;
+   const t=await x.turn(text,f);lastSource=t.id;const e=x.live.state.entities[0],p=e.quantity_evidence;
+   check(e.entity_id===id&&e.quantity===expected&&p?.unit_source==='attested_base'&&p.delta===delta);
+   check(p.token.text===raw&&text.slice(p.token.start,p.token.end)===raw,'inherited unit must not appear in current token');
+   check(verifyCommerceQuantityEvidence(e,{...scope,revision:x.live.revision},x.live.messages));
+   check(commerceQuantityUnitSourceMessageId(p)===first.id,'original written unit provenance lost');
+   for(const field of ['scope','span','delta','origin','unit','base'] as const){
+     const bad=clone(e);if(field==='scope')bad.quantity_evidence.company_id='foreign';
+     if(field==='span')bad.quantity_evidence.token.end++;
+     if(field==='delta')bad.quantity_evidence.delta=-delta;
+     if(field==='origin')delete bad.quantity_evidence.unit_source;
+     if(field==='unit')bad.quantity_evidence.unit='visits';
+     if(field==='base')bad.quantity_evidence.base.evidence.source_message_id='missing';
+     check(!verifyCommerceQuantityEvidence(bad,{...scope,revision:x.live.revision},x.live.messages),field);
+   }
+   const saved=JSON.stringify(x.live.state),revision=x.live.revision;
+   await runCommerceStateRuntime(x.db,{...scope,source_message_id:t.id,text,semantic_frame:f,history:x.live.messages,language:'en'});
+   check(x.live.revision===revision&&JSON.stringify(x.live.state)===saved,'relative replay');
+ }
+ const question='How many units did I request for Alpha?',sid='recall-inherited-unit';
+ const memory=buildCanonicalConversationMemory({...scope,source_message_id:sid,source_created_at:'2026-12-02T00:00:03Z',
+   commerce_state_revision:x.live.revision,commerce_state:x.live.state,newest_first:x.live.messages,visitor_turn_count:4,next_memory_revision:4});
+ const f=frame(question,'Alpha',null,'units',{operation:'ASK_FACT',intent:'customer_fact_recall',entities:[],
+   requested_facts:['quantity'],referents:[{ref:id,source:'persistent_state',confidence:.99}]});
+ f.demands[0].subject_refs=[id];f.demands[0].source_type='general';f.demands[0].requested_facts=['quantity'];
+ const reply=prepareConversationRecall({...scope,source_message_id:sid,question,memory,
+   commerce:{...scope,source_message_id:lastSource,revision:x.live.revision,state:x.live.state},
+   quantity_reading:{...scope,source_message_id:sid,commerce_revision:x.live.revision,frame:f},
+   trusted_visitor_source_status:'verified',trusted_visitor_source_rows:x.live.messages.map((m:any)=>({id:m.id,content:m.content}))},'en');
+ check(reply.decision.handled&&reply.reply?.includes('7 units'));
+ const proof=(reply.metadata.recall_provenance as any[])[0];
+ check(proof.source_message_id===lastSource&&proof.quantity_unit_source_message_id===first.id&&proof.entity_id===id);
+});
+
+Deno.test('P2 Q05 no bare absolute, wrong unit, date, price, ambiguity or contradictory sign',async()=>{
+ const x=setup();await x.turn('Alpha:8 units.',frame('Alpha:8 units.','Alpha',8));const id=x.live.state.entities[0].entity_id;
+ const badTexts=['Make it two fewer visits.','Make it $2 fewer.','May 2 fewer.','Make it two more.','Make it two fewer; 3 people.','Change it to 2.','-2 visits.','Temperature is -2.'];
+ for(const text of badTexts){const f=frame(text,'Alpha',-2,'units',{operation:'SET_QUANTITY',customer_correction:true,additive:true,
+    referents:[{ref:id,source:'persistent_state',confidence:.99}]});
+   f.entities[0].entity_ref=id;f.demands[0].subject_refs=[id];f.demands[0].customer_correction=true;
+   const result=bindReadingQuantities({...scope,source_message_id:'new-probe',text,semantic_frame:f,history:x.live.messages},x.live.state,x.live.revision);
+   check(!result.valid,text);
+ }
+ for(const fault of ['wrong-unit','missing-ref','wrong-subject','fact','absolute','missing-quote'] as const){
+   const text='Make it two fewer.',f=frame(text,'Alpha',-2,'units',{operation:'SET_QUANTITY',customer_correction:true,additive:true,
+     referents:[{ref:id,source:'persistent_state',confidence:.99}]});
+   f.entities[0].entity_ref=id;f.demands[0].subject_refs=[id];f.demands[0].customer_correction=true;
+   if(fault==='wrong-unit')f.entities[0].unit='visits';if(fault==='missing-ref')f.referents=[];
+   if(fault==='wrong-subject')f.demands[0].subject_refs=['other'];if(fault==='fact')f.customer_facts=[{key:'party_size',value:2}];
+   if(fault==='absolute'){f.additive=false;f.entities[0].quantity=2;}if(fault==='missing-quote')f.demands[0].source_quote='fewer.';
+   check(!bindReadingQuantities({...scope,source_message_id:'new-probe',text,semantic_frame:f,history:x.live.messages},x.live.state,x.live.revision).valid,fault);
+ }
+ check(literalInheritedUnitDeltaTokens('Make it one fewer.','units',-1).length===1);
+ check(literalInheritedUnitDeltaTokens('Make it one fewer.','units',1).length===0);
+ check(x.live.revision===1&&x.live.state.entities[0].quantity===8);
+});

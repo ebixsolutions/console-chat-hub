@@ -99,6 +99,8 @@ export interface CommerceQuantityEvidence {
   token: { text: string; start: number; end: number; value: number };
   base?: { value: number; state_revision: number; evidence: CommerceQuantityEvidence };
   delta?: number;
+  /** Only a derived relative count may inherit a previously attested unit. */
+  unit_source?: "attested_base";
 }
 
 /** Old unattested zeroes represented absence. This is read compatibility,
@@ -188,6 +190,42 @@ export function literalCommerceQuantityTokens(source:string,unit:string):Commerc
   return out;
 }
 
+/** Numeric comparison syntax, not item or intent classification. A single
+ * bare signed numeral or terminal comparative count can attest a delta; its
+ * unit is NOT written here and must be verified against the prior proof.
+ * A bare absolute count, arbitrary following unit, price or date is rejected. */
+export function literalInheritedUnitDeltaTokens(source:string,unit:string,delta:number):CommerceQuantityToken[] {
+  if(!unit||unit.trim()!==unit||unit.length>64||!Number.isSafeInteger(delta)||delta===0||
+     Math.abs(delta)>100000||literalCommerceQuantityTokens(source,unit).length)return[];
+  const numbers=literalCommerceNumberTokens(source);
+  if(numbers.length!==1)return[];
+  const token=numbers[0],before=source.slice(0,token.start).normalize("NFKC"),
+    after=source.slice(token.end).normalize("NFKC");
+  if(!Number.isSafeInteger(token.value)||Math.abs(token.value)!==Math.abs(delta)||
+     /(?:[$€£¥￥]|\b(?:USD|HKD|TWD|NTD|CNY|RMB|EUR|GBP|JPY|CAD|AUD|SGD))\s*$/iu.test(before)||
+     /[\p{N},.:/]\s*$/u.test(before)||
+     /\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s*$/iu.test(before))return[];
+  const signed=commerceQuantityHasExplicitSign(token.text);
+  const comparative=after.match(/^\s+(fewer|less|more)\s*[.!?。！？]*\s*$/iu);
+  if(comparative){
+    if(signed||token.value<=0||(comparative[1].toLowerCase()==="more"?1:-1)!==Math.sign(delta))return[];
+  }else if(!signed||before.trim()||token.value!==delta||!/^\s*[.!?。！？]*\s*$/u.test(after))return[];
+  // token.text/offsets contain only the actual current numeric occurrence.
+  return [{...token,unit}];
+}
+
+/** Call only after verifyCommerceQuantityEvidence. Inherited units retain
+ * the source that actually supplied the written unit, even over many deltas. */
+export function commerceQuantityUnitSourceMessageId(proof:CommerceQuantityEvidence):string|null {
+  let current=proof;
+  for(let depth=0;depth<=16;depth++){
+    if(current.unit_source!=="attested_base")return current.source_message_id;
+    if(!current.base?.evidence)return null;
+    current=current.base.evidence;
+  }
+  return null;
+}
+
 export function verifyCommerceQuantityEvidence(entity:CommerceEntity,scope:{company_id:string;conversation_id:string;revision:number},
   rows:ReadonlyArray<{id:string;content:string}>,depth=0):boolean {
   const proof=entity.quantity_evidence;
@@ -197,8 +235,15 @@ export function verifyCommerceQuantityEvidence(entity:CommerceEntity,scope:{comp
      !Number.isSafeInteger(proof.value)||proof.value<0||proof.value>100000)return false;
   const sources=rows.filter(row=>row.id===proof.source_message_id);if(sources.length!==1)return false;
   const token=proof.token;
+  if(proof.unit_source!==undefined&&proof.unit_source!=="attested_base")return false;
+  const inherited=proof.unit_source==="attested_base";
+  if(inherited&&(proof.kind!=="derived"||!proof.base?.evidence||
+     proof.base.evidence.unit!==proof.unit||proof.base.state_revision+1!==proof.state_revision||
+     !Number.isSafeInteger(proof.delta)))return false;
+  const tokens=inherited?literalInheritedUnitDeltaTokens(sources[0].content,proof.unit,proof.delta!):
+    literalCommerceQuantityTokens(sources[0].content,proof.unit);
   if(sources[0].content.slice(token.start,token.end)!==token.text||
-     !literalCommerceQuantityTokens(sources[0].content,proof.unit).some(t=>t.start===token.start&&t.end===token.end&&t.value===token.value))return false;
+     !tokens.some(t=>t.start===token.start&&t.end===token.end&&t.value===token.value))return false;
   if(proof.kind==="literal")return !proof.base&&proof.delta===undefined&&token.value===proof.value&&!commerceQuantityHasExplicitSign(token.text);
   if(proof.kind!=="derived"||!proof.base||!Number.isSafeInteger(proof.delta)||proof.delta===0||
      Math.abs(proof.delta!)!==Math.abs(token.value)||(commerceQuantityHasExplicitSign(token.text)&&proof.delta!==token.value)||proof.base.state_revision>=proof.state_revision||

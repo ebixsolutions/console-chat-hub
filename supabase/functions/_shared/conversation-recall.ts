@@ -1,4 +1,4 @@
-import {knownCommerceQuantity,verifyCommerceQuantityEvidence,literalCommerceQuantityTokens,commerceQuantityHasExplicitSign} from "./commerce-state-contract.ts";
+import {knownCommerceQuantity,verifyCommerceQuantityEvidence,literalCommerceQuantityTokens,commerceQuantityHasExplicitSign,commerceQuantityUnitSourceMessageId} from "./commerce-state-contract.ts";
 import { isLegacyRoomAreaKey } from "./conversation-long-memory.ts";
 import { customerRequestedQuantity } from "./customer-journey-orchestration.ts";
 import { PAIRED_SITE_KEY, SCOPED_AREA_KEY, readPairedSiteReceipt, pairedSiteMemoryValue,
@@ -2974,6 +2974,8 @@ function readingFirstQuantityRecall(input:ConversationRecallInput):ConversationR
     if(!e.quantity_evidence)return null; // existing proven legacy reader
     if(!verifyCommerceQuantityEvidence(e,{...input,revision:c.revision},rows))return bad("READING_QUANTITY_FIELD_SOURCE_INVALID");
     const sid=e.quantity_evidence.source_message_id,key="entity:"+e.entity_id+":quantity";
+    const unitSid=commerceQuantityUnitSourceMessageId(e.quantity_evidence);
+    if(!unitSid)return bad("READING_QUANTITY_FIELD_SOURCE_INVALID");
     const facts=m.current_customer_facts.filter(x=>x.key===key);
     const projection=m.active_entities.filter(x=>x.entity_id===e.entity_id);
     if(facts.length!==1||facts[0].value!==q||facts[0].source_message_id!==sid||facts[0].authority!=="canonical_commerce"||
@@ -2981,7 +2983,7 @@ function readingFirstQuantityRecall(input:ConversationRecallInput):ConversationR
     evidence.push({fact_type:"quantity",state_path:"entities."+c.state.entities.indexOf(e)+".quantity",value:q,
       authority:"CURRENT_CUSTOMER_MEMORY",entity_id:e.entity_id,entity_label:customerOwnedDisplayLabel(e),region:null,
       evidence_source_message_id:sid,temporal_scope:"current",source_kind:"reading_field_quantity_evidence",
-      quantity_unit:e.quantity_evidence.unit,quantity_unit_source_kind:"canonical_customer_attribute",quantity_unit_source_message_id:sid});
+      quantity_unit:e.quantity_evidence.unit,quantity_unit_source_kind:"canonical_customer_attribute",quantity_unit_source_message_id:unitSid});
   }
   const provenance:RecallProvenance={company_id:input.company_id,conversation_id:input.conversation_id,source_message_id:input.source_message_id,memory_revision:m.memory_revision,commerce_state_revision:c.revision,
     commerce_source_message_id:c.source_message_id,evidence};
