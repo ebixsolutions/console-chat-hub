@@ -131,7 +131,10 @@ try{
  reject('Section15 source acceptance cannot authorize deployment',()=>verifyProductionSource({root:fixture,profile:{...profile,section15_deployment_authorized:true},sourceOnly:true}),/section15_production_authority_masquerade/);
  for(const f of Object.keys(profile.authorized_section15_repair_sha256)){
   const original=fs.readFileSync(path.join(fixture,f));fs.appendFileSync(path.join(fixture,f),'\n// unauthorized Section15 drift');
-  reject('Section15 exact source drift '+f,()=>verifyProductionSource({root:fixture,profile,sourceOnly:true}),/section15_source_drift/);fs.writeFileSync(path.join(fixture,f),original);
+  // P2 working guard runs before Section15; an overlapping path must fail with the exact P2 reason, not a widened alias.
+  if(profile.authorized_task3c_p2_reading_first_sha256[f]){assert.throws(()=>verifyProductionSource({root:fixture,profile,sourceOnly:true}),error=>error.message==='p2_working_source_drift:'+f);tests.push({name:'Section15 exact source drift '+f,result:'PASS',rejected:true});}
+  else reject('Section15 exact source drift '+f,()=>verifyProductionSource({root:fixture,profile,sourceOnly:true}),/section15_source_drift/);
+  fs.writeFileSync(path.join(fixture,f),original);
  }
  const workflow='.github/workflows/task-ai-abc-c3-final-gate.yml';const workflowBytes=fs.readFileSync(path.join(fixture,workflow));
  fs.appendFileSync(path.join(fixture,workflow),'\n# unauthorized CI source drift');

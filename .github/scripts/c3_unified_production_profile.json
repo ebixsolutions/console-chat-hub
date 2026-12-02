@@ -1899,6 +1899,7 @@
     "tests/emergency-p0/chain.test.mjs": "e50d39cc9c35c2c842395f4dc96d40bc646073a2f9b05dd9c9ff5d833ef247a1"
   },
   "authorized_task3c_p2_reading_first_sha256": {
+    ".github/scripts/c3_unified_production_source_gate.test.mjs": "accba90bdb956f0202f071db5bba6021956bb4e20ef65f27bf43cd19706f5b8b",
     "src/components/console/handoff-summary.ts": "e1ba148d80ab3b908ce13a8ad7acf90fced5de8b978a0695f7252e330fad9107",
     "supabase/functions/_shared/commerce-state-contract.ts": "6c4feeb3538fc18e80b3455b78769dac04414accef5ba8ffbed40a76c4ea85c0",
     "supabase/functions/_shared/commerce-state-reducer.ts": "733aebb2221e5ca4c5210aed954df796ad3924fa218ac522d18103b1ac197313",
