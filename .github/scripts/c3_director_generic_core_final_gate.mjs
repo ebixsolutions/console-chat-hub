@@ -61,6 +61,14 @@ for (const file of [
     // Current bytes already checked by the exact UAT source approval. Preserve the original frozen comparison separately.
     frozenBytes = execFileSync('git',['show','3f8b7c22ec5bcc3245e4adb26bc99f7bcf30146e:'+file]);
   }
+  const p2Approved = unifiedProfile?.authorized_task3c_p2_reading_first_sha256?.[file];
+  if (p2Approved && (file === "supabase/functions/_shared/commerce-state-contract.ts" || file === "supabase/functions/_shared/commerce-state-reducer.ts")) {
+    // P2 reading-first repair: current bytes must equal the exact P2-approved SHA256 (also enforced by the
+    // unified Source gate above); the original frozen baseline is verified separately against its retained pin.
+    if (sha(readFileSync(file)) !== p2Approved) fail("p2_successor_source_drift", file);
+    frozenBytes = execFileSync("git", ["show", `${baseline}:${file}`]);
+    if (sha(frozenBytes) !== unifiedProfile.frozen_runtime_sha256?.[file]) fail("p2_frozen_baseline_drift", file);
+  }
   if (!unifiedProfile && file === "supabase/functions/_shared/commerce-state-reducer.ts") {
     // The reproduced generic quantity assignment opens only this operator
     // vocabulary. Every other reducer byte retains the frozen comparison.

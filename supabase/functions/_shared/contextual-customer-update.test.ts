@@ -1338,7 +1338,7 @@ for (const [label, text] of variants) {
     assert(
       s.entities.filter((e) =>
         e.status !== "cancelled" && e.status !== "deferred"
-      ).reduce((n, e) => n + e.quantity, 0) === 3,
+      ).reduce((n, e) => { if (e.quantity === null) throw new Error("aggregate_quantity_null"); return n + e.quantity; }, 0) === 3,
       "aggregate_three",
     );
     const updates = s.entities[0]?.attributes

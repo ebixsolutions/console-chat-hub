@@ -9,6 +9,12 @@ import { buildCanonicalConversationMemory, C3_MEMORY_JSON_CHAR_BUDGET,
 import { resumeCommittedLifecycleReply, hasUnresolvedLifecycleReplyForSource } from "../../supabase/functions/_shared/revision-bound-reply.ts";
 import { evaluateB2BeforeCommit } from "../../supabase/functions/_shared/pre-send-conversion-supervisor.ts";
 
+// Fault injection mutates a captured non-null quantity; a null here means the fixture itself changed.
+function requireQuantity(value: number | null, label: string): number {
+  if (value === null) throw new Error(`fixture_quantity_null:${label}`);
+  return value;
+}
+
 function assert(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 const captured = JSON.parse(await Deno.readTextFile(new URL("./fixtures/phase1-large-lifecycle-receipt.json", import.meta.url)));
 const conversation_id = "00000000-0000-4000-8000-000000000002";
@@ -88,7 +94,7 @@ for (const fault of ["owner", "ticket", "source", "commerce-revision", "commerce
     if (fault === "ticket") f.resume.conversation_id = "foreign-ticket";
     if (fault === "source") f.resume.source_message_id = "later-source";
     if (fault === "commerce-revision") f.commerce.revision += 1;
-    if (fault === "commerce-state") f.commerce.state.entities[0].quantity += 1;
+    if (fault === "commerce-state") f.commerce.state.entities[0].quantity = requireQuantity(f.commerce.state.entities[0].quantity, "commerce-state") + 1;
     if (fault === "memory-active-quantity") f.memory.active_entities[0].quantity = 999;
     if (fault === "memory-inactive") f.memory.cancelled_or_superseded = [];
     if (fault === "memory-current-source") f.memory.source_message_id = "unrelated-turn";
@@ -98,7 +104,7 @@ for (const fault of ["owner", "ticket", "source", "commerce-revision", "commerce
 
 Deno.test("P1 lifecycle storage: invalid original full transition is never compressed into authority", () => {
   const receipt = structuredClone(captured.receipt) as B2TrustedLifecycleCommit;
-  receipt.committed_state.entities[0].quantity += 1;
+  receipt.committed_state.entities[0].quantity = requireQuantity(receipt.committed_state.entities[0].quantity, "invalid-transition") + 1;
   assert(compactLifecycleReceipt(receipt) === null && readStoredLifecycleReceipt(receipt) === null,
     "An unrelated quantity mutation was accepted as lifecycle-only");
 });
@@ -119,7 +125,7 @@ for (const fault of ["none", "owner", "current-revision", "current-value", "inva
         revision: receipt.committed_revision, state: structuredClone(receipt.committed_state) } };
     if (fault === "owner") resume.company_id = "another-company";
     if (fault === "current-revision") resume.commerce.revision += 1;
-    if (fault === "current-value") resume.commerce.state.entities[0].quantity += 1;
+    if (fault === "current-value") resume.commerce.state.entities[0].quantity = requireQuantity(resume.commerce.state.entities[0].quantity, "current-value") + 1;
     if (fault === "invalid-table") resume.memory.pending_lifecycle_reply.committed_state_json.root = 100000;
     const restored = resumeCommittedLifecycleReply(resume);
     if (fault === "none") {
