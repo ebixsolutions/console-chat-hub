@@ -6344,7 +6344,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
     (_a3Commerce?.reason === "explicit_address_correction_applied"
       ? null
       : _a3Commerce?.reply ?? null);
-  if (_c3CommerceReply && (!_readingAddOutcome || _readingUpdate) && !_explicitHandoffRequested && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
+  if (_c3CommerceReply && !_explicitHandoffRequested && (!_readingAddOutcome || _readingUpdate) && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
     (_readingUpdate || _c3RejectedCustomerRequirement || _c3VerifiedDimensionComparison || _c3CanUseLocalCommerceReply())) {
     const commerceReply = _a3Commerce?.reason ===
         "previous_quote_not_authoritative_for_current_price"

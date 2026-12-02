@@ -1,3 +1,4 @@
+import {productFactualFacets} from "../../supabase/functions/_shared/natural-customer-response.ts";
 import {BOUNDED_JSON_STORAGE_LIMITS} from '../../supabase/functions/_shared/bounded-json-storage.ts';
 import {decodeCommerceSemanticWire,normalizeCommerceSemanticFrame} from "../../supabase/functions/_shared/commerce-semantic-frame.ts";
 import {createEmptyConversationCommerceState,knownCommerceQuantity,totalKnownCommerceQuantity,verifyCommerceQuantityEvidence} from '../../supabase/functions/_shared/commerce-state-contract.ts';
@@ -219,6 +220,7 @@ Deno.test('P2 Q05 no bare absolute, wrong unit, date, price, ambiguity or contra
 Deno.test("P2 ADD acknowledges every committed quantity and retains prior requirements",async()=>{
  const x=setup(), a="Alpha: 3 units.";
  const first=await x.turn(a,frame(a));
+ check(first.out,"missing first ADD outcome");
  check(first.out.reason==="reading_add_requirements_committed");
  check(first.out.reply==="I've noted your requirements: Alpha: 3 units.");
  const keep=clone(x.live.state.entities[0]), b="Beta: 5 sessions; Gamma: 2 crates.";
@@ -226,6 +228,7 @@ Deno.test("P2 ADD acknowledges every committed quantity and retains prior requir
  f.entities=[{...f.entities[0],entity_ref:"beta"},{...f.entities[0],entity_ref:"gamma",name:"Gamma",quantity:2,unit:"crates"}];
  f.demands[0].subject_refs=["beta","gamma"];
  const next=await x.turn(b,f);
+ check(next.out,"missing ADD readback outcome");
  check(next.out.reason==="reading_add_requirements_committed");
  check(next.out.reply==="I've noted your requirements: Beta: 5 sessions; Gamma: 2 crates.");
  check(next.out.revision===2&&JSON.stringify(x.live.state.entities[0])===JSON.stringify(keep));
@@ -236,6 +239,7 @@ Deno.test("P2 ADD rejects changed authoritative readback after successful CAS",a
  x.db.rpc=async(name:string,args:any)=>{const result=await original(name,args);
    if(result.data?.result==="success")x.live.state.entities[0].quantity=99;return result;};
  const a="Alpha: 3 units.", next=await x.turn(a,frame(a));
+ check(next.out,"missing ADD readback outcome");
  check(next.out.reason!=="reading_add_requirements_committed");
  check(next.out.reply===null);
 });
@@ -249,10 +253,21 @@ for(const [label,patch] of [
  const f=frame(a,"Alpha",3,label==="wrong-unit"?"sessions":"units",patch);
  if(label==="merchant-fact"){f.demands[0].requested_facts=["price"];f.demands[0].source_type="product";}
  const result=await x.turn(a,f);
+ check(result.out,"missing rejected ADD outcome");
  check(result.out.reason!=="reading_add_requirements_committed");
 });
 Deno.test("P2 ADD recalled source cannot produce committed acknowledgement",async()=>{
  const x=setup(),a="Alpha: 3 units.";
  const result=await x.turn(a,frame(a),{row:{is_recalled:true}});
+ check(result.out,"missing rejected ADD outcome");
  check(result.out.reason!=="reading_add_requirements_committed");
+});
+
+Deno.test("P2 specification words preserve genuine requests across English and Chinese text",()=>{
+ for(const text of ["Inspection bundle: 8 visits.","Empower programme","Weightlifting sessions","Multidimensional assessment"]){
+   check(!productFactualFacets(text).includes("specification"),text);
+ }
+ for(const text of ["What are the specs?","Product specifications","尺寸及重量","查一下power consumption","What are its dimensions?","Rated voltage","Maximum capacity","What is the weight?"]){
+   check(productFactualFacets(text).includes("specification"),text);
+ }
 });
