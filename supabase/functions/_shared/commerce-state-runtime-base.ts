@@ -1469,6 +1469,76 @@ export function isReadOnlyCommerceQuestion(
     !hasExplicitSupportedMutation(text);
 }
 
+/** A source-backed ADD proposal, never a persistence or merchant-fact receipt.
+ * Reuse the quantity writer's proof and account for every demand and the whole
+ * source. Callers must retain factual, human-control and committed-readback
+ * guards; a provider's `general` label alone grants no local-reply authority. */
+export function sourceBoundRequirementAddition(
+  input: CommerceRuntimeInput,
+  previous: ConversationCommerceState | null,
+  revision: number,
+): ReturnType<typeof readingQuantityStateEvents> {
+  const frame = input.semantic_frame;
+  if (!frame || frame.operation !== "ADD_ITEM" || frame.confidence < .72 ||
+      frame.ambiguity.is_ambiguous || frame.explicit_negations.length ||
+      frame.requested_facts.length || !frame.demands?.length ||
+      ![frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state]
+        .every(value => ["none","unknown"].includes(value)) ||
+      !Number.isSafeInteger(revision) || revision < 0 || (!previous && revision !== 0) ||
+      isReadOnlyCommerceQuestion(input.text, frame)) return null;
+  const normalized = (value:string) => value.normalize("NFKC").replace(/\s+/gu," ").trim();
+  const source = normalized(input.text);
+  const covered = new Array(source.length).fill(false);
+  for (const demand of frame.demands) {
+    const quote = normalized(demand.source_quote);
+    if (!quote || !source.includes(quote) || demand.ambiguity.is_ambiguous ||
+        demand.explicit_negations.length || demand.requested_facts.length ||
+        Object.keys(demand.constraints).length || !demand.subject_refs.length ||
+        new Set(demand.subject_refs).size !== demand.subject_refs.length ||
+        !["general","unknown"].includes(demand.source_type)) return null;
+    for (let at = source.indexOf(quote); at >= 0; at = source.indexOf(quote, at + 1))
+      covered.fill(true, at, at + quote.length);
+  }
+  // Only separators between represented clauses may remain. An omitted
+  // question, instruction or merchant clause cannot disappear behind a quote.
+  const remainder = source.split("").map((c,i) => covered[i] ? " " : c).join("")
+    .replace(/\b(?:and|also|plus|then)\b|同埋|仲有|另外|以及|同|及|和/giu, " ")
+    .replace(/[\s,;:.!?、。]+/gu, "");
+  if (remainder) return null;
+  const before = previous ?? createEmptyConversationCommerceState();
+  let checked = readingQuantityStateEvents(input, before, revision);
+  if (checked === null && frame.entities.length && frame.entities.every(e =>
+      e.quantity === null && !Object.keys(e.attributes).length && !Object.keys(e.constraints).length)) {
+    // Name-only requirements use the original writer. A missing quantity stays
+    // unknown; verify the literal subjects without manufacturing a count/event.
+    const names = bindReadingQuantities(input, before, revision);
+    if (names.valid && names.bindings.every(b => !b.previous))
+      checked = {kind:"handled",events:[],bindings:names.bindings};
+  }
+  if (checked?.kind !== "handled" || !checked.bindings.length ||
+      checked.bindings.length !== frame.entities.length) return null;
+  // One broad provider quote must not hide a separate read/advice speech act.
+  // Use the existing clause grammar and require literal item/count support in
+  // every clause. Keep names and industries entirely outside this grammar.
+  if (resolveCustomerRequestDecision(input.text, frame).kind === "guidance") return null;
+  const readAct = /^(?:(?:please|can you|could you)\s+)?(?:explain|describe|tell|show|check|find|compare|recommend)\b|^(?:請|请|麻煩|麻烦|幫我|帮我)?(?:解釋|解释|介紹|介绍|告訴|告诉|話我知|話畀我知|查詢|查询|比較|比较|推薦|推荐)/iu;
+  const statements = splitCustomerOperationClauses(input.text.replace(/\r?\n/gu,"; ")
+    .replace(/\b(?:and|but|then|also)\s+(?=(?:please\s+)?(?:explain|describe|tell|show|check|find|compare|recommend)\b)/giu,"; "));
+  if (!statements.length || statements.some(clause => readAct.test(clause) ||
+      !checked.bindings.some(b => matchesReferenceLabel(clause,b.proposed.name) &&
+        (!b.token || normalized(clause).includes(normalized(b.token.text)))))) return null;
+  const referenced = new Set<string>();
+  for (const demand of frame.demands) {
+    for (const ref of demand.subject_refs) {
+      const bound = checked.bindings.filter(b => b.proposed.entity_ref === ref || b.entity_id === ref);
+      if (bound.length !== 1 || !matchesReferenceLabel(demand.source_quote, bound[0].proposed.name) ||
+          (bound[0].token && !normalized(demand.source_quote).includes(normalized(bound[0].token.text)))) return null;
+      referenced.add(bound[0].entity_id);
+    }
+  }
+  return referenced.size === checked.bindings.length ? checked : null;
+}
+
 /** READ_ONLY_CURRENT_STATE_QUERY is distinct from every mutation operation. */
 export function isReadOnlyCurrentStateQuery(
   text: string,
@@ -4724,11 +4794,12 @@ function rpcResult(data: unknown): { result: string; applied_revision: number | 
   return { result, applied_revision: typeof applied === "number" ? applied : null };
 }
 
-async function verifiedQuantitySources(db:CommerceStateDbClient,input:Pick<CommerceRuntimeInput,"company_id"|"conversation_id">,state:ConversationCommerceState):Promise<Array<{id:string;content:string}>|null>{
+async function verifiedQuantitySources(db:CommerceStateDbClient,input:Pick<CommerceRuntimeInput,"company_id"|"conversation_id">,state:ConversationCommerceState,requiredSourceId?:string):Promise<Array<{id:string;content:string}>|null>{
   try{
     const ticket=await db.from("conversations").select("id,company_id").eq("id",input.conversation_id).maybeSingle();
     if(ticket.error||!isRecord(ticket.data)||ticket.data.id!==input.conversation_id||ticket.data.company_id!==input.company_id)return null;
     const ids=new Set<string>();
+    if(requiredSourceId)ids.add(requiredSourceId);
     const collect=(p:CommerceQuantityEvidence|null|undefined,depth=0):void=>{if(!p||depth>16)return;ids.add(p.source_message_id);if(p.base)collect(p.base.evidence,depth+1);};
     state.entities.forEach(e=>collect(e.quantity_evidence));
     if(!ids.size||ids.size>128)return null;
@@ -6141,27 +6212,21 @@ export async function runCommerceStateRuntime(
   // A pure Reading ADD with quantities is a customer-owned requirement,
   // not a merchant lookup. Rebind every claimed subject/quantity to the
   // authoritative source and the actual same-tenant CAS readback.
-  const addDemand = reading?.demands?.[0];
-  if (persisted.result === "success" && reading?.operation === "ADD_ITEM" &&
-      reading.confidence >= .72 && !reading.ambiguity.is_ambiguous &&
-      !reading.explicit_negations.length && !reading.requested_facts.length &&
-      reading.demands?.length === 1 && addDemand && !addDemand.ambiguity.is_ambiguous &&
-      !addDemand.explicit_negations.length && !addDemand.requested_facts.length &&
-      ["unknown","general"].includes(addDemand.source_type) &&
-      addDemand.source_quote === input.text &&
-      [reading.transaction_state,reading.payment_state,reading.booking_state,reading.fulfillment_state]
-        .every(value => ["none","unknown"].includes(value)) &&
-      !isReadOnlyCommerceQuestion(input.text,reading) &&
-      state.entities.some(e => e.quantity_evidence?.source_message_id === input.source_message_id &&
-        e.quantity_evidence.state_revision === persisted.revision)) {
+  const addition = persisted.result === "success"
+    ? sourceBoundRequirementAddition(runtimeInput, persisted.previous_state, persisted.previous_revision) : null;
+  if (persisted.result === "success" && addition?.kind === "handled" && reading &&
+      state.entities.some(e => e.provenance.source_type === "customer" &&
+        e.provenance.source_message_id === input.source_message_id)) {
     const invalid = (): CommerceRuntimeOutcome => ({authority:"CONVERSATION_STATE",reply:null,
       revision:persisted.revision,persist_result:"quantity_unit_readback_unverified",
       reason:"quantity_unit_commit_unverified",route:"commerce_state_answer"});
-    const rows = await verifiedQuantitySources(db,input,state);
+    const rows = await verifiedQuantitySources(db,input,state,input.source_message_id);
     const source = rows?.find(row => row.id === input.source_message_id);
-    if (!rows || !source || source.content !== input.text ||
+    // input.text is the normalized business projection. Identity binds to
+    // the original Visitor turn; token proofs below still use its exact bytes.
+    if (!rows || !source || source.content !== recapOriginalText ||
         persisted.revision !== persisted.previous_revision + 1) return invalid();
-    const checked = readingQuantityStateEvents({...runtimeInput,text:source.content,
+    const checked = sourceBoundRequirementAddition({...runtimeInput,text:source.content,
       history:rows.map(row => ({...row,role:"visitor"}))},persisted.previous_state,persisted.previous_revision);
     if (checked?.kind !== "handled" || !checked.bindings.length ||
         checked.bindings.length !== reading.entities.length) return invalid();

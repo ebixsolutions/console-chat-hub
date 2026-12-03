@@ -187,6 +187,7 @@ import {
   type CommerceStateDbClient,
   acknowledgeCurrentCustomerDimensions,
   sourceBoundQuantityUnit,
+  sourceBoundRequirementAddition,
   resolveCommittedAddressCorrection,
   readSourceBoundDimensionComparison,
   sourceBoundDimensionComparison,
@@ -4955,6 +4956,20 @@ async function orchestrationGenerateReply(
   const _pureSourceOperationFailure = Boolean(_semanticPrepared?.recovery.source_verified &&
     isSourceBoundOperationFailureRequest({question:_h1LastMsg,source_message_id:_h1SourceMessageId,
       trusted_company_id:_criticalE2ExpectedTenantId,semantic:_a3SemanticFrame}));
+  // A verified customer ADD proposal may retain its own demand ownership.
+  // This is not reply authority: the existing writer must rebind the source,
+  // CAS-persist and verify the complete readback before any acknowledgement.
+  const _sourceRequirementAddition = _criticalE2ExpectedTenantId &&
+    _semanticPrepared?.recovery.source_verified && _a3SemanticFrame &&
+    !_explicitHandoffRequested && classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" &&
+    !hasCurrentFactualReadHint(_h1LastMsg) &&
+    !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
+    !/\byour\b|貴(?:公司|店|平台)|贵(?:公司|店|平台)|你(?:哋|們|们)(?:的|嘅)?|你(?:的|嘅)/iu.test(_h1LastMsg)
+      ? sourceBoundRequirementAddition({company_id:_criticalE2ExpectedTenantId,conversation_id,
+        source_message_id:_h1SourceMessageId,text:_h1LastMsg,
+        language:_visitorLang === "en" ? "en" : _visitorLang === "zh-CN" ? "zh-CN" : "zh-TW",
+        semantic_frame:_a3SemanticFrame,history:_semanticRoutingHistory},
+        _semanticPrepared.commerce,_quantityInputRevision ?? 0) : null;
   // Generic-first S2: exact accepted Reading and original scoped source proof
   // may preserve an independently asked customer count before KB projection.
   // The existing late reader/B2/CAS still own the answer and persistence.
@@ -4995,7 +5010,7 @@ async function orchestrationGenerateReply(
       if(resolveStructuredMixedQuantityBinding(verified))_s2MixedQuantityInput=verified;
     }
   }
-  const _customerRequestDecision: CustomerRequestDecision = _pureSourceQuantityUnit || _pureSourceOperationFailure
+  const _customerRequestDecision: CustomerRequestDecision = _pureSourceQuantityUnit || _pureSourceOperationFailure || _sourceRequirementAddition
     ? {kind:"other" as const,continuation:false,general_request:null,merchant_request:null,
       latest_requirements:_h1LastMsg,semantic_demands:_a3SemanticFrame!.demands}
     : resolveCustomerRequestDecision(_semanticRequestQuestion,_a3SemanticFrame,_semanticRoutingHistory,_s2MixedQuantityInput?.question);
@@ -6019,9 +6034,13 @@ async function orchestrationGenerateReply(
   const _readingUpdate = Boolean((_c3LifecycleReceipt?.reading || _a3Commerce?.reason === "reading_relative_quantity_committed" ||
     (_readingAddOutcome && _a3Commerce?.authority === "CONVERSATION_STATE" &&
       _a3Commerce.persist_result === "success" && _a3Commerce.route === "commerce_state_answer")) &&
-    _a3SemanticFrame && !_a3SemanticFrame.requested_facts.length && _a3SemanticFrame.demands?.length === 1 &&
-    !_a3SemanticFrame.demands[0].requested_facts.length && ["general","unknown"].includes(_a3SemanticFrame.demands[0].source_type) &&
-    _a3SemanticFrame.demands[0].source_quote === _h1LastMsg && !_mixedRequest && !_explicitHandoffRequested &&
+    _a3SemanticFrame && !_a3SemanticFrame.requested_facts.length &&
+    ((_readingAddOutcome && _sourceRequirementAddition?.kind === "handled") ||
+      (_a3SemanticFrame.demands?.length === 1 && !_a3SemanticFrame.demands[0].requested_facts.length &&
+       ["general","unknown"].includes(_a3SemanticFrame.demands[0].source_type) &&
+       _a3SemanticFrame.demands[0].source_quote.normalize("NFKC").replace(/\s+/gu," ").trim() ===
+         _h1LastMsg.normalize("NFKC").replace(/\s+/gu," ").trim())) &&
+    !_mixedRequest && !_explicitHandoffRequested &&
     !_currentFactualRequest?.transaction_required && !_currentFactualRequest?.requested_facts.length && !hasCurrentFactualReadHint(_h1LastMsg) && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
     !_factualContextLimit && !_criticalE2ThreatSignal && !resolveAuthoritativeComplianceReview(_criticalE2ExpectedTenantId) &&
     classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" && _criticalE2ExpectedTenantId &&
