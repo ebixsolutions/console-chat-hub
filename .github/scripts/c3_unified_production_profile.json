@@ -1753,7 +1753,7 @@
     "tests/task1-director/semantic-customer-recall-scope.test.mjs": "463d0219409324683f6192ff888ff04a69111bc8d7462753843f6f0189263413",
     "supabase/functions/_shared/natural-customer-response.test.ts": "afbdf51fb51ac35205eb8f59523feb515008ca932e94089dc204f10b7f12fed0",
     "supabase/functions/_shared/pre-send-conversion-supervisor.ts": "9fa948f278a41ad4bcce981db0501f5de7bb4f3ee04b9be1100cbd6235779ed1",
-    "tests/emergency-p0/chain.test.mjs": "cc2ed9fc82f5f311a4212c506e34cf5fb37acd9a53aed2a7e64af85b5b3ba600",
+    "tests/emergency-p0/chain.test.mjs": "c46469b293648d735e8d8dd9384552c2b6b8cc4626d9f9b3b075e6b34cf76759",
     "tests/task1-director/p1-observation-runner.mjs": "a71c67e34767bd63074926543ac73818fab999e3a7e35edb3dbc38632e0ff5c9",
     "tests/task1-director/p1-observation-register.mjs": "cf30f29d4f6ab7eb380b9308bb797790db763129020d62f0cd9c67e226ab8d7f",
     "tests/task1-director/fixtures/task3c-replay/observations-60-plus-7.json": "d607ea02af6ea70a1938a9a6720c9232a8c1f63e9d468ecb3053a5dd81a20e63",
@@ -1913,7 +1913,7 @@
     "tests/task3c/reading-first-original16-regression.ts": "43b9962957f1902da1260787d80f71facf444c0e7dfdb85d50ffb4535ba339e6",
     "tests/task3c/reading-first-runtime.test.ts": "9a3104f1b40240402fe0a19aef8e3628731f7986472ca659456b34dbcb9bbf2c",
     "tests/task3c/reading-first-standing-validation.json": "8fd20ff7e2f127f3a3988497ec7925fa759f6794264859a37ee283bb2a327623",
-    "scripts/run-p2c-repair.mjs": "8202312610980d7adfa9e3f40d994c7366bd8ed84b7ea04c0cce29968acc4d03",
+    "scripts/run-p2c-repair.mjs": "e9a39b829875ae72e71fa4baf27e99ecf134410483f4637e9a0a3735f564186c",
     "tests/emergency-p0/p2c-repair-wire.mjs": "37e1ca5aa5c61ee63560c902de62221df6f8b7fe52fa5543dca45c16554b8cba",
     "tests/emergency-p0/p2c-repair.cases.mjs": "866006125cbfa1c8c168f10a1ad97be3f2f6ae8079765894d22689100817cdd9"
   }

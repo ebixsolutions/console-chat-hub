@@ -8,7 +8,7 @@ const root=path.resolve(new URL('..',import.meta.url).pathname);
 assert(!process.env.P2C_DATA && !process.env.P2C_SHA,'sealed input is forbidden in repair regressions');
 const dir=path.join(root,'tests/emergency-p0');
 const chain=fs.readFileSync(path.join(dir,'chain.test.mjs'),'utf8');
-assert.equal(createHash('sha256').update(chain).digest('hex'),'cc2ed9fc82f5f311a4212c506e34cf5fb37acd9a53aed2a7e64af85b5b3ba600');
+assert.equal(createHash('sha256').update(chain).digest('hex'),'c46469b293648d735e8d8dd9384552c2b6b8cc4626d9f9b3b075e6b34cf76759');
 const anchor="import test from 'node:test';";
 assert.equal(chain.split(anchor).length,2);
 const source=chain.replace(anchor,"import nodeTest from 'node:test';\nimport * as repairWire from './p2c-repair-wire.mjs';\nconst test=(name,...rest)=>String(name).startsWith('P2c repair ')?nodeTest(name,...rest):undefined;")+

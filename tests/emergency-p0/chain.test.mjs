@@ -430,7 +430,7 @@ function fixture(text,options={}) {
   return response;
  };
  let injectedFailure=false;
- const modules=new Map(), deno={env:{get:k=>{if(k==='ENABLE_KB_ADAPTER' && options.unexpectedFailure && !injectedFailure){injectedFailure=true;throw options.unexpectedFailure;}return env[k]}},serve:h=>{handler=h}};
+ const modules=new Map(), deno={env:{get:k=>{if(k==='ENABLE_KB_ADAPTER' && options.unexpectedFailure && !injectedFailure){injectedFailure=true;throw options.unexpectedFailure;}if(k==='LLM_TIMEOUT_MS'&&options.env?.LLM_TIMEOUT_MS===undefined)return mode==='timeout'?'250':'30000';return env[k]}},serve:h=>{handler=h}};
  function load(file){
   if(modules.has(file))return modules.get(file);
   let code=compiledCode.get(file);
