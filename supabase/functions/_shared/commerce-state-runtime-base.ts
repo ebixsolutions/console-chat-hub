@@ -50,6 +50,7 @@ import {
   withoutExcludedLookups,
   customerBusinessText,
   acceptsInitialAdviceGoalReading,
+  sourceBoundCustomerRequirementScope, sourceBoundRequirementBackgroundClause,
   requirementMutationText,
   splitCustomerOperationClauses,
   isReadOnlyCurrentStateAggregateQuery,
@@ -1473,7 +1474,7 @@ export function isReadOnlyCommerceQuestion(
  * Reuse the quantity writer's proof and account for every demand and the whole
  * source. Callers must retain factual, human-control and committed-readback
  * guards; a provider's `general` label alone grants no local-reply authority. */
-export function sourceBoundRequirementAddition(
+function legacySourceBoundRequirementAddition(
   input: CommerceRuntimeInput,
   previous: ConversationCommerceState | null,
   revision: number,
@@ -1537,6 +1538,74 @@ export function sourceBoundRequirementAddition(
     }
   }
   return referenced.size === checked.bindings.length ? checked : null;
+}
+
+/** Legacy admission stays first. The new branch extends only independently
+ * source-covered general ADD, and never changes the existing unknown route. */
+type RequirementAdditionResult = ReturnType<typeof readingQuantityStateEvents> |
+  (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[]});
+export function sourceBoundRequirementAddition(
+  input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
+):RequirementAdditionResult {
+  const legacy=legacySourceBoundRequirementAddition(input,previous,revision);
+  if(legacy)return legacy;
+  const frame=input.semantic_frame;
+  if(!frame||!Number.isSafeInteger(revision)||revision<0||(!previous&&revision!==0)||
+     isReadOnlyCommerceQuestion(input.text,frame)||resolveCustomerRequestDecision(input.text,frame).kind==="guidance")return null;
+  const scope=sourceBoundCustomerRequirementScope(input.text,frame);
+  if(!scope.allCustomer||!frame.demands?.length)return null;
+  const before=previous??createEmptyConversationCommerceState();
+  let checked=readingQuantityStateEvents(input,before,revision);
+  if(checked===null&&frame.entities.length&&frame.entities.every(e=>e.quantity===null&&!Object.keys(e.attributes).length&&!Object.keys(e.constraints).length)){
+    const names=bindReadingQuantities(input,before,revision);
+    if(names.valid&&names.bindings.every(b=>!b.previous))checked={kind:"handled",events:[],bindings:names.bindings};
+  }
+  if(checked?.kind!=="handled"||!checked.bindings.length||checked.bindings.length!==frame.entities.length)return null;
+  const bindings=checked.bindings;
+  const normalized=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ").trim();
+  const untrimmed=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ");
+  const source=normalized(input.text),lead=untrimmed(input.text).startsWith(" ")?1:0;
+  const spans=new Map<string,{start:number;end:number}>();
+  for(const b of bindings){
+    if(!b.token)continue;
+    if(input.text.slice(b.token.start,b.token.end)!==b.token.text)return null;
+    const start=untrimmed(input.text.slice(0,b.token.start)).length-lead,end=untrimmed(input.text.slice(0,b.token.end)).length-lead;
+    if(start<0||end<=start||source.slice(start,end)!==normalized(b.token.text))return null;
+    spans.set(b.entity_id,{start,end});
+  }
+  const quoteSpan=(q:string)=>{const value=normalized(q),start=source.indexOf(value);return !value||start<0||source.indexOf(value,start+1)>=0?null:{start,end:start+value.length};};
+  const covers=(q:string,b:ReadingQuantityBinding)=>{
+    const span=spans.get(b.entity_id),where=quoteSpan(q);
+    return !!span&&!!where&&span.start>=where.start&&span.end<=where.end;
+  };
+  const labels=new Set<string>(),counts=new Set<string>(),backgrounds:string[]=[];
+  for(const d of frame.demands){
+    const bound=d.subject_refs.map(ref=>bindings.filter(b=>b.proposed.entity_ref===ref||b.entity_id===ref));
+    if(bound.some(b=>b.length!==1))return null;
+    const ids=new Set(bound.map(b=>b[0].entity_id));
+    if(bindings.some(b=>covers(d.source_quote,b)&&!ids.has(b.entity_id)))return null;
+    const background=sourceBoundRequirementBackgroundClause(input.text,d.source_quote,frame,scope);
+    if(!ids.size&&!background)return null;
+    for(const [b] of bound){
+      const named=matchesReferenceLabel(d.source_quote,b.proposed.name),counted=covers(d.source_quote,b);
+      if(!named&&!counted&&!background)return null;
+      if(named)labels.add(b.entity_id);if(counted)counts.add(b.entity_id);
+    }
+  }
+  if(bindings.some(b=>!labels.has(b.entity_id)||b.token&&!counts.has(b.entity_id)))return null;
+  const statements=splitCustomerOperationClauses(input.text.replace(/\r?\n/gu,"; "));
+  if(!statements.length)return null;
+  for(const [i,clause] of statements.entries()){
+    if(i===0&&/^(?:hi|hello|hey|good (?:morning|afternoon|evening)|你好|您好|哈囉|哈啰|嗨)$/iu.test(normalized(clause)))continue;
+    const where=quoteSpan(clause);
+    if(!where)return null;
+    if(bindings.some(b=>matchesReferenceLabel(clause,b.proposed.name)||covers(clause,b)))continue;
+    if(!sourceBoundRequirementBackgroundClause(input.text,clause,frame,scope)||!safeCustomerDisplayText(clause))return null;
+    // No background may borrow any independently allocated item token.
+    if([...spans.values()].some(s=>s.start<where.end&&s.end>where.start))return null;
+    backgrounds.push(clause);
+  }
+  return {...checked,backgrounds};
 }
 
 /** READ_ONLY_CURRENT_STATE_QUERY is distinct from every mutation operation. */
@@ -6269,7 +6338,9 @@ export async function runCommerceStateRuntime(
     }
     const reply = (language === "en" ? "I've noted your requirements: " :
       language === "zh-CN" ? "已记录你的需求：" : "已記錄你的需求：") +
-      labels.join(language === "en" ? "; " : "；") + (language === "en" ? "." : "。");
+      labels.join(language === "en" ? "; " : "；") + (language === "en" ? "." : "。") +
+      ("backgrounds" in checked && checked.backgrounds.length ? (language==="en" ? " You also mentioned: " : language==="zh-CN" ? "你还提到：" : "你亦提到：") +
+        checked.backgrounds.join(language==="en" ? "; " : "；") : "");
     return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
       reason:"reading_add_requirements_committed",state_path:"commerce.authoritative_projection",route:"commerce_state_answer"};
   }

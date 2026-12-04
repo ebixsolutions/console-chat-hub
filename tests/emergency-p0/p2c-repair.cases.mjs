@@ -220,3 +220,84 @@ test('P2c repair separated independent demands retain their own count',async()=>
  const f=repairFixture(row.text,row.frame);const result=await f.run();repairAssertAck(f,result,row);
  assert.equal(f.tables.conversation_commerce_state[0].state.entities.length,2);
 });
+
+
+// New independent synthetic requirements. Never read or replay the exposed dataset.
+function ownershipRepairRow(parts,items,customerFacts=[],language='en'){
+ const text=parts.map(p=>p[0]).join('; '), entities=items.map(([name,quantity,unit],i)=>repairWire.entity('owner-scope-'+i,name,quantity,unit));
+ const demands=parts.map(([q,refs,type='general',facts=[]])=>repairWire.demand(q,{subjects:refs.map(i=>entities[i].entity_ref),type,facts}));
+ return {text,items,frame:repairWire.reading(text,{entities,demands,customerFacts,language})};
+}
+const ownershipRepairRows=[
+ ownershipRepairRow([['We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']]),
+ ownershipRepairRow([['We need 7 packs of opal swatches',[0]],['I also need 2 sets of linen samples',[1]]],[['opal swatches',7,'packs'],['linen samples',2,'sets']]),
+ ownershipRepairRow([['Our workshop has 13 trainees',[]],['We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']],[{key:'trainee_count',value:13}]),
+ ownershipRepairRow([['Our workshop has 13 trainees. We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']],[{key:'trainee_count',value:13}]),
+ ownershipRepairRow([['Request opal swatches',[0]],['Need 7 packs',[0]]],[['opal swatches',7,'packs']]),
+ ownershipRepairRow([['我需要7包琥珀色布樣',[0]],['另外需要2套素色紙樣',[1]]],[['琥珀色布樣',7,'包'],['素色紙樣',2,'套']],[],'yue-HK'),
+ ownershipRepairRow([['我們需要3套壓克力樣片',[0]],['以及需要4包色卡',[1]]],[['壓克力樣片',3,'套'],['色卡',4,'包']],[],'zh-TW')
+];
+for(const [i,row] of ownershipRepairRows.entries())test('P2c repair ownership independent declaration '+i,async()=>{
+ const f=repairFixture(row.text,row.frame), canonical=repairCanonical(f,row.text,row.frame);
+ const authority=f.load(path.join(root,'supabase/functions/_shared/commerce-state-authority.ts'));
+ const runtime=f.load(path.join(root,'supabase/functions/_shared/commerce-state-runtime-base.ts'));
+ const scope=authority.sourceBoundCustomerRequirementScope(row.text,canonical);
+ assert.equal(scope.allCustomer,true);
+ assert.equal(scope.quotes.length,row.frame.demands.length);
+ const proof=runtime.sourceBoundRequirementAddition({company_id:uuid(701),conversation_id:ticket,source_message_id:uuid(702),text:row.text,language:'en',semantic_frame:canonical},null,0);
+ assert.equal(proof?.kind,'handled');
+ const result=await f.run();repairAssertAck(f,result,row);
+ assert.equal(f.tables.conversation_commerce_state[0].state.entities.length,row.items.length);
+ if(row.frame.customer_facts.length){
+  assert(f.commits[0].content.includes('Our workshop has 13 trainees'));
+  const memory=f.tables.conversation_memory_state[0].memory;
+  assert(memory.current_customer_facts.some(v=>v.key==='trainee_count'&&v.value===13));
+ }
+});
+test('P2c repair ownership mixed read remains scoped to merchant demand',async()=>{
+ const a='We need 7 packs of opal swatches', b='What is the price of opal swatches?';
+ const row=ownershipRepairRow([[a,[0]],[b,[0],'product',['price']]],[['opal swatches',7,'packs']]);
+ row.frame.requested_facts=['price'];
+ const f=repairFixture(row.text,row.frame),canonical=repairCanonical(f,row.text,row.frame);
+ const authority=f.load(path.join(root,'supabase/functions/_shared/commerce-state-authority.ts'));
+ const decision=authority.resolveCustomerRequestDecision(row.text,canonical);
+ assert.equal(decision.kind,'mixed');assert.equal(decision.merchant_request,b);
+ assert.deepEqual(decision.customer_requirement_quotes,[a]);
+ const result=await f.run();assert.equal(result.status,200);
+ assert.equal(f.requests.filter(r=>r.url.includes('/rag/context-search')).length,1);
+ assert(!repairAcknowledged(f));
+});
+for(const [i,text] of ['What is the price of opal swatches?','We need opal swatches; explain the ordering procedure.','We need opal swatches; are they available?','We need opal swatches; I want a human agent now.'].entries())test('P2c repair ownership negative obligation '+i,async()=>{
+ const row=repairRow(text,[['opal swatches',null,null]]),f=repairFixture(text,row.frame,i===3?{handoffSetsHumanControl:true}:{});
+ const authority=f.load(path.join(root,'supabase/functions/_shared/commerce-state-authority.ts'));
+ const decision=authority.resolveCustomerRequestDecision(text,repairCanonical(f,text,row.frame));
+ assert(!decision.customer_requirement_quotes?.length);
+ await f.run();assert(!repairAcknowledged(f));
+ if(i===3)assert.equal(f.tables.conversations[0].status,'human_control');
+});
+
+test('P2c repair ownership omitted greeting is not an omitted read',async()=>{
+ const row=ownershipRepairRow([['We need 8 rolls of tracing paper',[0]]],[['tracing paper',8,'rolls']]);
+ row.text='Hello, '+row.text;
+ const f=repairFixture(row.text,row.frame);const result=await f.run();repairAssertAck(f,result,row);
+});
+test('P2c repair ownership shared reference context is not another item',async()=>{
+ const row=ownershipRepairRow([['We need 8 rolls of tracing paper',[0]],['Our project is for display panels',[0]]],[['tracing paper',8,'rolls']],[{key:'purpose',value:'display panels'}]);
+ const f=repairFixture(row.text,row.frame);const result=await f.run();repairAssertAck(f,result,row);
+ assert.equal(f.tables.conversation_commerce_state[0].state.entities.length,1);
+ assert(f.commits[0].content.includes('display panels'));
+});
+test('P2c repair ownership independent policy uses shared current subject only',async()=>{
+ const a='We need 8 rolls of tracing paper',b='What is the cancellation policy?';
+ const row=ownershipRepairRow([[a,[0]],[b,[0],'policy',['cancellation_policy']]],[['tracing paper',8,'rolls']]);
+ row.frame.requested_facts=['cancellation_policy'];
+ const f=repairFixture(row.text,row.frame),canonical=repairCanonical(f,row.text,row.frame);
+ const authority=f.load(path.join(root,'supabase/functions/_shared/commerce-state-authority.ts'));
+ const d=authority.resolveCustomerRequestDecision(row.text,canonical);
+ assert.equal(d.kind,'mixed');assert.equal(d.merchant_request,b);assert.deepEqual(d.customer_requirement_quotes,[a]);
+ const result=await f.run();assert.equal(result.status,200);
+ const requests=f.requests.filter(r=>r.url.includes('/rag/context-search'));
+ assert.equal(requests.length,1);assert(!JSON.stringify(requests[0].body).includes(a));
+ assert(/cancellation.policy/i.test(JSON.stringify(requests[0].body)));
+ assert(!repairAcknowledged(f));assert.equal(f.tables.conversation_commerce_state[0].state.entities[0].quantity,8);
+});

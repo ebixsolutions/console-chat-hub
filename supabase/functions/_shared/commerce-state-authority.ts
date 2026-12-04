@@ -573,6 +573,8 @@ export type CustomerRequestDecision = {
   /** Source-validated semantic scope; this does not authorize evidence reads. */
   semantic_demands?: CommerceSemanticDemand[];
   excluded_lookup_quotes?: string[];
+  /** Source-covered declarations in an independent mixed read; not write authority. */
+  customer_requirement_quotes?: string[];
   /** A read proposal, never authority for a quantity value. */
   customer_quantity_recall_request?: string;
 };
@@ -646,8 +648,12 @@ export function resolveCustomerRequestDecision(question:string, semantic: {
                 literalFactualSubject(q,d.subject_refs)!==null) &&
             isReadOnlyMemoryOrCurrentStateRecall(q,{operation:"ASK_FACT",requested_facts:d.requested_facts});
         }) : undefined;
+    const scope=sourceBoundCustomerRequirementScope(text,semantic);
+    // Pure ADD continues through the original verified writer/ACK admission.
+    // Only an independently source-covered mixed request preserves declarations here.
+    const declarations=new Set(scope.mixed&&!excluded.length?scope.quotes:[]);
     const active = remaining.map(demand=>{
-      if(demand.source_type!=="general" || demand===recallDemand)return demand;
+      if(demand.source_type!=="general" || demand===recallDemand || declarations.has(demand.source_quote))return demand;
       // Source ownership, not an industry/feature name allowlist. Only genuine
       // decision criteria or an already-bound customer clarification admit a
       // no-KB route. Unproven business/how-to/company facts remain lookup needs.
@@ -670,6 +676,7 @@ export function resolveCustomerRequestDecision(question:string, semantic: {
     return {...empty, kind, semantic_demands: active,
       ...(kind==="mixed" && recallDemand ? {customer_quantity_recall_request:recallDemand.source_quote} : {}),
       excluded_lookup_quotes: excluded.map(demand => demand.source_quote),
+      ...(declarations.size?{customer_requirement_quotes:[...declarations]}:{}),
       general_request: general.length ? general.map(demand => demand.source_quote).join("; ") : null,
       merchant_request: kb.length ? kb.map(demand => demand.source_quote).join("; ") : null};
   }
@@ -1411,3 +1418,99 @@ export function countObservationQueryMatches(text:string,subject:string,unit:str
   const expected=["幾","几","幾多","几多","多少"].map(word=>s+word+u);
   return expected.includes(q)||q===("how many "+u+" "+s);
 }
+
+/** Source-covered customer declarations. Routing proposal only; existing raw
+ * quantity binding, scoped persistence and readback still own acknowledgement. */
+const p2RequirementScope = (() => {
+  type Demand = {source_quote:string; source_type:string; subject_refs:string[]; requested_facts:string[];
+    constraints:Record<string,unknown>; customer_correction:boolean; explicit_negations:string[]; ambiguity:{is_ambiguous:boolean}};
+  type Entity = {entity_ref:string; name:string; confidence:number; quantity:number|null; unit:string|null};
+  type Frame = {operation:string; intent:string; confidence:number; ambiguity:{is_ambiguous:boolean};
+    additive:boolean; customer_correction:boolean; explicit_negations:string[]; requested_facts:string[];
+    transaction_state:string; payment_state:string; booking_state:string; fulfillment_state:string;
+    entities:Entity[]; demands?:Demand[]; customer_facts?:{key:string;value:unknown}[]};
+  type Scope = {quotes:string[]; allCustomer:boolean; mixed:boolean};
+  const norm=(s:string)=>s.normalize('NFKC').replace(/\s+/gu,' ').trim();
+  const fold=(s:string)=>norm(s).toLowerCase();
+  // One existing connector grammar serves both clause coverage and speech-act
+  // recognition. Only leading discourse connectors are transparent to the
+  // declaration predicate; the original quote and all vetoes remain intact.
+  const clauseConnector=/\b(?:and|also|plus|then)\b|同埋|仲有|另外|以及|並且|并且|同|及|和/iu;
+  const separators=(s:string)=>s.replace(new RegExp(clauseConnector.source,'giu'),' ').replace(/[\s,，;；:：.!！、。]+/gu,'');
+  const leadingConnector=new RegExp('^(?:'+clauseConnector.source+')[\\s,，;；:：、]*','iu');
+  const greeting=(s:string)=>/^(?:hi|hello|hey|good (?:morning|afternoon|evening)|你好|您好|哈囉|哈啰|嗨)[\s,，.!！。:：]*$/iu.test(norm(s));
+  function literal(s:string,v:string):boolean {
+    const text=fold(s),label=fold(v); if(!label)return false;
+    for(let i=text.indexOf(label);i>=0;i=text.indexOf(label,i+1)){
+      if(!(/^[a-z0-9]/i.test(label)&&/[a-z0-9]$/i.test(text.slice(0,i)))&&
+         !(/[a-z0-9]$/i.test(label)&&/^[a-z0-9]/i.test(text.slice(i+label.length))))return true;
+    }return false;
+  }
+  // These are speech-act vetoes, not a product or industry list. Keep the
+  // existing merchant-fact, human-control and transaction guards independently.
+  const read=/[?？]|\b(?:what|which|where|when|who|why|how|whether|can you|could you|would you|can i|could i|may i|do you|does it|is it|are there|are they|is there|will you|will it|tell me|show me|explain|describe|compare|recommend|check|look up|find out|verify|confirm|your|merchant|send me|give me|need you to|want you to|information|instructions|details|price|pricing|cost|stock|inventory|availability|available|warranty|policy|specifications?|opening hours|delivery time|shipping time)\b|幾錢|几钱|幾多|几多|多少|是否|係咪|系咪|有冇|有沒有|有没有|嗎|吗|甚麼|什么|邊個|哪个|如何|點樣|怎样|解釋|解释|介紹|介绍|告訴|告诉|話我知|話畀我知|查詢|查询|比較|比较|推薦|推荐|貴(?:公司|店|平台)|贵(?:公司|店|平台)|你(?:哋|們|们)(?:的|嘅)?|你(?:的|嘅)|售價|售价|價錢|价钱|庫存|库存|保養|保养|政策|規格|规格|現貨|现货/iu;
+  const control=/\b(?:if|unless|maybe|perhaps|hypothetically|not|never|cancel|remove|defer|refund|checkout|place an order|book now|pay now|human agent|human support)\b|如果|假如|可能|唔要|不要|取消|暫緩|暂缓|退款|落單|下單|下单|付款|正式預約|正式预约|轉真人|转人工/iu;
+  const declarationCore=(q:string)=>/^(?:(?:please\s+)?(?:(?:i|we)\s+(?:also\s+)?)?(?:need|want|require|request|record|note|add|would like)\b|(?:i|we)(?:'d|’d) like\b|(?:i|we)\s+(?:have|prefer|am|are|use|work|live|plan)\b|(?:my|our)\s+|(?:我哋|我地|我們|我们|我|本方)?(?:仲|還|还|亦|也)?(?:想|需要|要|要求|有|用|希望|預計|预计|記低|记录|記錄|新增)|(?:請|请|麻煩|麻烦)(?:記低|記錄|记录|加|新增))/iu.test(q)||/^(?:(?:the|this|my|our)\s+)?[^;.!?]{1,100}\s+(?:has|have|is|are|contains|consists of|uses|holds)\s+\S/iu.test(q)||/^[^；。！？]{1,60}(?:共有|合共|合計|合计|有|係|是|為|为)\s*[^；。！？]+$/u.test(q);
+  function declaration(q:string):boolean {
+    if(declarationCore(q))return true;
+    let core=q;
+    while(core){
+      const prefix=leadingConnector.exec(core)?.[0];
+      if(!prefix)return false;
+      core=core.slice(prefix.length);
+      if(declarationCore(core))return true;
+    }
+    return false;
+  }
+  function factIn(q:string,fact:{key:string;value:unknown}):boolean {
+    const value=fact.value;
+    if(typeof value==='string')return norm(value).length>=2&&literal(q,value);
+    // Numeric context must name its own field, not borrow another item's count.
+    const key=fact.key.toLowerCase().split('_').filter(v=>!['count','size','number','amount','value','current','total'].includes(v));
+    if(!key.length||!key.every(k=>literal(q,k)||literal(q,k+'s')))return false;
+    if(typeof value==='number')return Number.isFinite(value)&&literal(q,String(value));
+    if(!value||typeof value!=='object'||Array.isArray(value))return false;
+    const o=value as Record<string,unknown>;
+    return typeof o.amount==='number'&&Number.isFinite(o.amount)&&typeof o.unit==='string'&&
+      Object.keys(o).every(k=>k==='amount'||k==='unit')&&literal(q,String(o.amount))&&literal(q,o.unit);
+  }
+  function sourceBoundCustomerRequirementScope(question:string,proposed:unknown):Scope {
+    const fail=():Scope=>({quotes:[],allCustomer:false,mixed:false});
+    const f=proposed as Frame|null;
+    if(!f||f.operation!=='ADD_ITEM'||!['customer_requirement','mixed_customer_and_merchant_facts'].includes(f.intent)||
+      !(f.confidence>=.72)||f.ambiguity?.is_ambiguous!==false||f.additive!==false||f.customer_correction!==false||
+      !Array.isArray(f.explicit_negations)||f.explicit_negations.length||
+      ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==='none'||v==='unknown')||
+      !Array.isArray(f.entities)||!f.entities.length||!Array.isArray(f.demands)||!f.demands.length)return fail();
+    const source=norm(question),spans:{start:number;end:number}[]=[];
+    for(const d of f.demands){const q=norm(d.source_quote),start=source.indexOf(q);if(!q||start<0||source.indexOf(q,start+1)>=0)return fail();spans.push({start,end:start+q.length});}
+    spans.sort((a,b)=>a.start-b.start);let at=0;
+    for(const s of spans){if(s.start<at)return fail();const gap=source.slice(at,s.start);if(separators(gap)&&!(at===0&&greeting(gap)))return fail();at=s.end;}
+    if(separators(source.slice(at)))return fail();
+    const quotes:string[]=[];let merchant=0;
+    for(const d of f.demands){
+      const q=norm(d.source_quote);
+      if(d.ambiguity?.is_ambiguous!==false||d.customer_correction||d.explicit_negations.length||new Set(d.subject_refs).size!==d.subject_refs.length)return fail();
+      if(d.source_type==='product'||d.source_type==='policy'){
+        if(!d.requested_facts.length||!read.test(q))return fail();merchant++;continue;
+      }
+      if(d.source_type!=='general'||d.requested_facts.length||Object.keys(d.constraints).length||read.test(q)||control.test(q))return fail();
+      const es=d.subject_refs.map(ref=>f.entities.filter(e=>e.entity_ref===ref));
+      if(es.some(e=>e.length!==1||e[0].confidence<.72||!literal(source,e[0].name)))return fail();
+      const entityClause=es.length>0&&es.every(([e])=>literal(q,e.name)||e.quantity!==null&&literal(q,String(e.quantity))&&!!e.unit&&literal(q,e.unit));
+      const contextClause=declaration(q)&&(f.customer_facts??[]).some(fact=>factIn(q,fact));
+      if(!entityClause&&!contextClause)return fail();
+      if(!declaration(q)&&!contextClause){let remainder=fold(q);for(const [e] of es)for(const piece of [e.name,e.quantity===null?'':String(e.quantity),e.unit??''])if(piece&&literal(remainder,piece))remainder=remainder.replace(fold(piece),' ');if(separators(remainder))return fail();}
+      quotes.push(d.source_quote);
+    }
+    return {quotes,allCustomer:merchant===0&&quotes.length===f.demands.length&&!f.requested_facts.length,mixed:merchant>0&&quotes.length>0};
+  }
+  function sourceBoundRequirementBackgroundClause(question:string,clause:string,proposed:unknown,scope:Scope):boolean {
+    const f=proposed as Frame|null,q=norm(clause),source=norm(question),at=source.indexOf(q);
+    return !!f&&!!q&&at>=0&&source.indexOf(q,at+1)<0&&!read.test(q)&&!control.test(q)&&declaration(q)&&
+      scope.quotes.filter(quote=>norm(quote).includes(q)).length===1&&!f.entities.some(e=>literal(q,e.name))&&
+      (f.customer_facts??[]).some(fact=>factIn(q,fact));
+  }
+  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause};
+})();
+export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause}=p2RequirementScope;

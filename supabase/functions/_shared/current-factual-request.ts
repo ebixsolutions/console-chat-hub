@@ -1275,13 +1275,25 @@ function resolveSemanticDemands(input: ResolveCurrentFactualRequestInput, propos
       ? proposedReferences(trustedFrame(frame)) : [];
     if (quoteBound && demand.source_type === "transaction") privateLocators.set(id,
       refs.filter(ref => norm(sourceQuote).includes(norm(ref))));
+    // A single shared, literally named current subject may locate the independent
+    // merchant read. Never inherit quantities/constraints or force a KB call.
+    const declarationBinding=quoteBound && input.request_decision?.kind==="mixed" &&
+      ["product","policy"].includes(demand.source_type) && refs.length===1 &&
+      !demand.ambiguity.is_ambiguous && !demand.customer_correction && !demand.explicit_negations.length
+      ? bindSemanticSubject(refs[0],input) : null;
+    const declarationSubject=declarationBinding?.current && boundProposals.some(d=>
+      d.source_type==="general" && input.request_decision?.customer_requirement_quotes?.includes(d.source_quote) &&
+      d.subject_refs.length===1 && d.subject_refs[0]===refs[0] &&
+      norm(question).includes(norm(d.source_quote)) && !!literalFactualSubject(d.source_quote,[declarationBinding.subject])) &&
+      (!explicitCurrentSubjects.length || explicitCurrentSubjects.every(s=>norm(s)===norm(declarationBinding.subject)))
+      ? declarationBinding.subject : null;
     const mixedUnitCharge=quoteBound&&!optionDiscovery?sourceBoundMixedUnitCharge(input,demand,proposed):null;
     let resolved = mixedUnitCharge ?? (optionDiscovery
       ? {bindings: [], question: criteria?.question ?? sourceOwnedOptionQuestion ?? sourceQuote, unresolved: false}
       : quoteBound && subjectAttempt.kind === "unresolved"
       ? {bindings:[],question:sourceQuote,unresolved:true}
       : quoteBound
-      ? resolveDemandSubjects(input, demand, refs, proof ? proof.subjects : explicitCurrentSubjects)
+      ? resolveDemandSubjects(input, demand, refs, proof ? proof.subjects : declarationSubject ? [declarationSubject] : explicitCurrentSubjects)
       : {bindings: [], question: clean(demand.question), unresolved: false});
     const independent = quoteBound && !mixedUnitCharge && subjectAttempt.kind !== "unresolved" && !optionDiscovery && independentSourceQuestion(input,demand);
     const sourceFallback = independent && (resolved.unresolved || !resolved.bindings.length || demand.ambiguity.is_ambiguous ||
