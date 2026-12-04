@@ -165,3 +165,58 @@ test('P2c repair existing unknown type keeps source-owned ADD behavior',async()=
  const row=structuredClone(repairRows[0]);row.frame.demands[0].source_type='unknown';
  const f=repairFixture(row.text,row.frame);const result=await f.run();repairAssertAck(f,result,row);
 });
+
+// Separated clauses: old V8 class failures, plus new same-class controls.
+const separatedRequirementRows=[
+ {text:'Request equipment calibration. I need 7 visits.',name:'equipment calibration',quantity:7,unit:'visits',language:'en'},
+ {text:'The crew has 11 people. Need 3 crates of filters.',name:'filters',quantity:3,unit:'crates',language:'en',facts:[{key:'party_size',value:11}]},
+ {text:'想要校準服務。預計十二趟。',name:'校準服務',quantity:12,unit:'趟',language:'yue-HK'},
+ {text:'I need 5 sessions. Request Willow tuition.',name:'Willow tuition',quantity:5,unit:'sessions',language:'en'},
+ {text:'Our team has 4 members. Need 4 sessions of Birch coaching.',name:'Birch coaching',quantity:4,unit:'sessions',language:'en',facts:[{key:'team_size',value:4}]},
+];
+function separatedRequirementRow(x){
+ const entity=repairWire.entity('separated-0',x.name,x.quantity,x.unit);
+ return {text:x.text,items:[[x.name,x.quantity,x.unit]],frame:repairWire.reading(x.text,{entities:[entity],language:x.language??'en',customerFacts:x.facts??[]})};
+}
+for(const [i,x] of separatedRequirementRows.entries())test('P2c repair separated requirement '+i,async()=>{
+ const row=separatedRequirementRow(x),f=repairFixture(row.text,row.frame);
+ repairWire.assertCanonical(repairCanonical(f,row.text,row.frame),row.frame);
+ const result=await f.run();repairAssertAck(f,result,row);
+ assert.equal(f.tables.conversation_commerce_state[0].state.entities.length,1,'background fact must not create an item');
+ assert.equal(result.body.no_answer,false);
+});
+for(const [i,x] of [
+ {text:'Request Willow tuition. Need 5 sessions and explain the procedure.',name:'Willow tuition',quantity:5,unit:'sessions'},
+ {text:'Request Willow tuition. Need 5 sessions. What is the price?',name:'Willow tuition',quantity:5,unit:'sessions'},
+ {text:'Request Willow tuition. Need 5 sessions. I want a human agent.',name:'Willow tuition',quantity:5,unit:'sessions'},
+ {text:'Request Willow tuition. Need 5 sessions. Book it now.',name:'Willow tuition',quantity:5,unit:'sessions'},
+ {text:'The warehouse has 11 pieces. Need 3 crates of filters.',name:'filters',quantity:3,unit:'crates',facts:[{key:'party_size',value:11}]},
+ {text:'The crew has 11 people. Need 3 crates of filters.',name:'filters',quantity:3,unit:'crates',facts:[{key:'party_size',value:12}]},
+ {text:'The crew has 11 people. Need 3 crates of filters.',name:'filters',quantity:3,unit:'crates'},
+ {text:'Request Willow tuition. Need 5 sessions. Need 2 lessons.',name:'Willow tuition',quantity:5,unit:'sessions'},
+ {text:'Request Willow tuition. Need 5 sessions. Need 5 sessions.',name:'Willow tuition',quantity:5,unit:'sessions'},
+ {text:'Request Willow tuition. Need 5 sessions.',name:'Willow tuition',quantity:5,unit:'lessons'},
+].entries())test('P2c repair separated proof negative '+i,async()=>{
+ const row=separatedRequirementRow(x),human=x.text.includes('human agent'),f=repairFixture(row.text,row.frame,human?{handoffSetsHumanControl:true}:{});
+ const api=f.load(path.join(root,'supabase/functions/_shared/commerce-state-runtime-base.ts'));
+ const canonical=repairCanonical(f,row.text,row.frame);
+ const proposal=api.sourceBoundRequirementAddition({company_id:uuid(701),conversation_id:ticket,source_message_id:uuid(702),text:row.text,language:'en',semantic_frame:canonical},null,0);
+ assert.equal(proposal,null,'unproved extra clause must not grant local requirement admission');
+ await f.run();assert(!repairAcknowledged(f),'unproved extra clause was swallowed');
+ assert(f.commits.length<=1);assert(!f.tables.conversation_commerce_state.some(r=>r.state.entities.some(e=>e.status==='confirmed')));
+ if(human)assert.equal(f.tables.conversations[0].status,'human_control');
+});
+test('P2c repair separated demand scope never guesses between subjects',()=>{
+ const text='Request Willow tuition. Need 5 sessions. Request Birch coaching. Need 4 sessions.';
+ const items=[repairWire.entity('separated-0','Willow tuition',5,'sessions'),repairWire.entity('separated-1','Birch coaching',4,'sessions')];
+ const frame=repairWire.reading(text,{entities:items}),f=repairFixture(text,frame);
+ const api=f.load(path.join(root,'supabase/functions/_shared/commerce-state-runtime-base.ts'));
+ assert.equal(api.sourceBoundRequirementAddition({company_id:uuid(701),conversation_id:ticket,source_message_id:uuid(702),text,language:'en',semantic_frame:repairCanonical(f,text,frame)},null,0),null);
+});
+
+test('P2c repair separated independent demands retain their own count',async()=>{
+ const a='Request Willow tuition. Need 5 sessions',b='Request Birch coaching. Need 4 sessions',text=a+'. '+b+'.';
+ const row=repairRow(text,[['Willow tuition',5,'sessions'],['Birch coaching',4,'sessions']],[a,b]);
+ const f=repairFixture(row.text,row.frame);const result=await f.run();repairAssertAck(f,result,row);
+ assert.equal(f.tables.conversation_commerce_state[0].state.entities.length,2);
+});

@@ -1736,7 +1736,7 @@
   "authorized_task3c_d4_no_industry_sha256": {
     "supabase/functions/_shared/conversation-long-memory.test.ts": "5c09c4f0aa601066efeba7ca6667a3d9606856388d4c7671c02c2f806c7a0cf3",
     "supabase/functions/_shared/commerce-state-authority.ts": "4bc9ba8a144c21d32104cb5764d7c06a850e2d17f3b7e62268ac17d6524c60d3",
-    "supabase/functions/_shared/commerce-state-runtime-base.ts": "29043de94557a756b59892a954f4ccd621f4ca94eb6be9f6b0f360bf8ded118c",
+    "supabase/functions/_shared/commerce-state-runtime-base.ts": "2b906c9a921f4a729fec9797822f2d10a2775704b41ad59cf4ab7db53be20120",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
     "supabase/functions/_shared/commerce-semantic-adapter.ts": "b741532897f5138a95474b5cb11d252fc29502f5ea9273b55b2b156a37d5de78",
@@ -1813,7 +1813,7 @@
     "tests/task1-director/phase1-full-journey-twins.test.ts": "298374a229b0b1bf147b57c6cdf02b278f714a4bb5ef1b98d16108510d63e9d2",
     "tests/task1-director/phase1-lifecycle-storage-twins.test.ts": "b08506ed1ad75bc2b154579f84cb5e287969ec052a79fd192bade4fbecfd714d",
     "tests/task1-director/phase1-recap-clause-twins.test.ts": "6bb318ac6553f192b6c4547b50184a45f82b2cb546927ad9fbd16b075ea17762",
-    ".github/scripts/c3_named_legacy_checker.mjs": "085910520cbcd34915da34e10d4ee17c2652909442c0e9c08cde75a1b8d17fb3",
+    ".github/scripts/c3_named_legacy_checker.mjs": "38519eb134a162c752084f51d0fd88e4797f4bc8560422294e6a4ee283538e98",
     ".github/scripts/c3_named_legacy_policy.json": "004c1012618dadeaa89545a071fadcfc0dedde73c511e0958bd271cefdafb780",
     ".github/scripts/c3_director_generic_core_final_gate.mjs": "95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",
     "supabase/functions/_shared/handoff-intent.ts": "4267097cbead511b696cc926110e4b209cade387334a099b6bf4471903e15f7f",
@@ -1915,6 +1915,6 @@
     "tests/task3c/reading-first-standing-validation.json": "8fd20ff7e2f127f3a3988497ec7925fa759f6794264859a37ee283bb2a327623",
     "scripts/run-p2c-repair.mjs": "8202312610980d7adfa9e3f40d994c7366bd8ed84b7ea04c0cce29968acc4d03",
     "tests/emergency-p0/p2c-repair-wire.mjs": "37e1ca5aa5c61ee63560c902de62221df6f8b7fe52fa5543dca45c16554b8cba",
-    "tests/emergency-p0/p2c-repair.cases.mjs": "b8c48427b945fe8b26d6e26a67dbbb03eec0ab98bc4b7b445a2de8d8d7d96d10"
+    "tests/emergency-p0/p2c-repair.cases.mjs": "8c5c38478333943bbd419c7456045c34e7f572397d53474a7fbe9bce5b13f885"
   }
 }

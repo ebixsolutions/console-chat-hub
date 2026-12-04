@@ -27,7 +27,7 @@ import {
   isConversationCommerceState,
   knownCommerceQuantity,
   totalKnownCommerceQuantity,
-  verifyCommerceQuantityEvidence,
+  verifyCommerceQuantityEvidence, literalCommerceNumberTokens,
 } from "./commerce-state-contract.ts";
 import { isCanonicalConversationMemory } from "./conversation-long-memory.ts";
 import { exactProductIdentifiers } from "./natural-customer-response.ts";
@@ -70,7 +70,7 @@ import {
   mergeCommerceEntityHints,
   semanticFrameToEntityHints,
   semanticFrameToStateEvents,
-  bindReadingQuantities,
+  bindReadingQuantities, type ReadingQuantityBinding,
   readingQuantityStateEvents,
   readingLifecycleTarget,
   sourceBoundMixedCustomerFactEvents,
@@ -1518,15 +1518,15 @@ export function sourceBoundRequirementAddition(
   if (checked?.kind !== "handled" || !checked.bindings.length ||
       checked.bindings.length !== frame.entities.length) return null;
   // One broad provider quote must not hide a separate read/advice speech act.
-  // Use the existing clause grammar and require literal item/count support in
-  // every clause. Keep names and industries entirely outside this grammar.
+  // Require direct support or uniquely scoped separated declaration evidence.
+  // Keep industry and product vocabulary outside this proof.
   if (resolveCustomerRequestDecision(input.text, frame).kind === "guidance") return null;
   const readAct = /^(?:(?:please|can you|could you)\s+)?(?:explain|describe|tell|show|check|find|compare|recommend)\b|^(?:請|请|麻煩|麻烦|幫我|帮我)?(?:解釋|解释|介紹|介绍|告訴|告诉|話我知|話畀我知|查詢|查询|比較|比较|推薦|推荐)/iu;
   const statements = splitCustomerOperationClauses(input.text.replace(/\r?\n/gu,"; ")
     .replace(/\b(?:and|but|then|also)\s+(?=(?:please\s+)?(?:explain|describe|tell|show|check|find|compare|recommend)\b)/giu,"; "));
-  if (!statements.length || statements.some(clause => readAct.test(clause) ||
-      !checked.bindings.some(b => matchesReferenceLabel(clause,b.proposed.name) &&
-        (!b.token || normalized(clause).includes(normalized(b.token.text)))))) return null;
+  const ordinaryClauses = statements.map(clause => checked.bindings.some(b => matchesReferenceLabel(clause,b.proposed.name) &&
+    (!b.token || normalized(clause).includes(normalized(b.token.text)))));
+  if (!statements.length || statements.some(clause => readAct.test(clause)) || (ordinaryClauses.includes(false) && !sourceBoundSeparatedRequirementClauses(input,checked.bindings,statements,ordinaryClauses))) return null;
   const referenced = new Set<string>();
   for (const demand of frame.demands) {
     for (const ref of demand.subject_refs) {
@@ -6601,4 +6601,91 @@ export async function runCommerceStateRuntime(
     reply: null,
     route: "commerce_kb_required",
   };
+}
+
+/** Extend only the reply-admission proof for an already bound ADD. This never
+ * writes a fact, associates an unbound number, or supplies transaction/KB authority.
+ * A separated name and quantity must belong to exactly one attested demand;
+ * standalone group-count context is independently evidenced and never an item count. */
+function sourceBoundSeparatedRequirementClauses(
+  input: CommerceRuntimeInput, bindings: ReadingQuantityBinding[],
+  statements: string[], ordinary: boolean[],
+): boolean {
+  const frame=input.semantic_frame;
+  if(!frame || frame.operation!=="ADD_ITEM" || frame.additive || frame.customer_correction ||
+     !frame.demands?.length || statements.length!==ordinary.length || !bindings.length) return false;
+  const norm=(value:string)=>value.normalize("NFKC").replace(/\s+/gu," ").trim();
+  const source=norm(input.text);
+  // Whole-clause grammar, not a keyword that can consume an unrelated request.
+  const need=/^(?:|(?:please\s+)?(?:(?:i|we)\s+)?(?:need|want|require|request|would like|note)(?:\s+(?:a|an|the))?|(?:i|we)(?:'d|’d) like|(?:please\s+)?(?:record|add)|(?:我哋|我地|我們|我们|我)?(?:想要|想|需要|要|要求|麻煩記低|麻烦记低|請記錄|请记录|請加|请加))$/iu;
+  const countLead=/^(?:|(?:please\s+)?(?:(?:i|we)\s+)?(?:need|want|require|request|expect|would like|plan for)|(?:quantity|count)\s*:?|(?:我哋|我地|我們|我们|我)?(?:想要|需要|要|預計|预计|預計需要|预计需要|數量|数量)\s*:?)$/iu;
+  const groupLead=/^(?:(?:the|our|my|this)\s+(?:crew|team|group|party|family)|i|we)\s+(?:has|have|consists of)$|^(?:我哋|我地|我們|我们|我方|本隊|本队|本組|本组|團隊|团队|隊伍|队伍)(?:共有|合共|有|共|合計|合计)$/iu;
+  const groupUnit=/^(?:people|persons?|members?|participants?|adults?|children|staff|workers?|人|位|名|個人|个人|名成員|名成员)$/iu;
+  const groupKey=/^(?:party_size|group_size|team_size|crew_size|headcount|head_count|people_count|person_count|member_count|participant_count|staff_count|worker_count|family_size)$/i;
+  type Part={label?:string;count?:string};
+  const split=new Map<string,Part>(),direct=new Set<string>(),usedFacts=new Set<number>();
+  let cursor=0;
+  const located:Array<{text:string;start:number;end:number}>=[];
+  for(const clause of statements){
+    const start=input.text.indexOf(clause,cursor);
+    if(start<0)return false;
+    const end=start+clause.length;
+    located.push({text:clause,start,end});cursor=end;
+  }
+  const hasToken=(b:ReadingQuantityBinding,c:typeof located[number])=>Boolean(b.token &&
+    b.token.start>=c.start && b.token.end<=c.end && input.text.slice(b.token.start,b.token.end)===b.token.text);
+  for(let i=0;i<located.length;i++){
+    const c=located[i];
+    const named=bindings.filter(b=>matchesReferenceLabel(c.text,b.proposed.name));
+    const owned=bindings.filter(b=>hasToken(b,c));
+    if(ordinary[i]){
+      for(const b of named)if(!b.token||owned.includes(b))direct.add(b.entity_id);
+      continue;
+    }
+    // New admissions require an exact, unambiguous clause, never an omitted
+    // question, hypothetical, correction, lifecycle action, or advice clause.
+    if(/[?？]/u.test(c.text)||looksInterrogative(c.text))return false;
+    const text=norm(c.text),at=source.indexOf(text);
+    if(!text||at<0||source.indexOf(text,at+1)>=0)return false;
+    const numbers=literalCommerceNumberTokens(c.text);
+    if(named.length===1&&!owned.length&&!numbers.length){
+      const b=named[0],label=norm(b.proposed.name);
+      if(!b.token||!label||!text.toLowerCase().endsWith(label.toLowerCase()))return false;
+      const prefix=text.slice(0,text.length-label.length);
+      if(!need.test(prefix.trim())||(/[a-z0-9]$/i.test(prefix)&&/^[a-z0-9]/i.test(label)))return false;
+      const part=split.get(b.entity_id)??{};if(part.label)return false;
+      part.label=text;split.set(b.entity_id,part);continue;
+    }
+    if(!named.length&&owned.length===1&&numbers.length===1){
+      const b=owned[0],token=b.token!,n=numbers[0];
+      if(c.start+n.start!==token.start||c.start+n.end>token.end||n.value!==b.proposed.quantity||
+         !countLead.test(norm(input.text.slice(c.start,token.start)))||norm(input.text.slice(token.end,c.end)))return false;
+      const part=split.get(b.entity_id)??{};if(part.count)return false;
+      part.count=text;split.set(b.entity_id,part);continue;
+    }
+    if(named.length||owned.length||numbers.length!==1)return false;
+    const n=numbers[0];
+    // A separately stated group headcount may accompany requirements, but
+    // is not a second item or a merchant claim. It must have a unique Reading
+    // fact and an independently written customer group/count declaration.
+    if(!Number.isSafeInteger(n.value)||n.value<0||!groupLead.test(norm(c.text.slice(0,n.start)))||
+       !groupUnit.test(norm(c.text.slice(n.end))))return false;
+    const facts=(frame.customer_facts??[]).map((fact,index)=>({fact,index})).filter(({fact})=>
+      groupKey.test(fact.key)&&!unsafeCountFactKey(fact.key)&&fact.value===n.value);
+    if(facts.length!==1||usedFacts.has(facts[0].index))return false;
+    usedFacts.add(facts[0].index);
+  }
+  for(const [id,part] of split){
+    if(!part.label||!part.count||direct.has(id))return false;
+    const b=bindings.find(x=>x.entity_id===id)!;
+    // No positional guess: both independently attested parts must occur in
+    // one unique single-subject demand already validated by the caller.
+    const demands=frame.demands.filter(d=>d.subject_refs.length===1&&
+      [b.entity_id,b.proposed.entity_ref].includes(d.subject_refs[0])&&
+      norm(d.source_quote).includes(part.label!)&&norm(d.source_quote).includes(part.count!));
+    if(demands.length!==1)return false;
+    const quote=norm(demands[0].source_quote),pos=source.indexOf(quote);
+    if(pos<0||source.indexOf(quote,pos+1)>=0)return false;
+  }
+  return bindings.every(b=>direct.has(b.entity_id)||split.has(b.entity_id));
 }
