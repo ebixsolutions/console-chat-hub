@@ -54,6 +54,8 @@ import {
   sourceBoundPureRelativeEnvelope, sourceBoundPureContextDeclaration,
   sourceBoundInformationSeeking, sourceBoundDeclarationIntroducer, sourceBoundPoliteLead,
   sourceBoundLiteralCustomerContextClause, sourceBoundPoliteQuote,
+  isF4PureAddBackgroundFrame, isF4AddBackgroundFrame, sourceBoundF4ContextClauseProof, sourceBoundF4MixedProjection,
+  f4FactSurfaceSpans, f4UniqueSpanAllocation, f4ProtectedClauseSlices,
   requirementMutationText,
   splitCustomerOperationClauses,
   isReadOnlyCurrentStateAggregateQuery,
@@ -74,7 +76,7 @@ import {
   mergeCommerceEntityHints,
   semanticFrameToEntityHints,
   semanticFrameToStateEvents,
-  bindReadingQuantities, type ReadingQuantityBinding,
+  bindReadingQuantities, readingFactTokenOwnership, type ReadingQuantityBinding,
   readingQuantityStateEvents,
   readingLifecycleTarget,
   sourceBoundMixedCustomerFactEvents,
@@ -158,6 +160,8 @@ export interface CommerceRuntimeOutcome {
   reason: string;
   state_path?: string | null;
   calculation?: { expression: string; result: number; currency?: string | null } | null;
+  source_owned_add_context_facts?: NonNullable<CommerceSemanticFrame["customer_facts"]>;
+  source_owned_add_merchant_quotes?: string[];
   route: "commerce_state_answer" | "commerce_transaction_summary" | "commerce_kb_required" | "product_guidance" | "contextual_scoped_update";
   contextual_decision?: ContextualDecision;
   /** Private in-process B2 evidence. Never persist this object as metadata. */
@@ -1545,8 +1549,16 @@ function legacySourceBoundRequirementAddition(
 
 /** Legacy admission stays first. The new branch extends only independently
  * source-covered general ADD, and never changes the existing unknown route. */
+type F4ContextProof = {proof_kind:"relational"|"literal_numeric";admitted_fact_indices:number[];unproven_backgrounds:string[];unproven_fact_indices:number[]};
 type RequirementAdditionResult = ReturnType<typeof readingQuantityStateEvents> |
-  (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[]; source_ownership_verified?:true});
+  (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[]; source_ownership_verified?:true;f4_context_proof?:F4ContextProof});
+type F4ContextAddition = Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> &
+  {backgrounds:string[];source_ownership_verified:true;f4_context_proof:F4ContextProof};
+function hasF4ContextProof(a:RequirementAdditionResult):a is F4ContextAddition {
+  return a?.kind==="handled"&&"f4_context_proof" in a&&!!a.f4_context_proof&&
+    "source_ownership_verified" in a&&a.source_ownership_verified===true;
+}
+
 function strictSourceBoundRequirementAddition(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
 ):RequirementAdditionResult {
@@ -1616,13 +1628,14 @@ function strictSourceBoundRequirementAddition(
  * A context fact never supplies an item count or a new item identity. */
 function extendedSourceBoundRequirementAddition(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
-): (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[];source_ownership_verified:true}) | null {
+): (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[];source_ownership_verified:true;f4_context_proof?:F4ContextProof}) | null {
   const frame=input.semantic_frame;
   if(!frame||!Number.isSafeInteger(revision)||revision<0||(!previous&&revision!==0)||
-     !sourceBoundPureRequirementEnvelope(input.text,frame)||
+     !sourceBoundPureRequirementEnvelope(input.text,frame,isF4PureAddBackgroundFrame(frame)?"f4":"declaration")||
      isReadOnlyCommerceQuestion(input.text,frame)||resolveCustomerRequestDecision(input.text,frame).kind==="guidance")return null;
   const before=previous??createEmptyConversationCommerceState();
-  let checked=readingQuantityStateEvents(input,before,revision);
+  const legacyBinding=legacySourceBoundRequirementAddition(input,before,revision);
+  let checked=legacyBinding?.kind==="handled"?legacyBinding:readingQuantityStateEvents(input,before,revision);
   if(checked===null&&frame.entities.length&&frame.entities.every(e=>e.quantity===null&&!Object.keys(e.attributes).length&&!Object.keys(e.constraints).length)){
     const names=bindReadingQuantities(input,before,revision);
     if(names.valid&&names.bindings.every(b=>!b.previous))checked={kind:"handled",events:[],bindings:names.bindings};
@@ -1646,20 +1659,81 @@ function extendedSourceBoundRequirementAddition(
     if(input.text.slice(b.token.start,b.token.end)!==b.token.text)return null;
     const span=mapRaw(b.token);if(!span)return null;tokenSpans.set(b.entity_id,span);
   }
-  const factSpans:Span[]=[];
-  for(const fact of frame.customer_facts??[]){
-    const value=fact.value;
-    let span:Span|null=null;
-    if(typeof value==="string"&&normal(value).length>=2)span=locate(value);
-    else if(typeof value==="number"&&Number.isFinite(value)){
-      const candidates=literalCommerceNumberTokens(input.text).filter(n=>n.value===value)
-        .map(n=>mapRaw(n)).filter((s):s is Span=>!!s&&!Array.from(tokenSpans.values()).some(t=>overlap(t,s)));
-      if(candidates.length===1)span=candidates[0];
+
+  const f4Scoped=isF4PureAddBackgroundFrame(frame);
+  const factSpans:Array<Span&{index:number}>=[];
+  const entitySpans:Span[]=bindings.flatMap(b=>{
+    const label=normal(b.proposed.name),folded=source.toLowerCase(),needle=label.toLowerCase(),out:Span[]=[];
+    if(!needle)return out;
+    for(let start=folded.indexOf(needle);start>=0;start=folded.indexOf(needle,start+1)){
+      if(/^[a-z0-9]/iu.test(label)&&/[a-z0-9]$/iu.test(source.slice(0,start)))continue;
+      if(/[a-z0-9]$/iu.test(label)&&/^[a-z0-9]/iu.test(source.slice(start+label.length)))continue;
+      out.push({start,end:start+label.length});
     }
-    if(!span||Array.from(tokenSpans.values()).some(t=>overlap(t,span!))||
-       factSpans.some(s=>overlap(s,span!))||
-       bindings.some(b=>matchesReferenceLabel(source.slice(span!.start,span!.end),b.proposed.name)))return null;
-    factSpans.push(span);
+    return out;
+  });
+  if(f4Scoped){
+    const facts=frame.customer_facts??[];
+    if(new Set(facts.map(f=>f.key)).size!==facts.length)return null;
+    // Bind normalized positions to raw code-point boundaries. Do not accept a
+    // span in the middle of a compatibility expansion or combining sequence.
+    const rawBoundaries=new Map<number,number[]>();
+    for(let i=0;i<=input.text.length;){
+      const prefix=untrimmed(input.text.slice(0,i)),at=prefix.length-lead;
+      if(at>=0&&at<=source.length&&prefix.slice(lead)===source.slice(0,at)){
+        const bucket=rawBoundaries.get(at)??[];bucket.push(i);rawBoundaries.set(at,bucket);
+      }
+      if(i===input.text.length)break;
+      i+=(input.text.codePointAt(i)??0)>0xffff?2:1;
+    }
+    const exactRaw=(span:Span)=>{
+      const matched=new Set<string>();
+      for(const a of rawBoundaries.get(span.start)??[])for(const b of rawBoundaries.get(span.end)??[]){
+        if(b<=a)continue;
+        const slice=input.text.slice(a,b),left=slice.length-slice.trimStart().length,right=slice.trimEnd().length;
+        if(right>left&&normal(slice)===source.slice(span.start,span.end)){
+          const candidate=mapRaw({start:a+left,end:a+right});
+          if(candidate&&candidate.start===span.start&&candidate.end===span.end)matched.add((a+left)+":"+(a+right));
+        }
+      }
+      return matched.size===1;
+    };
+    const forbidden=[...tokenSpans.values(),...entitySpans];
+    const options=facts.map(fact=>{
+      const matches=f4FactSurfaceSpans(source,fact.value).filter(s=>exactRaw(s)&&!forbidden.some(t=>overlap(t,s)));
+      const labels=[normal(fact.key),normal(fact.key.replace(/[_-]+/gu," "))].map(x=>x.toLowerCase());
+      const labelled=matches.filter(s=>{
+        const left=source.slice(0,s.start).trimEnd();
+        if(!left.endsWith(":"))return false;
+        const head=left.slice(0,-1).trimEnd().toLowerCase();
+        return labels.some(label=>label&&head.endsWith(label)&&
+          (head.length===label.length||/[\s,;、。]/u.test(head[head.length-label.length-1])));
+      });
+      return labelled.length?labelled:matches;
+    });
+    const chosen=f4UniqueSpanAllocation(options);
+    if(!chosen)return null;
+    chosen.forEach((s,index)=>factSpans.push({...s,index}));
+    const allNumbers=literalCommerceNumberTokens(input.text);
+    for(const n of allNumbers){
+      const s=mapRaw(n);
+      if(!s||![...tokenSpans.values(),...factSpans].some(t=>within(s,t)))return null;
+    }
+  }else{
+    for(const [index,fact] of (frame.customer_facts??[]).entries()){
+      const value=fact.value;
+      let span:Span|null=null;
+      if(typeof value==="string"&&normal(value).length>=2)span=locate(value);
+      else if(typeof value==="number"&&Number.isFinite(value)){
+        const candidates=literalCommerceNumberTokens(input.text).filter(n=>n.value===value)
+          .map(n=>mapRaw(n)).filter((s):s is Span=>!!s&&!Array.from(tokenSpans.values()).some(t=>overlap(t,s)));
+        if(candidates.length===1)span=candidates[0];
+      }
+      if(!span||Array.from(tokenSpans.values()).some(t=>overlap(t,span!))||
+        factSpans.some(s=>overlap(s,span!))||
+        bindings.some(b=>matchesReferenceLabel(source.slice(span!.start,span!.end),b.proposed.name)))return null;
+      factSpans.push({...span,index});
+    }
   }
   const context=(q:Span)=>factSpans.some(s=>within(s,q));
   const coveredCount=(q:Span,b:ReadingQuantityBinding)=>{const s=tokenSpans.get(b.entity_id);return !!s&&within(s,q);};
@@ -1684,11 +1758,17 @@ function extendedSourceBoundRequirementAddition(
   // proposed ADD_ITEM. Exact subject/token/fact spans do the substantive work.
   const grammar=(s:string)=>sourceBoundDeclarationIntroducer(s)||s
     .replace(/^\s*(?:kindly)\s*[,，]?\s*/iu," ")
+    .replace(/\bnote\s+down\b/giu,"note")
     .replace(/\b(?:i|we)(?:'d|’d)\b|\b(?:i|we|me|us|my|our|please|really|need|want|require|request|record|note|add|would|like|and|also|plus|then|of|for|the|a|an|to|is|are|be|just|only)\b/giu," ")
     .replace(/(?:我哋|我地|我們|我们|本方|我|你哋|你們|你们|麻煩|麻烦|請|请|仲|還|还|亦|也|想|需要|要|要求|希望|記低|記錄|记录|新增|同埋|仲有|另外|以及|並且|并且|和|及|同|就|係|是|做|製作|制作|安排|協助|协助|找|搵|幫|帮)/gu," ")
     .replace(/[\s,，;；:：.!！、。]+/gu,"").trim()==="";
-  const backgrounds:string[]=[];
-  const clauses=splitCustomerOperationClauses(source.replace(/\r?\n/gu,"; "));
+  const backgrounds:string[]=[],unprovenBackgrounds:string[]=[];
+  const admittedIndices=new Set<number>(),unprovenIndices=new Set<number>();
+  const priorLabels=before.entities.flatMap(e=>[e.entity_id,...sourceOwnedSubjectLabels(e)]);
+  const clauses=f4Scoped?
+    f4ProtectedClauseSlices(source,[...tokenSpans.values(),...factSpans,...entitySpans],
+      [...tokenSpans.values(),...entitySpans],factSpans).map(s=>s.text):
+    splitCustomerOperationClauses(source.replace(/\r?\n/gu,"; "));
   if(!clauses.length)return null;
   for(const [index,clause] of clauses.entries()){
     if(index===0&&(sourceBoundPoliteLead(clause)||/^(?:hi|hello|hey|good (?:morning|afternoon|evening)|你好|您好|哈囉|哈啰|嗨)$/iu.test(normal(clause))))continue;
@@ -1701,12 +1781,27 @@ function extendedSourceBoundRequirementAddition(
     if(numbers.some(n=>![...tokenSpans.values(),...facts].some(s=>within(n,s))))return null;
     if(!named.length&&!counted.length){
       if(!facts.length||!safeCustomerDisplayText(clause)||Array.from(tokenSpans.values()).some(s=>overlap(s,q)))return null;
+      if(f4Scoped){
+        const proof=sourceBoundF4ContextClauseProof(input.text,clause,frame,
+          facts.map(s=>({index:s.index,start:s.start-q.start,end:s.end-q.start})),priorLabels);
+        if(proof==="UNSAFE")return null;
+        for(const fact of facts){
+          if(admittedIndices.has(fact.index)||unprovenIndices.has(fact.index))return null;
+          (proof==="PROVEN"?admittedIndices:unprovenIndices).add(fact.index);
+        }
+        (proof==="PROVEN"?backgrounds:unprovenBackgrounds).push(clause);
+        continue;
+      }
       let remainder=clause;
       for(const span of facts){const value=source.slice(span.start,span.end),at=remainder.indexOf(value);if(at<0)return null;remainder=remainder.slice(0,at)+" "+remainder.slice(at+value.length);}
       if(!sourceBoundPureContextDeclaration(clause)&&!grammar(remainder)&&
          !sourceBoundLiteralCustomerContextClause(input.text,clause,frame))return null;
       backgrounds.push(clause);continue;
     }
+    // The protected source splitter admits combined syntax only when it
+    // separates independent requirement and background relations. An inseparable
+    // combined clause remains unsafe, never accepted by subtracting a value.
+    if(f4Scoped&&facts.length)return null;
     let residue=clause;
     for(const b of named){
       const label=normal(b.proposed.name),at=residue.toLowerCase().indexOf(label.toLowerCase());
@@ -1718,18 +1813,198 @@ function extendedSourceBoundRequirementAddition(
     }
     if(!grammar(residue))return null;
   }
+  if(f4Scoped){
+    if(admittedIndices.size+unprovenIndices.size!==(frame.customer_facts??[]).length)return null;
+    return {...checked,backgrounds,source_ownership_verified:true,f4_context_proof:{
+      proof_kind:"relational",admitted_fact_indices:[...admittedIndices].sort((a,b)=>a-b),
+      unproven_fact_indices:[...unprovenIndices].sort((a,b)=>a-b),unproven_backgrounds:unprovenBackgrounds}};
+  }
   return {...checked,backgrounds,source_ownership_verified:true};
 }
+
+/** The existing Reading quantity/token producer can establish a narrower
+ * result than an ADD acknowledgement or a semantic relation classifier.
+ * This compact proof may authorize only its independent quantity events.
+ * Backgrounds remain unconfirmed: never synthesize or persist their facts. */
+type F4RawProofSpan={start:number;end:number;text:string};
+type F4NumericFactSpan=F4RawProofSpan&{marker:string;value:number};
+function f4ExpandNumericContextSpan(text:string,s:F4NumericFactSpan):F4NumericFactSpan {
+  if(s.marker!==":"||s.value<0||s.value>23||!Number.isInteger(s.value))return s;
+  const tail=text.slice(s.end).match(/^\s*[0-9０-９]{2}(?![0-9０-９])/u);
+  if(!tail||Number(tail[0].normalize("NFKC").trim())>59)return s;
+  const end=s.end+tail[0].length;
+  return {...s,end,text:text.slice(s.start,end)};
+}
+function f4NumericResidualProof(text:string,items:readonly F4RawProofSpan[],facts:readonly F4NumericFactSpan[],labels:readonly string[],numbers:ReadonlyArray<{start:number;end:number}>):string[]|null {
+  if(!text||text.length>1600||!items.length||!facts.length||!labels.length)return null;
+  const valid=(s:F4RawProofSpan)=>Number.isSafeInteger(s.start)&&Number.isSafeInteger(s.end)&&s.start>=0&&s.end>s.start&&s.end<=text.length&&text.slice(s.start,s.end)===s.text;
+  if([...items,...facts].some(s=>!valid(s)))return null;
+  // A colon-owning numeric prefix can be the leading part of a complete
+  // clock expression. Account for its exact minutes, but do not claim
+  // that the model's incomplete typed value is a verified time fact.
+  const expanded=facts.map(s=>f4ExpandNumericContextSpan(text,s));
+  const owned=[...items,...expanded].sort((a,b)=>a.start-b.start);
+  if(owned.some((s,i)=>!valid(s)||i>0&&owned[i-1].end>s.start))return null;
+  if(numbers.some(n=>!owned.some(s=>n.start>=s.start&&n.end<=s.end)))return null;
+  // A separate substantive clause without an independently allocated
+  // occurrence is not grammar for this compact proof (including a repeated
+  // request for the same item). The relational producer owns detached
+  // name/count declarations; never silently suppress a second action here.
+  let cursor=0;
+  const boundaries=[...text.matchAll(/[;；。!?！？]|\.(?=\s|$)|\s+(?:and|also|then|but)\s+|同埋|以及|並且|并且/giu)];
+  const segmentOK=(start:number,end:number)=>{
+    const part=text.slice(start,end).normalize("NFKC").trim();
+    return !part||/^[\s,，;；:：.!！、。\p{Cf}\p{So}]+$/u.test(part)||
+      /^(?:hi|hello|hey|please|kindly|你好|您好|請|请|麻煩|麻烦)$/iu.test(part)||
+      owned.some(s=>s.start>=start&&s.end<=end);
+  };
+  for(const boundary of boundaries){
+    const at=boundary.index!,end=at+boundary[0].length;
+    if(owned.some(s=>s.start<end&&at<s.end))continue;
+    if(!segmentOK(cursor,at))return null;
+    cursor=end;
+  }
+  if(!segmentOK(cursor,text.length))return null;
+  const covered=Array.from({length:text.length},()=>false);
+  for(const s of owned)covered.fill(true,s.start,s.end);
+  let residue=text.split("").map((c,i)=>covered[i]?" ":c).join("");
+  // Isolated orthographic prefixes, emoji and format markers may accompany
+  // a current first-person compact declaration. They never become facts.
+  // Only a single compatibility-expanded letter at this exact boundary
+  // is recognized as an unconfirmed orthographic fragment, not arbitrary
+  // residual prose, another subject, or an action.
+  const prefix=residue.match(/^(\p{L})(?=(?:我哋|我地|我們|我们|我))/u);
+  let extra:string[]=[];
+  if(prefix&&prefix[1].normalize("NFKC")!==prefix[1]&&/^[a-z]{2,4}$/iu.test(prefix[1].normalize("NFKC"))){
+    extra=[prefix[1]];residue=" "+residue.slice(prefix[1].length);
+  }
+  residue=residue.normalize("NFKC").replace(/[\p{Cf}\p{So}\p{M}]/gu," ");
+  for(const rawLabel of labels){
+    const label=rawLabel.normalize("NFKC").trim();
+    if(!label)return null;
+    const escaped=label.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+    const left=/^[a-z0-9]/iu.test(label)?"(?<![a-z0-9])":"";
+    const right=/[a-z0-9]$/iu.test(label)?"(?![a-z0-9])":"";
+    residue=residue.replace(new RegExp(left+escaped+right,"giu")," ");
+  }
+  // Only grammatical requirement framing is transparent. A complete
+  // discourse adjunct is not a second request. Do not remove arbitrary
+  // factual nouns, unowned numbers, new actions, or merchant predicates.
+  residue=residue.replace(/\bafter\s+(?:discussing|reviewing|considering)\s+(?:the|our|my)\s+(?:schedule|plan|arrangements?)\b/giu," ")
+    .replace(/\bnote\s+down\b/giu,"note")
+    .replace(/\b(?:i|we|me|us|my|our|please|kindly|need|want|require|request|record|note|add|would|like|and|also|plus|then|of|for|the|a|an|to|is|are|be|just|only)\b/giu," ")
+    .replace(/(?:我哋|我地|我們|我们|本方|我|麻煩|麻烦|請|请|仲|還|还|亦|也|想|需要|要|要求|希望|記低|記錄|记录|新增|同埋|仲有|另外|以及|並且|并且|和|及|同|就|係|是|畀|俾|給|给|幫|帮)/gu," ")
+    .replace(/[\s,，;；:：.!！、。]+/gu,"");
+  if(residue)return null;
+  return [...expanded.map(s=>s.text),...extra];
+}
+
+function sourceBoundNumericRequirementAddition(input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number):F4ContextAddition|null {
+  const frame=input.semantic_frame;
+  if(!frame||!isF4PureAddBackgroundFrame(frame)||!Number.isSafeInteger(revision)||revision<0||
+     (!previous&&revision!==0)||!sourceBoundPureRequirementEnvelope(input.text,frame,"numeric")||
+     isReadOnlyCommerceQuestion(input.text,frame)||resolveCustomerRequestDecision(input.text,frame).kind==="guidance"||f4ExplicitArithmeticRequest(input.text)||
+     /\b(?:used to|formerly|previously|but now|instead|no longer)\b|原先|以前|之前|曾經|曾经|而家轉|而家改|現在改|现在改|改為|改为/iu.test(input.text))return null;
+  const before=previous??createEmptyConversationCommerceState();
+  const checked=readingQuantityStateEvents(input,before,revision);
+  if(checked?.kind!=="handled"||!checked.bindings.length||checked.bindings.length!==frame.entities.length||
+     checked.bindings.some(b=>!b.token||!b.evidence||b.previous))return null;
+  // The existing quantity proof must bind each fact occurrence separately.
+  // It is deliberately narrower than general F4 nested/relational support.
+  const proposed=frame.customer_facts??[];
+  if(!proposed.length||new Set(proposed.map(f=>f.key)).size!==proposed.length)return null;
+  const scalar=proposed.map(f=>{
+    const v=f.value;
+    if(typeof v==="number")return Number.isFinite(v)?v:null;
+    if(typeof v==="string"){
+      const tokens=literalCommerceNumberTokens(v);
+      return tokens.length===1?tokens[0].value:null;
+    }
+    if(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===2){
+      const typed=v as Record<string,unknown>;
+      if(Object.hasOwn(typed,"amount")&&Object.hasOwn(typed,"unit")&&typeof typed.amount==="number"&&typeof typed.unit==="string")return typed.amount;
+    }
+    return null;
+  });
+  if(scalar.some(v=>v===null))return null;
+  const factTokens=readingFactTokenOwnership(input.text,frame,checked.bindings);
+  if(!factTokens||factTokens.length!==proposed.length||factTokens.some((t,i)=>t.value!==scalar[i]))return null;
+  const normal=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ").trim();
+  const source=normal(input.text);
+  const toSource=(s:F4RawProofSpan)=>{
+    const lead=input.text.normalize("NFKC").replace(/\s+/gu," ").startsWith(" ")?1:0;
+    const start=input.text.slice(0,s.start).normalize("NFKC").replace(/\s+/gu," ").length-lead;
+    const end=input.text.slice(0,s.end).normalize("NFKC").replace(/\s+/gu," ").length-lead;
+    return start>=0&&end>start&&source.slice(start,end)===normal(s.text)?{start,end}:null;
+  };
+  const itemTokens=checked.bindings.map(b=>b.token!);
+  const tokenPositions=itemTokens.map(toSource),factPositions=factTokens.map(t=>toSource(f4ExpandNumericContextSpan(input.text,t)));
+  if([...tokenPositions,...factPositions].some(s=>!s))return null;
+  const named=new Set<string>(),counted=new Set<string>();
+  const factDemandCounts=factPositions.map(()=>0),itemDemandCounts=tokenPositions.map(()=>0);
+  for(const demand of frame.demands??[]){
+    const q=normal(demand.source_quote),start=source.indexOf(q);
+    if(!q||start<0||source.indexOf(q,start+1)>=0)return null;
+    const end=start+q.length,inside=(s:{start:number;end:number}|null)=>!!s&&s.start>=start&&s.end<=end;
+    const refs=demand.subject_refs.map(ref=>checked.bindings.filter(b=>b.entity_id===ref||b.proposed.entity_ref===ref));
+    if(refs.some(x=>x.length!==1))return null;
+    const ids=new Set(refs.map(x=>x[0].entity_id));
+    const hasFact=factPositions.some(inside);
+    factPositions.forEach((s,i)=>{if(inside(s))factDemandCounts[i]++});
+    tokenPositions.forEach((s,i)=>{if(inside(s))itemDemandCounts[i]++});
+    if(!ids.size&&!hasFact)return null;
+    for(const [i,b] of checked.bindings.entries()){
+      const hasName=matchesReferenceLabel(q,b.proposed.name),hasCount=inside(tokenPositions[i]);
+      if((hasName||hasCount)&&!ids.has(b.entity_id))return null;
+      if(ids.has(b.entity_id)&&!hasName&&!hasCount&&!hasFact)return null;
+      if(hasName)named.add(b.entity_id);if(hasCount)counted.add(b.entity_id);
+    }
+  }
+  if(checked.bindings.some(b=>!named.has(b.entity_id)||!counted.has(b.entity_id))||
+     factDemandCounts.some(n=>n!==1)||itemDemandCounts.some(n=>n!==1))return null;
+  // No hidden existing entity/alias or reference in the residual.
+  if(before.entities.some(e=>sourceOwnedSubjectLabels(e).some(label=>matchesReferenceLabel(input.text,label))))return null;
+  const backgrounds=f4NumericResidualProof(input.text,itemTokens,factTokens,checked.bindings.map(b=>b.proposed.name),literalCommerceNumberTokens(input.text));
+  if(!backgrounds)return null;
+  return {...checked,backgrounds:[],source_ownership_verified:true,f4_context_proof:{
+    proof_kind:"literal_numeric",admitted_fact_indices:[],unproven_fact_indices:proposed.map((_,i)=>i),
+    unproven_backgrounds:backgrounds}};
+}
+
 export function sourceBoundRequirementAddition(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
 ):RequirementAdditionResult {
   // All legacy, strict and extended ADD ownership paths use the same source veto.
   if(sourceBoundInformationSeeking(input.text))return null;
+  // For this affected generic background class, all former strict/legacy
+  // paths must use the same complete allocation and relation proof.
+  if(isF4PureAddBackgroundFrame(input.semantic_frame)){
+    if(f4ExplicitArithmeticRequest(input.text))return null;
+    // The complete relational plan may add facts; the independent original
+    // Reading token plan may admit only the quantity events it proves.
+    const context=extendedSourceBoundRequirementAddition(input,previous,revision);
+    return hasF4ContextProof(context)?context:sourceBoundNumericRequirementAddition(input,previous,revision);
+  }
   const strict=strictSourceBoundRequirementAddition(input,previous,revision);
   const extended=extendedSourceBoundRequirementAddition(input,previous,revision);
   if(strict?.kind==="handled"&&extended?.kind==="handled")
     return {...strict,backgrounds:"backgrounds" in strict?strict.backgrounds:extended.backgrounds,source_ownership_verified:true};
   return strict??extended;
+}
+
+
+function f4BackgroundAddition(input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number):
+  {input:CommerceRuntimeInput;addition:F4ContextAddition;merchant_quotes:string[]}|null {
+  if(!isF4AddBackgroundFrame(input.semantic_frame))return null;
+  if(isF4PureAddBackgroundFrame(input.semantic_frame)){
+    const addition=sourceBoundRequirementAddition(input,previous,revision);
+    return hasF4ContextProof(addition)?{input,addition,merchant_quotes:[]}:null;
+  }
+  const split=sourceBoundF4MixedProjection(input.text,input.semantic_frame);
+  if(!split)return null;
+  const projection={...input,text:split.text,semantic_frame:split.frame};
+  const addition=sourceBoundRequirementAddition(projection,previous,revision);
+  return hasF4ContextProof(addition)?{input:projection,addition,merchant_quotes:split.merchant_quotes}:null;
 }
 
 /** A relative customer count update must keep its independently attested
@@ -2079,6 +2354,13 @@ function parseMoneyTerms(text: string): number[] {
 
 export function detectExplicitCalculationRequest(text: string): boolean {
   return /(?:加埋|合共|總共|总共|一共|總數|总数|埋一齊|埋一起|total|altogether|calculate|計下|计下|算下|計算|计算|計幾錢|计多少钱|算幾錢|算多少钱|how much.*(?:total|altogether)|(?:按|用).{0,24}(?:報價|报价|price|quote).{0,24}(?:計|计|算))/i.test(clean(text));
+}
+
+
+/** F4-only: a declarative total budget is not itself an arithmetic request. */
+function f4ExplicitArithmeticRequest(text:string):boolean{
+ return isHistoricalOrConditionalCustomerCalculationRequest(text)||
+ /(?:\b(?:calculate|compute|add up|work out|sum up)\b|\bhow much\b.{0,80}\b(?:total|altogether|combined)\b|\bwhat(?:'s| is)\b.{0,50}\b(?:total|sum)\b|計算|计算|計下|计下|算下|計幾錢|计多少钱|算幾錢|算多少钱|加埋.{0,50}(?:幾多|多少|幾錢)|(?:總共|合共|總數|总数).{0,40}(?:幾多|多少|幾錢|多少钱))/iu.test(text);
 }
 
 export function extractCommerceCalculationTerms(
@@ -3291,7 +3573,8 @@ function reduceSingleTurn(
     ));
   }
   const journey = resolveCustomerJourneyTurn(input, previous);
-  const calculationTurn = !input.trusted_product_topic_focus && affirmativeAggregateGoal === null && detectExplicitCalculationRequest(input.text);
+  const f4CustomerAdd= isF4PureAddBackgroundFrame(input.semantic_frame)&&hasF4ContextProof(sourceBoundRequirementAddition(input,previous,sourceContext?.state_revision??0));
+  const calculationTurn = (!f4CustomerAdd||f4ExplicitArithmeticRequest(input.text)) && !input.trusted_product_topic_focus && affirmativeAggregateGoal === null && detectExplicitCalculationRequest(input.text);
   const proposedHints = calculationTurn
     ? []
     : rawHints;
@@ -4656,8 +4939,68 @@ function mixedDimensionCandidate(previous: ConversationCommerceState,
   ));
 }
 
+
+/** Build the allowed ADD state projection before CAS. Never feed unproven
+ * background facts into a generic semantic-event or quantity writer. */
+function f4ContextCandidateState(previous:ConversationCommerceState,input:CommerceRuntimeInput,
+  addition:F4ContextAddition):ConversationCommerceState|null {
+  const frame=input.semantic_frame;
+  if(!frame||!isF4PureAddBackgroundFrame(frame)||addition.bindings.length!==frame.entities.length)return null;
+  if(addition.bindings.some(b=>b.previous&&b.previous.attributes.unit!==b.unit)&&
+    sourceBoundQuantityUnit(input,previous)===null)return null;
+  const allFacts=frame.customer_facts??[],proof=addition.f4_context_proof;
+  if(new Set(allFacts.map(f=>f.key)).size!==allFacts.length)return null;
+  const ids=[...proof.admitted_fact_indices,...proof.unproven_fact_indices];
+  if(ids.length!==allFacts.length||new Set(ids).size!==allFacts.length||
+    ids.some(i=>!Number.isInteger(i)||i<0||i>=allFacts.length))return null;
+  const events=[...addition.events];
+  const missing=addition.bindings.filter(b=>b.quantity===null&&!b.previous&&
+    !events.some(e=>e.type==="ENSURE_ENTITY"&&e.entity.entity_id===b.entity_id));
+  if(missing.length){
+    const projected={...frame,entities:missing.map(b=>b.proposed),customer_facts:[]};
+    const expected=new Set(missing.map(b=>b.entity_id));
+    const names=semanticFrameToStateEvents(projected,previous,semanticFrameToEntityHints(projected),
+      input.source_message_id,input.occurred_at??null).filter(e=>e.type==="ENSURE_ENTITY"&&expected.has(e.entity.entity_id));
+    if(names.length!==missing.length||new Set(names.map(e=>e.type==="ENSURE_ENTITY"?e.entity.entity_id:"")).size!==missing.length)return null;
+    events.push(...names);
+  }
+  const admitted=proof.admitted_fact_indices.map(i=>allFacts[i]);
+  if(admitted.length){
+    const factEvents=semanticFrameToStateEvents({...frame,entities:[],customer_facts:admitted},
+      previous,[],input.source_message_id,input.occurred_at??null)
+      .filter(e=>e.type==="SET_CUSTOMER_CONSTRAINT"&&e.key==="customer_reported_facts");
+    if(factEvents.length!==1)return null;
+    events.push(...factEvents);
+  }
+  const next=reduceCommerceState(previous,events);
+  // The generic adapter merges nested objects. A merged extra leaf would
+  // borrow this turn's provenance without an exact source proof. Do not
+  // overwrite unrelated retained leaves or promote them to a new source.
+  const factRows=next.customer_constraints.customer_reported_facts as Record<string,{value:unknown;provenance?:{source_type?:string;source_message_id?:string}}>|undefined;
+  if(admitted.some(f=>!factRows||!Object.hasOwn(factRows,f.key)||
+    factRows[f.key].provenance?.source_type!=="customer"||
+    factRows[f.key].provenance?.source_message_id!==input.source_message_id||
+    canonicalF4State(factRows[f.key].value)!==canonicalF4State(f.value)))return null;
+  return next;
+}
+function canonicalF4State(value:unknown):string {
+  return JSON.stringify(value,(_key,v)=>v&&typeof v==="object"&&!Array.isArray(v)?
+    Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+}
+
+
+function f4PlanReceipt(original:CommerceRuntimeInput,revision:number,plan:NonNullable<ReturnType<typeof f4BackgroundAddition>>):string {
+  return canonicalF4State({
+    company_id:original.company_id,conversation_id:original.conversation_id,source_message_id:original.source_message_id,
+    previous_revision:revision,source:original.text,projected_source:plan.input.text,
+    semantic_frame:plan.input.semantic_frame,proof:plan.addition.f4_context_proof,events:plan.addition.events,
+    bindings:plan.addition.bindings.map(b=>({entity_id:b.entity_id,quantity:b.quantity,unit:b.unit,token:b.token,evidence:b.evidence})),
+    merchant_quotes:plan.merchant_quotes
+  });
+}
+
 function sourceBoundTurnReduction(previous: ConversationCommerceState, input: CommerceRuntimeInput,
-  hints: CommerceTurnEntityHint[], sourceContext?: ContextualSourceContext): { state: ConversationCommerceState; rejected: boolean; dimension_rejected?: boolean } {
+  hints: CommerceTurnEntityHint[], sourceContext?: ContextualSourceContext): { state: ConversationCommerceState; rejected: boolean; dimension_rejected?: boolean; f4_plan_receipt?:string } {
   const frame = input.semantic_frame;
   if(hasScopedAreaProposal(frame)){
     const receipt=verifiedScopedAreaProposal({state:previous,context:sourceContext,text:input.text,frame,history:input.history});
@@ -4698,12 +5041,22 @@ function sourceBoundTurnReduction(previous: ConversationCommerceState, input: Co
   // purchase/hint parser and materialize default or duplicate entities.
   // All proposed dimensions are still independently checked below, and an
   // invalid proposal rejects these context/fact events together as one turn.
+  const f4Scoped=isF4AddBackgroundFrame(frame);
+  const f4Addition=f4Scoped?f4BackgroundAddition(input,previous,sourceContext?.state_revision??0):null;
+  // Unproved residual must not enter an authoritative write. The original
+  // downstream clarification/merchant/transaction handling is not suppressed.
+  if(f4Scoped&&!f4Addition){
+    const pure=sourceBoundPureRequirementEnvelope(input.text,frame,"numeric");
+    return {state:previous,rejected:pure&&!f4ExplicitArithmeticRequest(input.text)};
+  }
+  const f4Candidate=f4Addition?f4ContextCandidateState(previous,f4Addition.input,f4Addition.addition):null;
+  if(f4Scoped&&!f4Candidate)return {state:previous,rejected:true};
   const mixedStatement = sourceBoundMixedDimensionStatement(input);
-  const candidate = mixedStatement && frame ? mixedDimensionCandidate(previous, input, frame)
+  const candidate = f4Candidate??(mixedStatement && frame ? mixedDimensionCandidate(previous, input, frame)
     : guidanceContextOnly ? reduceCommerceState(previous, [
     { type: "SET_CONTEXT", language: input.language, intent: "customer_guidance", topic: guidance.topic },
     ...sourceBoundMixedCustomerFactEvents(frame, previous, input.text, input.source_message_id, input.occurred_at ?? null),
-  ]) : reduceTurnCandidate(previous, input, hints, sourceContext);
+  ]) : reduceTurnCandidate(previous, input, hints, sourceContext));
   const dimensionAccepted = sourceBoundDimensionReduction(previous, candidate, input, guidanceContextOnly);
   const quantityAccepted = scopedQuantityReductionConsistent(previous, candidate);
   if (!dimensionAccepted || !quantityAccepted) return { state: previous, rejected: true,
@@ -4727,7 +5080,9 @@ function sourceBoundTurnReduction(previous: ConversationCommerceState, input: Co
   // compound turns and source-attested early-return operations.
   const invalidations=sourceLiteralCountInvalidations(state,input);
   const checked=invalidations.length?reduceCommerceState(state,invalidations):state;
-  return { state: preserveCustomerTurnTransactionAuthority(previous, checked), rejected: false };
+  const guarded=preserveCustomerTurnTransactionAuthority(previous,checked);
+  if(f4Candidate&&canonicalF4State(guarded)!==canonicalF4State(f4Candidate))return {state:previous,rejected:true};
+  return { state: guarded, rejected: false,...(f4Addition?{f4_plan_receipt:f4PlanReceipt(input,sourceContext?.state_revision??0,f4Addition)}:{}) };
 }
 
 export function reduceTurn(previous: ConversationCommerceState, input: CommerceRuntimeInput, hints: CommerceTurnEntityHint[],
@@ -5039,13 +5394,17 @@ export async function persistCommerceTurn(
   revision: number;
   result: string;
   dimension_rejected?: boolean;
+  f4_plan_receipt?:string;
 }> {
   const loaded = await loadCommerceState(db, input.conversation_id, input.company_id);
   let expected = loaded.revision;
   let previous = loaded.state;
   // Reading proposes; only same-ticket server-read Visitor text can authorize
   // these field proofs. Re-read every base source in the derived lineage.
-  const readingMutation=readingQuantityStateEvents(input,previous,expected)!==null ||
+  const prewritePlan=f4BackgroundAddition(input,previous,expected);
+  // Scope is a conservative source-read fence, never positive write authority.
+  // A selected plan is re-derived from the actual same-ticket Visitor below.
+  const readingMutation=!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
     readingLifecycleTarget(input,previous)?.kind==="one";
   if(readingMutation){
     try {
@@ -5111,6 +5470,7 @@ export async function persistCommerceTurn(
         result: "no_semantic_change",
       };
     }
+    if(reduction.f4_plan_receipt&&!readingMutation)return {previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};
     const newProofs=next.entities.filter(e=>e.quantity_evidence?.source_message_id===input.source_message_id);
     if(newProofs.length){
       const rows=(input.history??[]).filter(r=>r.id&&r.role==="visitor").map(r=>({id:r.id!,content:r.content}));
@@ -5147,6 +5507,7 @@ export async function persistCommerceTurn(
         previous_revision: expected,
         revision: parsed.applied_revision ?? expected + 1,
         result: "success",
+        ...(reduction.f4_plan_receipt?{f4_plan_receipt:reduction.f4_plan_receipt}:{}),
       };
     }
     if (parsed.result === "source_message_already_applied" &&
@@ -5884,10 +6245,14 @@ export async function runCommerceStateRuntime(
     return {authority:"INSUFFICIENT_INFORMATION",reply:null,revision:readback.revision,persist_result:applied.result,
       reason:"unverified_paired_site_readback",route:"commerce_state_answer"};
   }
+  // A fully proved pure ADD is not a calculation merely because its
+  // background contains a total budget. Actual arithmetic retains its route.
+  const f4InitialProof=isF4PureAddBackgroundFrame(input.semantic_frame)&&
+    hasF4ContextProof(sourceBoundRequirementAddition({...input,text:recapOriginalText},contextualBefore.state,contextualBefore.revision));
   // A historical/conditional calculation over values supplied in this turn
   // is read-only: derive a bounded answer from the source message and return
   // before any Commerce persistence call.
-  if (isHistoricalOrConditionalCustomerCalculationRequest(text)) {
+  if ((!f4InitialProof||f4ExplicitArithmeticRequest(text)) && isHistoricalOrConditionalCustomerCalculationRequest(text)) {
     const loaded = await loadCommerceState(db, input.conversation_id, input.company_id);
     const typed = deriveTypedCustomerCalculation({
       question: text,
@@ -6429,8 +6794,10 @@ export async function runCommerceStateRuntime(
   // A pure Reading ADD with quantities is a customer-owned requirement,
   // not a merchant lookup. Rebind every claimed subject/quantity to the
   // authoritative source and the actual same-tenant CAS readback.
+  const f4ReadbackAddition=persisted.result==="success"?
+    f4BackgroundAddition(runtimeInput,persisted.previous_state,persisted.previous_revision):null;
   const addition = persisted.result === "success"
-    ? sourceBoundRequirementAddition(runtimeInput, persisted.previous_state, persisted.previous_revision) : null;
+    ? f4ReadbackAddition?.addition??sourceBoundRequirementAddition(runtimeInput, persisted.previous_state, persisted.previous_revision) : null;
   if (persisted.result === "success" && addition?.kind === "handled" && reading &&
       state.entities.some(e => e.provenance.source_type === "customer" &&
         e.provenance.source_message_id === input.source_message_id)) {
@@ -6443,8 +6810,9 @@ export async function runCommerceStateRuntime(
     // the original Visitor turn; token proofs below still use its exact bytes.
     if (!rows || !source || source.content !== recapOriginalText ||
         persisted.revision !== persisted.previous_revision + 1) return invalid();
-    const checked = sourceBoundRequirementAddition({...runtimeInput,text:source.content,
-      history:rows.map(row => ({...row,role:"visitor"}))},persisted.previous_state,persisted.previous_revision);
+    const exactInput={...runtimeInput,text:source.content,history:rows.map(row=>({...row,role:"visitor"}))};
+    const f4Exact=f4BackgroundAddition(exactInput,persisted.previous_state,persisted.previous_revision);
+    const checked=f4Exact?.addition??sourceBoundRequirementAddition(exactInput,persisted.previous_state,persisted.previous_revision);
     if (checked?.kind !== "handled" || !checked.bindings.length ||
         checked.bindings.length !== reading.entities.length) return invalid();
     // Compare JSON values, not object insertion order (Postgres JSONB).
@@ -6457,6 +6825,12 @@ export async function runCommerceStateRuntime(
     if (readback.revision !== persisted.revision || canonical(readback.state) !== canonical(state) ||
         canonical(b2JourneyTransactionBoundary(readback.state)) !==
           canonical(b2JourneyTransactionBoundary(persisted.previous_state))) return invalid();
+    if(isF4AddBackgroundFrame(reading)){
+      if(!f4Exact||!hasF4ContextProof(checked)||!persisted.f4_plan_receipt||
+         f4PlanReceipt(exactInput,persisted.previous_revision,f4Exact)!==persisted.f4_plan_receipt)return invalid();
+      const expectedContext=f4ContextCandidateState(persisted.previous_state,f4Exact.input,checked);
+      if(!expectedContext||canonicalF4State(expectedContext)!==canonicalF4State(readback.state))return invalid();
+    }
     const ids = new Set(checked.bindings.map(b => b.entity_id));
     const untouched = (s:ConversationCommerceState) => s.entities.filter(e => !ids.has(e.entity_id));
     if (ids.size !== checked.bindings.length ||
@@ -6484,12 +6858,30 @@ export async function runCommerceStateRuntime(
         labels.push(label);
       }
     }
+    const backgroundValue = "backgrounds" in checked ? checked.backgrounds : undefined;
+    if (backgroundValue !== undefined && (!Array.isArray(backgroundValue) ||
+        !backgroundValue.every((value:unknown) => typeof value === "string"))) return invalid();
+    const admittedBackgrounds = Array.isArray(backgroundValue) ? backgroundValue : [];
     const reply = (language === "en" ? "I've noted your requirements: " :
       language === "zh-CN" ? "已记录你的需求：" : "已記錄你的需求：") +
       labels.join(language === "en" ? "; " : "；") + (language === "en" ? "." : "。") +
-      ("backgrounds" in checked && checked.backgrounds.length ? (language==="en" ? " You also mentioned: " : language==="zh-CN" ? "你还提到：" : "你亦提到：") +
-        checked.backgrounds.join(language==="en" ? "; " : "；") : "");
+      (admittedBackgrounds.length ? (language==="en" ? " You also mentioned: " : language==="zh-CN" ? "你还提到：" : "你亦提到：") +
+        admittedBackgrounds.join(language==="en" ? "; " : "；") : "")+
+      (hasF4ContextProof(checked)&&checked.f4_context_proof.unproven_backgrounds.length?
+        (language==="en"?" I have not recorded the remaining detail. Could you clarify it?":
+          language==="zh-CN"?"其余内容暂未记录，请再说明一下。":"其餘內容暫未記錄，請再說明一下。"):"");
+    const admittedFacts=hasF4ContextProof(checked)?checked.f4_context_proof.admitted_fact_indices.map(i=>{
+      const proposed=reading.customer_facts![i];
+      const facts=readback.state.customer_constraints.customer_reported_facts as Record<string,{value:typeof proposed.value}>;
+      return {key:proposed.key,value:structuredClone(facts[proposed.key].value)};
+    }):undefined;
+    // A verified mixed write is NOT permission to skip the merchant lookup.
+    if(f4Exact?.merchant_quotes.length)return {authority:"CURRENT_KB_REQUIRED",reply:null,
+      revision:readback.revision,persist_result:"success",reason:"reading_add_context_mixed_committed",
+      source_owned_add_context_facts:admittedFacts,source_owned_add_merchant_quotes:f4Exact.merchant_quotes,
+      route:"commerce_kb_required"};
     return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
+      ...(admittedFacts?{source_owned_add_context_facts:admittedFacts}:{}),
       reason:"reading_add_requirements_committed",state_path:"commerce.authoritative_projection",route:"commerce_state_answer"};
   }
   if (persisted.result === "success" && reading?.operation === "SET_QUANTITY" && reading.additive &&
@@ -6723,7 +7115,8 @@ export async function runCommerceStateRuntime(
   );
 
   const summaryIntent = detectTransactionSummaryIntent(text);
-  const wantsCalculation = detectExplicitCalculationRequest(text);
+  const f4FinalProof=isF4PureAddBackgroundFrame(runtimeInput.semantic_frame)&&hasF4ContextProof(sourceBoundRequirementAddition({...runtimeInput,text:recapOriginalText},persisted.previous_state,persisted.previous_revision));
+  const wantsCalculation = (!f4FinalProof||f4ExplicitArithmeticRequest(text)) && detectExplicitCalculationRequest(text);
   const historicalCalculation = wantsCalculation && calculationExplicitlyUsesHistory(text);
   const calculationTexts = historicalCalculation ? conversationTexts : [text];
   const calculation = wantsCalculation

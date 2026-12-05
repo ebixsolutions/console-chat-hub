@@ -195,6 +195,7 @@ import {
   sourceBoundDimensionComparison,
   runCommerceStateRuntime,
 } from "../_shared/commerce-state-runtime.ts";
+import { isF4AddBackgroundFrame } from "../_shared/commerce-state-authority.ts";
 import { prepareSemanticRequest, type PreparedSemanticRequest } from "../_shared/prepare-semantic-request.ts";
 import type { CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
 import {
@@ -4901,7 +4902,7 @@ async function orchestrationGenerateReply(
   const _semanticRoutingHistory = _semanticHistory.map(row => ({...row, role:String(row.role ?? ""), content:String(row.content ?? "")}));
   const _catalogueFollowup = _criticalE2ExpectedTenantId && source_message_id
     ? resolveCatalogueVariantFollowup(_h1LastMsg, _semanticRoutingHistory, {conversation_id,company_id:_criticalE2ExpectedTenantId,source_message_id}) : null;
-  const _semanticRequestQuestion = _a3SemanticFrame?.demands?.length
+  let _semanticRequestQuestion = _a3SemanticFrame?.demands?.length
     ? _h1LastMsg : _catalogueFollowup?.request ?? _h1LastMsg;
   // T06: preserve the accepted provider's general/customer-recall proposal
   // before the legacy ownership projection promotes it to a merchant KB demand.
@@ -5237,6 +5238,7 @@ async function orchestrationGenerateReply(
         .map(demand => ({...demand, question:demand.source_quote, constraints:{}, customer_correction:false}));
     _kbSemanticFrame = applyCustomerRequestDecision(_a3SemanticFrame, _customerRequestDecision);
   }
+  const _f4SourceGuard = isF4AddBackgroundFrame(_a3SemanticFrame);
   const _c3PreMemoryResolution = resolveCanonicalCommerceResolution({
     outcome: _a3Commerce,
     authoritative_address_correction: false,
@@ -5247,6 +5249,7 @@ async function orchestrationGenerateReply(
     _a3Commerce.contextual_decision.reason === "UNVERIFIED_CUSTOMER_REQUIREMENT";
 
   let _c3SourceOwnedMutationCommitted = false;
+  let _f4MixedContextCommitted=false;
   // ===== AI-ABC-C3: canonical bounded long-conversation memory =====
   // The source visitor turn is already durable and A3 has resolved canonical
   // commerce state. Memory is committed now so it cannot become commerce
@@ -5268,6 +5271,8 @@ async function orchestrationGenerateReply(
             .eq("company_id", _criticalE2ExpectedTenantId)
             .maybeSingle(),
         ]);
+      if(_f4SourceGuard&&(_semanticPrepared?.recovery.source_verified!==true||memoryReadError||commerceReadError))
+        throw new Error("f4_authoritative_source_or_scope_unavailable");
       _c3EmptyStateVerified = _a3Commerce?.reason === "read_only_current_requirements_recap" &&
         !memoryReadError && !commerceReadError && !persistedMemory && !commerceRow;
       let memoryHistory = _semanticHistory;
@@ -5302,6 +5307,24 @@ async function orchestrationGenerateReply(
           text:_h1LastMsg,source_verified:_semanticPrepared?.recovery.source_verified===true,
           frame:_a3SemanticFrame,outcome:_a3Commerce,snapshot:_c3CommerceSnapshot,
         });
+        _f4MixedContextCommitted=Boolean(_f4SourceGuard&&!commerceReadError&&_semanticPrepared?.recovery.source_verified===true&&_a3Commerce?.reason==="reading_add_context_mixed_committed"&&
+          _a3Commerce.authority==="CURRENT_KB_REQUIRED"&&_a3Commerce.persist_result==="success"&&
+          _a3Commerce.source_owned_add_merchant_quotes?.length&&_c3CommerceSnapshot&&
+          _c3CommerceSnapshot.company_id===_criticalE2ExpectedTenantId&&_c3CommerceSnapshot.conversation_id===conversation_id&&
+          _c3CommerceSnapshot.source_message_id===_h1SourceMessageId&&_c3CommerceSnapshot.revision===_a3Commerce.revision);
+        if(_f4MixedContextCommitted&&_a3SemanticFrame){
+          const quotes=_a3Commerce!.source_owned_add_merchant_quotes!;
+          const merchant=_a3SemanticFrame.demands?.filter(d=>quotes.includes(d.source_quote))??[];
+          const customer=_a3SemanticFrame.demands?.filter(d=>!quotes.includes(d.source_quote)&&["general","unknown"].includes(d.source_type)&&!d.requested_facts.length)??[];
+          if(merchant.length!==quotes.length||!merchant.length||!customer.length)throw new Error("f4_mixed_partition_unverified");
+          Object.assign(_customerRequestDecision,{kind:"mixed",continuation:false,
+            general_request:customer.map(d=>d.source_quote).join("; "),
+            merchant_request:quotes.join("; "),latest_requirements:_h1LastMsg,semantic_demands:[...customer,...merchant]});
+          _kbSemanticFrame={..._a3SemanticFrame,demands:merchant,requested_facts:[...new Set(merchant.flatMap(d=>d.requested_facts))]};
+          // Canonical request changes only after the exact mixed writer/readback proof.
+          _semanticRequestQuestion=quotes.join("; ");
+          _mixedRequest=true;
+        }
         if (_c3SourceOwnedMutationCommitted) {
           Object.assign(_customerRequestDecision,{kind:"other",continuation:false,
             general_request:null,merchant_request:null,latest_requirements:_h1LastMsg,
@@ -5431,7 +5454,7 @@ async function orchestrationGenerateReply(
       // the existing Memory CAS path before the B2-supervised reply.
       const sourceBoundRecallReceiptRequired = (_c3PartitionRead || readOnlyReadingQuantity) &&
         Boolean(_c3TrustedPersistedMemoryReadback && _c3SourceRetainedMemoryForRecall);
-      const memoryOutcome = _c3RejectedCustomerRequirement || _c3UnverifiedDimensionContextAnswerOnly || (!sourceBoundRecallReceiptRequired && !shouldRefreshCanonicalMemory({outcome:_a3Commerce,explicit_handoff:_explicitHandoffRequested,customer_owned_delta:_customerOwnedDelta,semantic_fact_delta:Boolean(_a3SemanticFrame?.customer_facts?.length)}))
+      const memoryOutcome = (!_f4SourceGuard && (_c3RejectedCustomerRequirement || _c3UnverifiedDimensionContextAnswerOnly || (!sourceBoundRecallReceiptRequired && !shouldRefreshCanonicalMemory({outcome:_a3Commerce,explicit_handoff:_explicitHandoffRequested,customer_owned_delta:_customerOwnedDelta,semantic_fact_delta:Boolean(_a3SemanticFrame?.customer_facts?.length)}))))
         ? null
         : await refreshConversationLongMemory(
           supabaseAdmin as unknown as Parameters<
@@ -5448,7 +5471,7 @@ async function orchestrationGenerateReply(
               ? null
               : Number(commerceRow.revision),
             commerce_state: commerceState,
-            request_decision: sourceBoundRecallReceiptRequired ? undefined : _customerRequestDecision,
+            request_decision: sourceBoundRecallReceiptRequired || (_f4SourceGuard && _c3RejectedCustomerRequirement) ? undefined : _customerRequestDecision,
             source_factual_turn: !sourceBoundRecallReceiptRequired && _currentFactualRequest?.kb_required === true,
             factual_read_request: !sourceBoundRecallReceiptRequired && _currentFactualRequest?.kb_required ? {
               source_message_id: _h1SourceMessageId,
@@ -5456,7 +5479,10 @@ async function orchestrationGenerateReply(
               subject_source_message_ids: _currentFactualRequest.subject_source_message_ids,
               requested_facts: _currentFactualRequest.requested_facts,
             } : undefined,
-            customer_fact_delta: (_a3SemanticFrame?.customer_facts ?? []).map(f=>({...f,authority:"customer" as const,source_message_id:_h1SourceMessageId})),
+            f4_source_guard:_f4SourceGuard,
+            customer_fact_delta: (_f4SourceGuard
+              ? (_c3SourceOwnedMutationCommitted||_f4MixedContextCommitted?_a3Commerce?.source_owned_add_context_facts??[]:[])
+              : _a3SemanticFrame?.customer_facts??[]).map(f=>({...f,authority:"customer" as const,source_message_id:_h1SourceMessageId})),
             pending_lifecycle_reply: _a3Commerce?.trusted_lifecycle_commit ?? null,
             committed_scoped_correction: _a3Commerce?.trusted_journey_progress?.update_kind === "contextual_scoped_update" &&
                 _a3Commerce.trusted_journey_progress.scoped_correction

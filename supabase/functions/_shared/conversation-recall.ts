@@ -1,5 +1,5 @@
 import {knownCommerceQuantity,verifyCommerceQuantityEvidence,literalCommerceQuantityTokens,commerceQuantityHasExplicitSign,commerceQuantityUnitSourceMessageId} from "./commerce-state-contract.ts";
-import { isLegacyRoomAreaKey } from "./conversation-long-memory.ts";
+import { isLegacyRoomAreaKey, f4MemorySourceDisposition, f4FactRecordMatches } from "./conversation-long-memory.ts";
 import { customerRequestedQuantity } from "./customer-journey-orchestration.ts";
 import { PAIRED_SITE_KEY, SCOPED_AREA_KEY, readPairedSiteReceipt, pairedSiteMemoryValue,
   readScopedAreaReceipt, scopedAreaMemoryValue, scopedAreaSources, pairedSiteSourceMatches,
@@ -3130,7 +3130,78 @@ function readingFirstQuantityRecall(input:ConversationRecallInput):ConversationR
   return bad("READING_QUANTITY_NOT_ATTESTED");
 }
 
-export function resolveConversationRecall(
+
+/** An exact Visitor row is necessary but no longer sufficient for a source
+ * that went through F4 exclusion. Require the committed value/owner too.
+ * Existing resolver, scope, revision and source checks still run first. */
+function f4RecallEvidenceAllowed(input:ConversationRecallInput,e:RecallEvidence):boolean {
+  const m=input.memory,sid=e.evidence_source_message_id;
+  const disposition=f4MemorySourceDisposition(m,sid);
+  if(disposition==="ordinary")return true;
+  if(disposition==="invalid"||!m||m.company_id!==input.company_id||m.conversation_id!==input.conversation_id)return false;
+  if(!sid){
+    // Operational summaries have no single fact source. Raw/attested
+    // candidates cannot gain authority without a source.
+    return e.source_kind==="bounded_structured_projection"||e.authority==="CANONICAL_COMMERCE_STATE"&&
+      !["attested_customer_utterance","retained_customer_fact","customer_owned_canonical_property"].includes(e.source_kind);
+  }
+  const c=input.commerce;
+  if(!c||c.company_id!==input.company_id||c.conversation_id!==input.conversation_id||
+    m.commerce_state_revision!==c.revision)return false;
+  const rows=input.trusted_visitor_source_rows??[];
+  const exactSource=input.trusted_visitor_source_status==="verified"&&rows.filter(row=>row.id===sid).length===1;
+  if(e.entity_id){
+    const candidates=c.state.entities.filter(entity=>entity.entity_id===e.entity_id);
+    if(candidates.length!==1)return false;
+    const entity=candidates[0];
+    if(e.fact_type==="quantity"&&isCurrentEntity(entity)&&entity.quantity===e.value&&
+      entity.provenance.source_type==="customer"&&entity.quantity_evidence?.source_message_id===sid&&
+      (!e.quantity_unit||e.quantity_unit===entity.attributes.unit)&&exactSource&&
+      verifyCommerceQuantityEvidence(entity,{company_id:input.company_id,conversation_id:input.conversation_id,revision:c.revision},rows))return true;
+    if(e.fact_type==="entity_status"&&e.authority==="CANONICAL_COMMERCE_STATE"&&
+      entity.status===e.value&&entity.provenance.source_type==="customer"&&entity.provenance.source_message_id===sid)return true;
+  }
+  const path=e.state_path.match(/^current_customer_facts\.(\d+)\.value$/u);
+  const retained=path?m.current_customer_facts[Number(path[1])]:undefined;
+  const key=e.attribute_key??retained?.key??
+    e.state_path.match(/^customer_constraints\.customer_reported_facts\.([a-z][a-z0-9_]{0,79})\.value$/iu)?.[1];
+  if(key&&exactSource&&(e.fact_type==="customer_fact"||keyMatches(key,e.fact_type))&&
+    (!retained||retained.key===key&&retained.source_message_id===sid&&sameCanonicalJson(retained.value,e.value))&&
+    f4FactRecordMatches(c.state.customer_constraints.customer_reported_facts,key,sid,e.value))return true;
+  // After bounded compaction, exact already-persisted ordinary Memory may
+  // still be used under the original source proof; never infer a new value
+  // from a forgotten raw row. Explicitly fenced rows require Commerce proof.
+  return disposition==="compacted"&&!!retained&&retained.authority==="customer"&&
+    retained.source_message_id===sid&&sameCanonicalJson(retained.value,e.value)&&
+    hasTrustedPersistedMemoryReadback(input)&&exactSource&&originalSourceAttests(input,e,false);
+}
+function f4RecallDecisionAllowed(input:ConversationRecallInput,decision:ConversationRecallDecision):boolean {
+  if(!decision.handled)return true;
+  const m=input.memory;
+  if(f4MemorySourceDisposition(m,null)==="invalid")return false;
+  if(!m)return true;
+  if(decision.fact_type==="summary"){
+    // Summary is not a second path for re-promoting a raw excluded value.
+    // Check each explicitly fenced current customer fact against the same
+    // actual canonical owner; old ordinary facts keep their existing proof.
+    for(let i=0;i<m.current_customer_facts.length;i++){
+      const f=m.current_customer_facts[i],sid=f.source_message_id??null;
+      if(f4MemorySourceDisposition(m,sid)!=="fenced")continue;
+      const isQuantity=f.authority==="canonical_commerce"&&!!f.entity_id&&f.key==="entity:"+f.entity_id+":quantity";
+      if(!f4RecallEvidenceAllowed(input,{fact_type:isQuantity?"quantity":"customer_fact",
+        state_path:"current_customer_facts."+i+".value",attribute_key:f.key,value:f.value,
+        authority:isQuantity?"CANONICAL_COMMERCE_STATE":"CURRENT_CUSTOMER_MEMORY",entity_id:f.entity_id??null,
+        region:f.region??null,evidence_source_message_id:sid,temporal_scope:"current",source_kind:"retained_customer_fact"}))return false;
+    }
+  }
+  return decision.provenance.evidence.every(e=>f4RecallEvidenceAllowed(input,e));
+}
+
+export function resolveConversationRecall(input:ConversationRecallInput):ConversationRecallDecision {
+  const decision=resolveConversationRecallCore(input);
+  return f4RecallDecisionAllowed(input,decision)?decision:fail("AMBIGUOUS","F4_EXCLUDED_SOURCE_NOT_COMMITTED");
+}
+function resolveConversationRecallCore(
   input: ConversationRecallInput,
 ): ConversationRecallDecision {
   if (input.explicit_handoff) return fail("NOT_A_RECALL_QUERY", "HANDOFF_PRECEDENCE");

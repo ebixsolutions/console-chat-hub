@@ -1462,3 +1462,21 @@ Deno.test("Room retirement entity recap binds current area to its active owner a
   input.trusted_visitor_source_rows = history;
   assert(!prepareConversationRecall(input, "zh-TW").reply?.includes("105平方呎"), "missing source accepted");
 });
+
+
+Deno.test("F4 excluded raw source cannot re-promote its uncommitted quantity through legacy recall",()=>{
+ const input=t06Turn2SourceConflictFixture();
+ input.question="How many licenses did I mention earlier?";
+ input.trusted_visitor_source_rows![0].content="We need 3 licenses for the new service.";
+ const control=resolveConversationRecall(input);
+ assert(control.handled&&control.value===3,"original independent recall control");
+ const sid=input.trusted_visitor_source_rows![0].id;
+ input.memory!.handoff_relevant_state={...input.memory!.handoff_relevant_state,
+   source_owned_add_context_fence:{ids:[sid],incomplete:false}};
+ const rejected=resolveConversationRecall(input);
+ assert(!rejected.handled&&rejected.reason==="AMBIGUOUS","fenced uncommitted value must not be recalled");
+ input.commerce!.state.customer_constraints.customer_reported_facts={
+   quantity:{value:3,provenance:{source_type:"customer",source_message_id:sid}}};
+ const admitted=resolveConversationRecall(input);
+ assert(admitted.handled&&admitted.value===3,"actual matching canonical fact and original source must remain recallable");
+});

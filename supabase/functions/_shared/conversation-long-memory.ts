@@ -810,7 +810,79 @@ function questionLifecycle(rows: MemoryHistoryRow[], state: ConversationCommerce
  * separate business clauses for the existing canonical reducers/projection.
  */
 
+
+type F4SourceFence={ids:string[];incomplete:boolean};
+const F4_SOURCE_FENCE_KEY="source_owned_add_context_fence";
+function nextF4SourceFence(raw:unknown,sourceId:string,guarded:boolean):F4SourceFence|null{
+ let ids:string[]=[],incomplete=false;
+ if(raw!==undefined&&raw!==null){
+  const value=raw as {ids?:unknown;incomplete?:unknown};
+  if(typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).length!==2||!Array.isArray(value.ids)||value.ids.length>64||typeof value.incomplete!=="boolean"||value.ids.some(id=>typeof id!=="string"||!id||id.length>80||id.trim()!==id)||new Set(value.ids).size!==value.ids.length)throw Error("C3_F4_SOURCE_FENCE_INVALID");
+  ids=value.ids.slice();incomplete=value.incomplete;
+ }
+ if(guarded){if(typeof sourceId!=="string"||!sourceId||sourceId.length>80||sourceId.trim()!==sourceId)throw Error("C3_F4_SOURCE_ID_INVALID");if(!ids.includes(sourceId))ids.push(sourceId)}
+ if(ids.length>64){ids=ids.slice(-64);incomplete=true}
+ return ids.length||incomplete?{ids,incomplete}:null;
+}
+function f4RawFactRowAllowed(fence:F4SourceFence|null,row:MemoryHistoryRow,currentId:string):boolean{
+ if(!fence)return true;
+ const id=typeof row.id==="string"?row.id:null;
+ const meta=record(row.metadata);
+ const linked=typeof meta?.source_message_id==="string"?meta.source_message_id:null;
+ if((id&&fence.ids.includes(id))||(linked&&fence.ids.includes(linked)))return false;
+ return !fence.incomplete||id===currentId;
+}
+/** Internal source ids only, inside the existing open handoff JSON record.
+ * No customer fact, raw residual text, database or Reading schema change. */
+function f4FenceForMemory(prior:CanonicalConversationMemory|null|undefined,
+ args:{conversation_id:string;company_id:string;source_message_id:string;f4_source_guard?:boolean}):F4SourceFence|null{
+ const scoped=prior&&prior.company_id===args.company_id&&prior.conversation_id===args.conversation_id?prior:null;
+ return nextF4SourceFence(scoped?.handoff_relevant_state?.[F4_SOURCE_FENCE_KEY],args.source_message_id,args.f4_source_guard===true);
+}
+
+/** A compacted fence is intentionally conservative: old raw-source
+ * inference is not re-enabled simply because the source ID was compacted. */
+export function f4MemorySourceDisposition(memory:CanonicalConversationMemory|null,sourceId:string|null):
+  "ordinary"|"fenced"|"compacted"|"invalid" {
+  try {
+    const fence=nextF4SourceFence(memory?.handoff_relevant_state?.[F4_SOURCE_FENCE_KEY],"",false);
+    if(!fence)return "ordinary";
+    if(sourceId&&fence.ids.includes(sourceId))return "fenced";
+    return fence.incomplete?"compacted":"ordinary";
+  }catch{return "invalid";}
+}
+export function f4FactRecordMatches(rows:unknown,key:string,sid:string,value:unknown):boolean{
+ if(!rows||typeof rows!=="object"||Array.isArray(rows)||!Object.hasOwn(rows,key)||typeof key!=="string"||!key||typeof sid!=="string"||!sid)return false;
+ const entry=(rows as Record<string,unknown>)[key];
+ const record=entry&&typeof entry==="object"&&!Array.isArray(entry)?entry as Record<string,unknown>:null;
+ const provenance=record?.provenance as Record<string,unknown>|null|undefined;
+ return !!record&&Object.hasOwn(record,"value")&&provenance?.source_type==="customer"&&provenance?.source_message_id===sid&&sameCanonicalJson(record.value,value);
+}
+
+function f4ProjectionMatches(memory:CanonicalConversationMemory,
+ args:{company_id:string;conversation_id:string;source_message_id:string;commerce_state_revision:number|null;
+ commerce_state:ConversationCommerceState|null;customer_fact_delta?:ConversationMemoryFact[];f4_source_guard?:boolean},
+ expected:F4SourceFence|null):boolean{
+ if(!expected)return true;
+ if(memory.company_id!==args.company_id||memory.conversation_id!==args.conversation_id||
+ memory.source_message_id!==args.source_message_id||memory.commerce_state_revision!==args.commerce_state_revision||
+ !sameCanonicalJson(memory.handoff_relevant_state?.[F4_SOURCE_FENCE_KEY],expected))return false;
+ if(!args.f4_source_guard)return true;
+ const actual=Object.entries(record(args.commerce_state?.customer_constraints?.customer_reported_facts)??{}).flatMap(([key,row])=>{
+  const v=record(row),p=record(v?.provenance);
+  return p?.source_type==="customer"&&p.source_message_id===args.source_message_id&&v&&Object.hasOwn(v,"value")?[{key,value:v.value}]:[];
+ });
+ const canonical=(facts:ReadonlyArray<{key:string;value:unknown}>)=>facts.map(f=>({key:f.key,value:f.value})).sort((a,b)=>a.key.localeCompare(b.key));
+ const delta=args.customer_fact_delta??[];
+ if(delta.some(f=>f.authority!=="customer"||f.source_message_id!==args.source_message_id)||
+ new Set(delta.map(f=>f.key)).size!==delta.length||!sameCanonicalJson(canonical(delta),canonical(actual)))return false;
+ const current=memory.current_customer_facts.filter(f=>f.source_message_id===args.source_message_id&&
+ !(f.authority==="canonical_commerce"&&f.key.startsWith("entity:")&&args.commerce_state?.entities.some(e=>e.entity_id===f.entity_id&&f.key==="entity:"+e.entity_id+":quantity"&&e.quantity===f.value)));
+ return current.every(f=>f.authority==="customer")&&sameCanonicalJson(canonical(current),canonical(actual));
+}
+
 export function buildCanonicalConversationMemory(args: {
+  f4_source_guard?: boolean;
   request_decision?: CustomerRequestDecision;
   customer_fact_delta?: ConversationMemoryFact[];
   committed_scoped_correction?: B2TrustedScopedJourneyProgress | null;
@@ -839,7 +911,11 @@ export function buildCanonicalConversationMemory(args: {
         revision:args.commerce_state_revision,state:args.commerce_state}:null,
   }):null;
   if(args.committed_scoped_correction && !scopedCorrection)throw new Error("C3_SCOPED_CORRECTION_RECEIPT_MISMATCH");
-  const businessRows = args.newest_first.map(row=>CUSTOMER_ROLES.has(String(row.role ?? ""))
+  const f4Fence=f4FenceForMemory(args.previous,args);
+  // Preserve raw source history for questions and original-source verification,
+  // but do not rederive authoritative facts from a fenced residual.
+  const businessRows = args.newest_first.filter(row=>f4RawFactRowAllowed(f4Fence,row,args.source_message_id))
+    .map(row=>CUSTOMER_ROLES.has(String(row.role ?? ""))
     ? {...row,content:businessMessageText(row.content)} : row)
     .filter(row=>!CUSTOMER_ROLES.has(String(row.role ?? "")) || clean(row.content) && !classifySocialTurn(clean(row.content,1600)) && !isCurrentRequirementsRecap(String(row.content)));
   const runtime = projectConversationRuntimeState(businessRows);
@@ -910,7 +986,7 @@ export function buildCanonicalConversationMemory(args: {
   // return, but do not promote their descriptions to this turn's current goal
   // or the same-ticket human handoff summary.
   const sourceBoundGuidanceGoal =
-    (args.request_decision?.kind === "guidance" || args.request_decision?.kind === "mixed") &&
+    !args.f4_source_guard && (args.request_decision?.kind === "guidance" || args.request_decision?.kind === "mixed") &&
       args.request_decision.general_request
       ? businessMessageText(args.request_decision.latest_requirements).slice(0,1600)
       : null;
@@ -924,21 +1000,26 @@ export function buildCanonicalConversationMemory(args: {
     record(args.commerce_state?.customer_constraints?.customer_reported_facts) ?? {},
   ).some(value => record(value)?.source_count_visibility !== "exact_recall_only" && record(record(value)?.provenance)?.source_message_id === args.source_message_id);
   const sourceBoundCustomerFactGoal =
-    currentSourceText && sourceHasCommittedCustomerFact && !args.request_decision?.merchant_request
+    !args.f4_source_guard && currentSourceText && sourceHasCommittedCustomerFact && !args.request_decision?.merchant_request
       ? currentSourceText : null;
   // Trusted current ASK_FACT takes precedence over a historical Commerce topic,
   // but never creates a product, quotation, entitlement or KB authority.
   const currentFactualRow = args.source_factual_turn || currentReadAnchor
     ? args.newest_first.find(row => row.id === args.source_message_id && CUSTOMER_ROLES.has(String(row.role ?? "")))
     : null;
-  const factualText = currentFactualRow && !classifySocialTurn(clean(currentFactualRow.content,1600)) &&
+  const f4MerchantText=args.f4_source_guard&&currentFactualRow&&args.request_decision?.semantic_demands
+    ?args.request_decision.semantic_demands.filter(d=>["product","policy"].includes(d.source_type)&&d.requested_facts.length&&
+      typeof currentFactualRow.content==="string"&&currentFactualRow.content.includes(d.source_quote))
+      .map(d=>d.source_quote).join("; "):"";
+  const factualText = args.f4_source_guard?(f4MerchantText||null):
+    currentFactualRow && !classifySocialTurn(clean(currentFactualRow.content,1600)) &&
       !classifyHandoffIntent(clean(currentFactualRow.content,1600)).explicit_request &&
       !isCurrentRequirementsRecap(String(currentFactualRow.content))
     ? businessMessageText(currentFactualRow.content).slice(0,1600) : null;
   const sourceBoundFactualGoal = factualText && currentReadAnchor?.subjects.length &&
       !currentReadAnchor.subjects.every(subject => factualText.toLocaleLowerCase().includes(subject.toLocaleLowerCase()))
     ? `${currentReadAnchor.subjects.join(" / ")}: ${factualText}`.slice(0, 1600) : factualText;
-  const businessGoal = sourceBoundGuidanceGoal || sourceBoundFactualGoal || sourceBoundCustomerFactGoal || genericGoal || entityGoal || requirementGoal || (args.request_decision?.continuation ? clean(args.request_decision.latest_requirements,1600) : null) || (fallbackGoal && !classifyHandoffIntent(fallbackGoal).explicit_request ? fallbackGoal : null);
+  const businessGoal = sourceBoundGuidanceGoal || sourceBoundFactualGoal || sourceBoundCustomerFactGoal || genericGoal || entityGoal || requirementGoal || (!args.f4_source_guard && args.request_decision?.continuation ? clean(args.request_decision.latest_requirements,1600) : null) || (fallbackGoal && !classifyHandoffIntent(fallbackGoal).explicit_request ? fallbackGoal : null);
   const runtimeRegions = [
     ...(runtime.current_requirements.current_market
       ? [{ region: runtime.current_requirements.current_market, temporal_scope: "current" as const }]
@@ -1046,7 +1127,7 @@ export function buildCanonicalConversationMemory(args: {
       // The legacy Commerce ledger keeps a 300-character display marker.
       // Only this verified receipt may restore its complete source in Memory.
       ...(scopedCorrection?[scopedCorrection.source_text,scopedQuantityCorrectionSummary(scopedCorrection)]:[]),
-      ...((args.customer_fact_delta ?? []).some(f => (prior?.current_customer_facts ?? []).some(old => old.key === f.key && !sameCanonicalJson(old.value,f.value)))
+      ...(!args.f4_source_guard && (args.customer_fact_delta ?? []).some(f => (prior?.current_customer_facts ?? []).some(old => old.key === f.key && !sameCanonicalJson(old.value,f.value)))
         ? [businessMessageText(args.newest_first.find(row => row.id === args.source_message_id)?.content ?? "")] : []),
       ...runtime.latest_corrections,
       ...(args.commerce_state?.latest_corrections ?? []),
@@ -1112,6 +1193,7 @@ export function buildCanonicalConversationMemory(args: {
     grounded_reference_lineage: [...new Map([...lineage(args.newest_first), ...(prior?.grounded_reference_lineage ?? [])]
       .map(item => [`${item.source_message_id}:${item.document_id}:${item.evidence_chunk_ids.join(",")}`, item])).values()].slice(0, MAX_LINEAGE),
     handoff_relevant_state: {
+      ...(f4Fence?{[F4_SOURCE_FENCE_KEY]:f4Fence}:{}),
       current_goal: businessGoal,
       active_entity_ids: commerce.active_entities.map((entity) => entity.entity_id),
       open_questions: open.slice(0,6),
@@ -1152,6 +1234,7 @@ export function buildCanonicalConversationMemory(args: {
       throw new Error("C3_LIFECYCLE_RECEIPT_EXCEEDS_MEMORY_BUDGET");
     }
   }
+  if(!f4ProjectionMatches(fitted,args,f4Fence))throw new Error("C3_F4_MEMORY_PROJECTION_UNVERIFIED");
   return fitted;
 }
 
@@ -1172,6 +1255,7 @@ export function isCanonicalConversationMemory(value: unknown): value is Canonica
   for (const key of ["current_goal_source_message_id", "current_topic_source_message_id"]) {
     if (row[key] !== undefined && row[key] !== null && (typeof row[key] !== "string" || !clean(row[key], 80))) return false;
   }
+  try{nextF4SourceFence(record(row.handoff_relevant_state)?.[F4_SOURCE_FENCE_KEY],"",false);}catch{return false;}
   return Boolean(record(row.transaction_summary) && record(row.handoff_relevant_state)) && JSON.stringify(value).length <= C3_MEMORY_JSON_CHAR_BUDGET;
 }
 
@@ -1292,6 +1376,7 @@ export function composeBoundedGenerationEnvelope(args: {
 }
 
 export async function refreshConversationLongMemory(client: LongMemoryDbClient, args: {
+  f4_source_guard?: boolean;
   source_factual_turn?: boolean;
   factual_read_request?: FactualReadRequest;
   request_decision?: CustomerRequestDecision;
@@ -1309,7 +1394,15 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
   visitor_turn_count: number;
 }): Promise<{ ok: true; memory: CanonicalConversationMemory; markdown: string; revision: number; idempotent: boolean } | { ok: false; reason: string }> {
   const areaProofRequired = args.committed_scoped_area === true;
-  const requiresExactMemoryReadback = Boolean(args.committed_scoped_correction || areaProofRequired);
+  let expectedF4Fence=f4FenceForMemory(null,args);
+  let requiresExactMemoryReadback=Boolean(args.committed_scoped_correction||areaProofRequired||expectedF4Fence);
+  const bindF4Prior=(prior:unknown)=>{
+    const scoped=isCanonicalConversationMemory(prior)?prior:null;
+    if(prior!=null&&!scoped&&record(record(prior)?.handoff_relevant_state)?.[F4_SOURCE_FENCE_KEY]!==undefined)
+      throw new Error("C3_F4_PRIOR_MEMORY_FENCE_INVALID");
+    expectedF4Fence=f4FenceForMemory(scoped,args);
+    requiresExactMemoryReadback=Boolean(args.committed_scoped_correction||areaProofRequired||expectedF4Fence);
+  };
   const commerce = args.commerce_state && args.commerce_state_revision !== null
     ? { company_id: args.company_id, conversation_id: args.conversation_id,
         source_message_id: args.source_message_id, revision: args.commerce_state_revision,
@@ -1319,7 +1412,7 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
       memory, receipt: args.committed_scoped_correction, commerce,
     })) && (!areaProofRequired || verifyCommittedScopedAreaMemory({
       memory, commerce, history: args.newest_first,
-    }));
+    })) && f4ProjectionMatches(memory,args,expectedF4Fence);
   const verifiedCorrectionReadback = async (memory: CanonicalConversationMemory, markdown: string,
     revision: number, idempotent: boolean) => {
     const readback=await readExactConversationMemoryCommit(client,{conversation_id:args.conversation_id,
@@ -1327,7 +1420,7 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
       commerce_state_revision:args.commerce_state_revision,memory,markdown_projection:markdown});
     if(readback.status!=="committed" || !isCanonicalConversationMemory(readback.value.memory) ||
       !requiredMemoryMatches(readback.value.memory))
-      return {ok:false as const,reason:areaProofRequired
+      return {ok:false as const,reason:expectedF4Fence?"f4_memory_readback_unverified":areaProofRequired
         ? "scoped_area_memory_readback_unverified" : "scoped_correction_memory_readback_unverified"};
     return {ok:true as const,memory:readback.value.memory,markdown:readback.value.markdown_projection,
       revision:readback.value.revision,idempotent};
@@ -1338,6 +1431,7 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
     .eq("company_id", args.company_id)
     .maybeSingle();
   if (existingError) return { ok: false, reason: "memory_lookup_failed" };
+  bindF4Prior(existing?.memory);
   if (existing?.source_message_id === args.source_message_id && isCanonicalConversationMemory(existing.memory)) {
     if(args.committed_scoped_correction && !verifyCommittedScopedCorrectionMemory({memory:existing.memory,
       receipt:args.committed_scoped_correction,commerce:args.commerce_state && args.commerce_state_revision!==null
@@ -1355,7 +1449,7 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
     ...args,
     next_memory_revision: expectedRevision + 1,
   });
-  if (areaProofRequired && !requiredMemoryMatches(memory)) return {ok:false,reason:"scoped_area_memory_projection_unverified"};
+  if ((areaProofRequired||expectedF4Fence) && !requiredMemoryMatches(memory)) return {ok:false,reason:expectedF4Fence?"f4_memory_projection_unverified":"scoped_area_memory_projection_unverified"};
   const markdown = buildConversationMemoryMarkdown(memory);
   const recoverAmbiguousCommit = async (
     candidateMemory: CanonicalConversationMemory,
@@ -1405,6 +1499,7 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
       .eq("company_id", args.company_id)
       .maybeSingle();
     if (freshError) return { ok: false, reason: "memory_retry_lookup_failed" };
+    bindF4Prior(fresh?.memory);
     if (fresh?.source_message_id === args.source_message_id && isCanonicalConversationMemory(fresh.memory)) {
       if(requiresExactMemoryReadback)return await verifiedCorrectionReadback(fresh.memory,
         String(fresh.markdown_projection??""),Number(fresh.revision),true);
@@ -1416,7 +1511,7 @@ export async function refreshConversationLongMemory(client: LongMemoryDbClient, 
       ...args,
       next_memory_revision: retryRevision + 1,
     });
-    if (areaProofRequired && !requiredMemoryMatches(retryMemory)) return {ok:false,reason:"scoped_area_memory_projection_unverified"};
+    if ((areaProofRequired||expectedF4Fence) && !requiredMemoryMatches(retryMemory)) return {ok:false,reason:expectedF4Fence?"f4_memory_projection_unverified":"scoped_area_memory_projection_unverified"};
     const retryMarkdown = buildConversationMemoryMarkdown(retryMemory);
     const retry = await client.rpc("c3_commit_conversation_memory_tx", {
       p_conversation_id: args.conversation_id,

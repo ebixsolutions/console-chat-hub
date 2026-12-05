@@ -593,3 +593,38 @@ Deno.test("Task3C verified completed answer still resolves its source question",
   equal(memory.question_lifecycle?.find(item=>item.source_message_id===MID)?.status,"resolved","complete factual answer stayed pending");
   equal(memory.open_questions,[],"complete question remained open");
 });
+
+Deno.test("F4 Memory fence preserves committed facts and excludes raw residual on later rebuild",()=>{
+ const sid="f4-source-1",next="f4-source-2",state=commerce();
+ state.customer_constraints.customer_reported_facts={water_source:{value:"well water",provenance:{source_type:"customer",source_message_id:sid,recorded_at:"2026-09-15T00:00:00Z"}}};
+ const original={id:sid,role:"visitor",content:"I use well water. 總共9部。"};
+ const base={conversation_id:CID,company_id:COID,source_message_id:sid,commerce_state_revision:1,commerce_state:state,newest_first:[original],visitor_turn_count:1,source_created_at:"2026-09-15T00:00:00Z",next_memory_revision:1};
+ const control=buildCanonicalConversationMemory(base);
+ assert(control.current_customer_facts.some(f=>f.key==="quantity"&&f.value===9),"legacy raw extraction control");
+ const first=buildCanonicalConversationMemory({...base,f4_source_guard:true,customer_fact_delta:[{key:"water_source",value:"well water",authority:"customer",source_message_id:sid}]});
+ assert(first.current_customer_facts.some(f=>f.key==="water_source"&&f.value==="well water"),"proved fact lost");
+ assert(!first.current_customer_facts.some(f=>f.key==="quantity"&&f.source_message_id===sid),"unproved residual promoted");
+ assert(!buildConversationMemoryMarkdown(first).includes("總共9部"),"residual in summary");
+ const later=buildCanonicalConversationMemory({...base,previous:first,source_message_id:next,newest_first:[{id:next,role:"visitor",content:"Thank you"},original],visitor_turn_count:2,next_memory_revision:2});
+ assert(later.current_customer_facts.some(f=>f.key==="water_source"&&f.value==="well water"),"retained fact lost");
+ assert(!later.current_customer_facts.some(f=>f.key==="quantity"&&f.source_message_id===sid),"later raw residual promoted");
+ let rejected=false;try{buildCanonicalConversationMemory({...base,f4_source_guard:true,customer_fact_delta:[{key:"water_source",value:"invented",authority:"customer",source_message_id:sid}]})}catch{rejected=true}
+ assert(rejected,"uncommitted fact passed");
+});
+
+
+
+Deno.test("F4 source fence compaction never re-enables old raw fact reconstruction",()=>{
+ const sid="f4-current",state=commerce(),old="f4-old";
+ const previous=buildCanonicalConversationMemory({conversation_id:CID,company_id:COID,source_message_id:old,
+   commerce_state_revision:1,commerce_state:state,newest_first:[{id:old,role:"visitor",content:"Thank you"}],
+   visitor_turn_count:1,source_created_at:"2026-09-15T00:00:00Z",next_memory_revision:1});
+ previous.handoff_relevant_state.source_owned_add_context_fence={ids:Array.from({length:64},(_,i)=>"f4-old-"+i),incomplete:false};
+ const result=buildCanonicalConversationMemory({previous,conversation_id:CID,company_id:COID,source_message_id:sid,
+   commerce_state_revision:1,commerce_state:state,newest_first:[{id:sid,role:"visitor",content:"Thank you"},
+     {id:"f4-old-0",role:"visitor",content:"總共9部。"}],
+   f4_source_guard:true,customer_fact_delta:[],visitor_turn_count:2,source_created_at:"2026-09-15T00:00:01Z",next_memory_revision:2});
+ const fence=result.handoff_relevant_state.source_owned_add_context_fence as {ids:string[];incomplete:boolean};
+ assert(fence.incomplete&&fence.ids.length===64&&!fence.ids.includes("f4-old-0"),"bounded fence");
+ assert(!result.current_customer_facts.some(f=>f.key==="quantity"&&f.value===9),"forgotten raw source re-promoted");
+});

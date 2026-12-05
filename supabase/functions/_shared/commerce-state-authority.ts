@@ -3,7 +3,7 @@ import { matchesReferenceLabel } from "./industry-agent-registry.ts";
 import { sourceOwnedSubjectLabels } from "./commerce-subject-resolution.ts";
 import { classifyHandoffIntent, splitHandoffClauses } from "./handoff-intent.ts";
 import type { CommerceSemanticDemand, CommerceSemanticFrame } from "./commerce-semantic-frame.ts";
-import type { ConversationCommerceState } from "./commerce-state-contract.ts";
+import { literalCommerceNumberTokens, type ConversationCommerceState } from "./commerce-state-contract.ts";
 
 /** A superseded numeric requirement is not an item cancellation. Only this
  * mutation projection changes; durable visitor text keeps the entire correction. */
@@ -1421,6 +1421,255 @@ export function countObservationQueryMatches(text:string,subject:string,unit:str
 
 /** Source-covered customer declarations. Routing proposal only; existing raw
  * quantity binding, scoped persistence and readback still own acknowledgement. */
+
+/** Scoped F4 engineering draft: generic pure customer ADD with literal background.
+ * Typed/specialized and mixed-demand frames retain their distinct proof paths
+ * and require the remaining complete-chain audit before candidate acceptance. */
+export function isF4AddBackgroundFrame(f:CommerceSemanticFrame|null|undefined):boolean {
+  return !!f&&f.operation==="ADD_ITEM"&&["customer_requirement","mixed_customer_and_merchant_facts"].includes(f.intent)&&
+    !!f.customer_facts?.length&&
+    f.customer_facts.every(x=>!["paired_site_observation","scoped_area_observations"].includes(x.key))&&
+    !!f.entities.length&&f.entities.every(x=>!Object.keys(x.attributes).length&&!Object.keys(x.constraints).length)&&
+    !!f.demands?.length;
+}
+export function isF4PureAddBackgroundFrame(f:CommerceSemanticFrame|null|undefined):boolean {
+  return isF4AddBackgroundFrame(f)&&!!f&&f.intent==="customer_requirement"&&
+    f.demands!.every(d=>["general","unknown"].includes(d.source_type)&&!d.requested_facts.length);
+}
+
+
+
+export type F4FactSpan={start:number;end:number};
+export function f4ExactMixedDemandPartition(source:string,demands:ReadonlyArray<{quote:string;merchant:boolean}>):{text:string;customer:number[];merchant:number[]}|null{
+ if(typeof source!=="string"||!source.trim()||source.length>1600||!Array.isArray(demands)||demands.length<2||demands.length>16)return null;
+ const spans:Array<F4FactSpan&{index:number;merchant:boolean}>=[];
+ for(let i=0;i<demands.length;i++){
+  const d=demands[i],q=d.quote;
+  if(typeof q!=="string"||!q||q.trim()!==q||typeof d.merchant!=="boolean")return null;
+  const start=source.indexOf(q),end=start+q.length;
+  if(start<0||source.indexOf(q,start+1)>=0||/^[a-z0-9]/iu.test(q)&&/[a-z0-9]$/iu.test(source.slice(0,start))||/[a-z0-9]$/iu.test(q)&&/^[a-z0-9]/iu.test(source.slice(end)))return null;
+  spans.push({start,end,index:i,merchant:d.merchant});
+ }
+ spans.sort((a,b)=>a.start-b.start);
+ if(!spans.some(s=>s.merchant)||!spans.some(s=>!s.merchant))return null;
+ const chars=source.split("");
+ let cursor=0,previousMerchant=false;
+ const gap=(start:number,end:number,afterMerchant:boolean)=>{
+  let raw=source.slice(start,end);
+  if(afterMerchant){
+   // The terminal question mark belongs to the preceding merchant demand.
+   const leading=raw.match(/^\s*[?？]+/u);
+   if(leading){for(let i=start;i<start+leading[0].length;i++)chars[i]=" ";raw=raw.slice(leading[0].length)}
+  }
+  const t=raw.replace(/[\s,，;；.。!！、:：]+/gu," ").trim();
+  return !t||/^(?:and|also|and also|同埋|以及|並且|并且|而且)$/iu.test(t);
+ };
+ for(const s of spans){
+  if(s.start<cursor||!gap(cursor,s.start,previousMerchant))return null;
+  if(s.merchant)for(let i=s.start;i<s.end;i++)chars[i]=" ";
+  cursor=s.end;previousMerchant=s.merchant;
+ }
+ if(!gap(cursor,source.length,previousMerchant))return null;
+ const text=chars.join(""),customer=spans.filter(s=>!s.merchant).map(s=>s.index),merchant=spans.filter(s=>s.merchant).map(s=>s.index);
+ if(text.length!==source.length||customer.some(i=>{const s=spans.find(s=>s.index===i)!;return text.slice(s.start,s.end)!==demands[i].quote}))return null;
+ return {text,customer,merchant};
+}
+
+/** Existing exact literal number parser is the authority for numeric values.
+ * Surface matches are normalized positions; the caller must independently
+ * map every accepted span to a unique raw original interval. */
+function f4StructuredJoin(source:string,choices:F4FactSpan[][],ordered:boolean):F4FactSpan[]{
+ if(!choices.length||choices.length>8||choices.some(c=>!c.length||c.length>32))return [];
+ let attempts=0,failed=false;
+ const result:F4FactSpan[]=[],used=new Set<number>();
+ const visit=(first:number,last:number):void=>{
+  if(failed||++attempts>4096){failed=true;return}
+  if(used.size===choices.length){
+   if(!result.some(s=>s.start===first&&s.end===last))result.push({start:first,end:last});
+   if(result.length>32)failed=true;
+   return;
+  }
+  for(let i=0;i<choices.length;i++){
+   if(used.has(i)||ordered&&i!==used.size)continue;
+   for(const s of choices[i]){
+    if(s.end<=s.start||s.start<0||s.end>source.length)continue;
+    if(last>=0&&(s.start<=last||!/^(?:\s*[,，;；、]\s*|\s+(?:and|also)\s+|\s*(?:同埋|以及|並且|并且|而且)\s*)$/iu.test(source.slice(last,s.start))))continue;
+    used.add(i);visit(first<0?s.start:first,s.end);used.delete(i);
+   }
+  }
+ };
+ visit(-1,-1);return failed?[]:result;
+}
+function f4LabelledFieldSpans(source:string,key:string,children:F4FactSpan[]):F4FactSpan[]{
+ if(typeof key!=="string"||!/^[a-z][a-z0-9_-]{0,79}$/iu.test(key)||["__proto__","prototype","constructor"].includes(key))return [];
+ const labels=[...new Set([key,key.replace(/[_-]+/gu," ")])].map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"));
+ const re=new RegExp("(?:^|[^\\p{L}\\p{N}_])("+labels.join("|")+")(?:(?:\\s*[:=]\\s*)|(?:\\s+(?:is|are)\\s+)|\\s+)$","iu"),out:F4FactSpan[]=[];
+ for(const child of children){
+  if(child.start<0||child.end<=child.start||child.end>source.length)continue;
+  const m=source.slice(0,child.start).match(re);
+  if(m){const start=m.index!+m[0].indexOf(m[1]);if(!out.some(s=>s.start===start&&s.end===child.end))out.push({start,end:child.end})}
+ }
+ return out;
+}
+
+export function f4FactSurfaceSpans(source:string,value:unknown,depth=0):F4FactSpan[]{
+ if(depth>3||source.length>1600)return [];
+ const norm=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ").trim();
+ const spans:F4FactSpan[]=[];
+ const add=(start:number,end:number)=>{
+  if(start<0||end<=start||end>source.length)return;
+  if(!spans.some(s=>s.start===start&&s.end===end))spans.push({start,end});
+ };
+ const literal=(v:string)=>{
+  if(!v)return;
+  for(let i=source.indexOf(v);i>=0;i=source.indexOf(v,i+1)){
+   if(/^[a-z0-9]/iu.test(v)&&/[a-z0-9]$/iu.test(source.slice(0,i)))continue;
+   if(/[a-z0-9]$/iu.test(v)&&/^[a-z0-9]/iu.test(source.slice(i+v.length)))continue;
+   add(i,i+v.length);
+  }
+ };
+ if(typeof value==="string"){const v=norm(value);if(v.length>=2)literal(v);return spans}
+ if(typeof value==="number"){if(Number.isFinite(value))for(const t of literalCommerceNumberTokens(source))if(t.value===value)add(t.start,t.end);return spans}
+ if(typeof value==="boolean"||value===null){literal(String(value));return spans}
+ if(!value||typeof value!=="object")return [];
+ const obj=value as Record<string,unknown>;
+ if(!Array.isArray(value)&&Object.keys(obj).length===2&&typeof obj.amount==="number"&&Number.isFinite(obj.amount)&&typeof obj.unit==="string"){
+  const unit=norm(obj.unit);
+  if(!unit||unit.length>64)return [];
+  for(const t of literalCommerceNumberTokens(source)){
+   if(t.value!==obj.amount)continue;
+   // A currency symbol is written before the amount; a unit is written after.
+   // Exact unit boundary: never match m within mm, or a compound continuation.
+   if(/^[\$€£¥]$/u.test(unit)){
+    const pre=source.slice(0,t.start),m=pre.match(/[\$€£¥]\s*$/u);
+    if(m&&m[0].trim()===unit)add(t.start-m[0].length,t.end);
+    continue;
+   }
+   const start=t.end+(source.slice(t.end).match(/^\s*/u)?.[0].length??0);
+   const end=start+unit.length,written=source.slice(start,end),next=source.slice(end);
+   if(written.toLowerCase()!==unit.toLowerCase()||/^\p{M}/u.test(next)||
+      /^(?:\/|-|'|\^)(?=\s*[\p{L}\p{N}\p{M}_])/u.test(next)||
+      /[a-z0-9_]$/iu.test(unit)&&/^[\p{L}\p{M}\p{N}_]/u.test(next)&&!/^\p{Script=Han}/u.test(next))continue;
+   add(t.start,end);
+  }
+  return spans;
+ }
+ // Complete labelled fields or exact ordered list, never scattered values.
+ const json=JSON.stringify(value);
+ if(json&&json.length<=600)literal(norm(json));
+ const choices=Array.isArray(value)
+   ?value.map(child=>f4FactSurfaceSpans(source,child,depth+1))
+   :Object.entries(obj).map(([key,child])=>f4LabelledFieldSpans(source,key,
+      f4FactSurfaceSpans(source,child,depth+1)));
+ for(const span of f4StructuredJoin(source,choices,Array.isArray(value)))add(span.start,span.end);
+ return spans;
+}
+
+export function f4UniqueSpanAllocation(options:F4FactSpan[][]):F4FactSpan[]|null{
+ if(!options.length||options.length>16||options.some(a=>!a.length||a.length>32))return null;
+ let solutions=0,attempts=0,chosen:F4FactSpan[]=[],result:F4FactSpan[]|null=null;
+ const visit=(i:number):void=>{
+  if(solutions>1||++attempts>4096)return;
+  if(i===options.length){solutions++;result=chosen.slice();return}
+  for(const span of options[i]){
+   if(chosen.some(s=>s.start<span.end&&span.start<s.end))continue;
+   chosen.push(span);visit(i+1);chosen.pop();
+  }
+ };
+ visit(0);return solutions===1&&attempts<=4096?result:null;
+}
+export function f4ProtectedClauseSlices(source:string,protectedSpans:F4FactSpan[],entitySpans:F4FactSpan[],factSpans:F4FactSpan[]):Array<F4FactSpan&{text:string}>{
+ const overlaps=(a:F4FactSpan,b:F4FactSpan)=>a.start<b.end&&b.start<a.end;
+ const split=(start:number,end:number,rx:RegExp)=>{
+  const result=[];let cursor=start;
+  for(const m of source.slice(start,end).matchAll(rx)){
+   const at=start+m.index!,stop=at+m[0].length;
+   if(protectedSpans.some(s=>overlaps(s,{start:at,end:stop})))continue;
+   const text=source.slice(cursor,at).trim();
+   if(text){const offset=source.indexOf(text,cursor);result.push({start:offset,end:offset+text.length,text})}
+   cursor=stop;
+  }
+  const text=source.slice(cursor,end).trim();if(text){const offset=source.indexOf(text,cursor);result.push({start:offset,end:offset+text.length,text})}
+  return result;
+ };
+ const pieces=split(0,source.length,/[。；;，,!?！？]|\.(?=\s|$)/gu),out=[];
+ for(const part of pieces){
+  const hasEntity=entitySpans.some(s=>overlaps(s,part)),hasFact=factSpans.some(s=>overlaps(s,part));
+  if(hasEntity&&hasFact){
+   out.push(...split(part.start,part.end,/\s+(?:and|also)\s+|同埋|以及|並且|并且|而且/giu));
+  }else out.push(part);
+ }
+ return out;
+}
+
+export function classifyF4ContextRelation(input: {skeleton:string;slots:Array<{key:string;value:string;numeric:boolean;labelOnly?:boolean}>}): "PROVEN"|"UNPROVEN_SAFE"|"UNSAFE" {
+  const skeleton=input.skeleton.normalize("NFKC").trim().toLowerCase(), slots=input.slots;
+  if(!skeleton||!slots.length||slots.length>16||skeleton.length>1600)return "UNSAFE";
+  const markers=[...skeleton.matchAll(/@([0-9]+)@/gu)].map(m=>Number(m[1]));
+  if(markers.length!==slots.length||new Set(markers).size!==slots.length||markers.some(i=>!Number.isSafeInteger(i)||i<0||i>=slots.length))return "UNSAFE";
+  const parts=skeleton.split(/\s+and\s+|\s+also\s+|同埋|以及|並且|并且|而且/iu).map(s=>s.trim().replace(/^[,，;；.。!！\s]+|[,，;；.。!！\s]+$/gu,""));
+  if(!parts.length||parts.some(p=>!p))return "UNSAFE";
+  let partial=false;
+  for(const part of parts){
+    const ids=[...part.matchAll(/@([0-9]+)@/gu)].map(m=>Number(m[1]));
+    if(!ids.length)return "UNSAFE";
+    const facts=ids.map(i=>slots[i]),shape=part.replace(/@[0-9]+@/gu,"@").replace(/\s+/gu," ").trim();
+    const label=facts.length===1?facts[0].key.toLowerCase().replace(/[_-]+/gu," "):"";
+    if(facts.length===1&&(shape===label+": @"||shape===label+":@"||shape===label+" is @"||shape===label+" are @"||shape===facts[0].key.toLowerCase()+": @"||shape===facts[0].key.toLowerCase()+":@"))continue;
+    if(facts.some(f=>f.labelOnly))return "UNSAFE";
+    if(/^@(?:[\s,;:、]+@)*$/u.test(shape)&&facts.every(f=>!f.numeric))continue;
+    const temporal=facts.every(f=>/(?:day|date|time|visit|arrival|pickup|appointment|schedule|日期|時間|时间|到訪|到访)/iu.test(f.key));
+    const budget=facts.length===1&&/(?:budget|spending_limit|預算|预算)/iu.test(facts[0].key);
+    if(facts.length===1&&/^(?:(?:my|our)\s+)?budget(?:\s+(?:is|of|totals?))?\s*@(?:\s+in total)?$/iu.test(shape)){if(!budget)partial=true;continue}
+    if(facts.length===1&&/^(?:(?:我|我哋|我地|我們|我们)(?:嘅|的)?)?(?:總預算|总预算|預算|预算)\s*(?:係|是|為|为|總共|总共|合共|共計|共计|大約|大约|約|约)?\s*@$/u.test(shape)){if(!budget)partial=true;continue}
+    if(/^(?:i|we)(?:['’]ll|\s+will|\s+plan to|\s+intend to)\s+(?:come(?: by)?|visit|arrive|stop by)\s+@(?:\s+(?:at|around|on)\s+@)*$/iu.test(shape)){if(!temporal)partial=true;continue}
+    if(/^(?:(?:我哋|我地|我們|我们|我)\s*)?(?:(?:打算|預計|预计)\s*)?@(?:\s*@)*\s*(?:會嚟|会来|嚟|來|来|到訪|到访|到|前來|前来|嚟攞|來拿|来拿|來取|来取|會到|会到)$/u.test(shape)){if(!temporal)partial=true;continue}
+    const existential=shape.match(/^there (?:is|are) @ ([a-z][a-z-]{1,30}) (?:at home|in (?:my|our) home)$/iu);
+    if(existential&&facts.length===1&&facts[0].numeric){
+      const noun=existential[1].toLowerCase().replace(/s$/u,""),words=facts[0].key.toLowerCase().split(/[_-]+/u);
+      if(words.some(w=>w.replace(/s$/u,"")===noun)&&words.some(w=>/^(?:count|number|size)$/u.test(w)))continue;
+      partial=true;continue;
+    }
+    // A population count has its own subject and exact integer span. A shared
+    // customer group is not another requested entity or a source of item quantity.
+    const groupCount=shape.match(/^(my|our|the)\s+([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,2})\s+(?:has|have|consists of|comprises)\s+@\s+([a-z][a-z'-]*)$/iu);
+    if(groupCount&&facts.length===1&&facts[0].numeric&&/^[0-9]+(?:,[0-9]{3})*$/u.test(facts[0].value)&&Number.isSafeInteger(Number(facts[0].value.replace(/,/gu,"")))){
+      const singular=(s:string)=>s==="people"?"person":s.replace(/s$/u,"");
+      const noun=singular(groupCount[3]),subject=groupCount[2].split(/\s+/u).map(singular);
+      const words=facts[0].key.toLowerCase().split(/[_-]+/u).map(singular);
+      const people=/^(?:person|member|participant|attendee|trainee|student|staff|employee|volunteer|guest)$/u.test(noun);
+      const group=/^(?:team|crew|group|party)$/u.test(subject[subject.length-1]);
+      const count=words.some(w=>/^(?:count|number|size)$/u.test(w));
+      const keyGroup=group&&words.some(w=>/^(?:team|crew|group|party)$/u.test(w));
+      const keyPopulation=words.includes(noun);
+      if(people&&(group||groupCount[1]!=="the")){
+        if(count&&(keyPopulation||keyGroup))continue;
+        // The relation is customer context, but the proposed fact key is not
+        // independently supported. Acknowledge only the proved requirement.
+        partial=true;continue;
+      }
+    }
+    const purposeShape=/^(?:(?:my|our)\s+[a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,2}\s+(?:is|are)\s+)?for\s+(?:(?:a|an|the)\s+)?@$/iu.test(shape)||
+      /^(?:(?:我哋|我地|我們|我们|我)\s*)?(?:係|是)?\s*(?:為咗|為了|为了|用嚟|用來|用来|用作)\s*@$/u.test(shape);
+    if(purposeShape&&facts.length===1&&!facts[0].numeric){
+      if(/(?:^|[_-])(?:purpose|context|occasion|intended_use|use_case)(?:$|[_-])/iu.test(facts[0].key))continue;
+      partial=true;continue;
+    }
+    // Current customer-owned usage is a bounded contextual relation, not an
+    // action request. An unfamiliar relation/key combination is non-persisted.
+    const ownedUsage=/^(?:我哋|我地|我們|我们|我)(?:嘅|的)?(?:[\p{Script=Han}]{1,8})?\s*(?:而家|目前|現時|现时)?\s*(?:用緊|用紧|使用緊|使用紧|使用|用|習慣|习惯|偏好)\s*@$/u.test(shape);
+    const firstPerson=/^(?:i|we)\s+(?:am|are|have|use|prefer|live (?:in|at)|work (?:in|at))\s+@$/iu.test(shape);
+    const possessed=/^(?:my|our)\s+[a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,2}\s+(?:is|are|has|have|uses?|opens?|starts?|begins?|ends?)(?:\s+(?:on|at|in))?\s+@$/iu.test(shape);
+    const chinese=/^(?:我哋|我地|我們|我们|我)(?:屋企|家裡|家里|家中|住所)?\s*(?:用|使用|有|係|是|習慣|习惯|偏好)\s*@$/u.test(shape);
+    const durationRelation=/^(?:我哋|我地|我們|我们|我)(?:嘅|的)?(?:對|双|雙|件|個|个|部|台|本)?[\p{Script=Han}]{1,8}(?:著咗|着咗|穿了|用了|用咗|使用了)\s*@$/u.test(shape)&&facts.length===1&&/(?:年|個月|个月|月|日|天|星期|週|周)$/u.test(facts[0].value);
+    if(durationRelation){if(!/(?:age|duration|years?|months?|年期|時長|时长)/iu.test(facts[0].key))partial=true;continue}
+    if(facts.length===1&&(firstPerson||possessed||chinese)){if(facts[0].numeric)partial=true;continue}
+    if(ownedUsage&&facts.length===1){partial=true;continue}
+    return "UNSAFE";
+  }
+  return partial?"UNPROVEN_SAFE":"PROVEN";
+}
+
 const p2RequirementScope = (() => {
   type Demand = {source_quote:string; source_type:string; subject_refs:string[]; requested_facts:string[];
     constraints:Record<string,unknown>; customer_correction:boolean; explicit_negations:string[]; ambiguity:{is_ambiguous:boolean}};
@@ -1468,9 +1717,9 @@ const p2RequirementScope = (() => {
   }
   function sourceBoundDeclarationIntroducer(value:string):boolean {
     const q=norm(value).replace(/^[\s,，;；:：.!！、。]+|[\s,，;；:：.!！、。]+$/gu,'');
-    return /^(?:(?:please|kindly)[\s,，]+)?(?:(?:i|we)\s+(?:(?:also|just|really)\s+)*)?(?:need|want|require|request|record|note|add|would\s+like)(?:\s+to\s+(?:record|note|add))?$/iu.test(q) ||
+    return /^(?:(?:please|kindly)[\s,，]+)?(?:(?:i|we)\s+(?:(?:also|just|really)\s+)*)?(?:need|want|require|request|record|note(?:\s+down)?|add|would\s+like)(?:\s+to\s+(?:record|note(?:\s+down)?|add))?$/iu.test(q) ||
       /^(?:(?:please|kindly)[\s,，]+)?(?:i|we)(?:'d|’d)\s+like(?:\s+to\s+(?:record|note|add))?$/iu.test(q) ||
-      /^(?:(?:請|请|麻煩|麻烦)(?:幫我|帮我)?[\s,，]*)?(?:我哋|我地|我們|我们|本方|我)?(?:仲|還|还|亦|也)?(?:(?:想|希望)(?:要|需要|記低|記錄|记录|新增)?|需要|要|要求|記低|記錄|记录|新增)$/u.test(q);
+      /^(?:(?:(?:請|请|麻煩|麻烦)(?:幫我|帮我)?|幫我|帮我)[\s,，]*)?(?:我哋|我地|我們|我们|本方|我)?(?:仲|還|还|亦|也)?(?:(?:想|希望)(?:要|需要|記低|記錄|记录|新增)?|需要|要|要求|記低|記錄|记录|新增)$/u.test(q);
   }
   function sourceBoundPoliteLead(value:string):boolean {
     return /^(?:please|kindly|請|请|麻煩|麻烦)$/iu.test(norm(value));
@@ -1536,6 +1785,73 @@ const p2RequirementScope = (() => {
       .replace(/\b(?:and|also|plus)\b|同埋|以及|及|和/giu," ").replace(/[\s,;:.!、。]+/gu,"");
     return matched&&!residue;
   }
+
+  /** A bounded relation proof consumes only exact, already allocated fact
+   * spans. The caller also checks all turn-level entity/number/demand spans. */
+
+  /** The original mixed frame remains intact. Only a proved, exact disjoint
+   * customer projection enters the existing pure ADD writer. Raw indices
+   * are preserved; merchant quotes remain available for the separate KB path. */
+  function sourceBoundF4MixedProjection(question:string,f:CommerceSemanticFrame|null|undefined):
+    {text:string;frame:CommerceSemanticFrame;merchant_quotes:string[]}|null {
+    if(!f||!isF4AddBackgroundFrame(f)||f.intent!=="mixed_customer_and_merchant_facts"||
+      f.confidence<.72||f.ambiguity.is_ambiguous||f.additive||f.customer_correction||
+      f.explicit_negations.length||control.test(question)||
+      ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==="none"||v==="unknown"))return null;
+    const demands=f.demands??[];
+    for(const d of demands){
+      if(d.ambiguity.is_ambiguous||d.customer_correction||d.explicit_negations.length||
+        new Set(d.subject_refs).size!==d.subject_refs.length)return null;
+      if(["general","unknown"].includes(d.source_type)&&!d.requested_facts.length){if(Object.keys(d.constraints).length)return null;}
+      else if(!["product","policy"].includes(d.source_type)||!d.requested_facts.length||
+        (!read.test(norm(d.source_quote))&&!sourceBoundInformationSeeking(d.source_quote)))return null;
+    }
+    const partition=f4ExactMixedDemandPartition(question,demands.map(d=>({quote:d.source_quote,merchant:!(["general","unknown"].includes(d.source_type)&&!d.requested_facts.length)})));
+    if(!partition)return null;
+    const customer=partition.customer.map(i=>demands[i]),merchant=partition.merchant.map(i=>demands[i]);
+    const facts=new Set(merchant.flatMap(d=>d.requested_facts.map(v=>norm(v).toLowerCase())));
+    if(f.requested_facts.some(v=>!facts.has(norm(v).toLowerCase())))return null;
+    const refs=new Set(customer.flatMap(d=>d.subject_refs));
+    // No guessed ownership for merchant-only entities or cross-references.
+    if(f.entities.some(e=>!refs.has(e.entity_ref))||[...refs].some(ref=>f.entities.filter(e=>e.entity_ref===ref).length!==1))return null;
+    const frame:CommerceSemanticFrame={...f,intent:"customer_requirement",requested_facts:[],demands:customer};
+    if(!sourceBoundPureRequirementEnvelope(partition.text,frame,"f4"))return null;
+    return {text:partition.text,frame,merchant_quotes:merchant.map(d=>d.source_quote)};
+  }
+
+  function sourceBoundF4ContextClauseProof(question:string,clause:string,proposed:CommerceSemanticFrame,
+    assigned:ReadonlyArray<{index:number;start:number;end:number}>,priorLabels:readonly string[]):"PROVEN"|"UNPROVEN_SAFE"|"UNSAFE" {
+    const q=norm(clause),source=norm(question),at=source.indexOf(q);
+    if(!isF4PureAddBackgroundFrame(proposed)||!sourceBoundPureRequirementEnvelope(question,proposed,"f4")||
+      !q||q.includes("@")||at<0||source.indexOf(q,at+1)>=0||
+      read.test(q)||control.test(q)||sourceBoundInformationSeeking(q)||
+      proposed.demands!.filter(d=>norm(d.source_quote).includes(q)).length!==1||
+      [...proposed.entities.flatMap(e=>[e.name,e.entity_ref]),...priorLabels].some(label=>!!label&&literal(q,label)))return "UNSAFE";
+    // Do not allow an allocated literal to hide a second action, quoted/former
+    // value, contradiction, or explicit arithmetic request.
+    if(/\b(?:used to|formerly|previously|but now|instead|no longer|want|need|would like|request|order|buy|purchase|book|pay|refund|calculate|compute|add up)\b|原先|以前|之前|曾經|曾经|而家轉|而家改|現在改|现在改|改為|改为|順便|顺便|另外要|仲要|再要|計算|计算|計下|算下|加埋/iu.test(q))return "UNSAFE";
+    const ordered=[...assigned].sort((a,b)=>a.start-b.start),facts=proposed.customer_facts??[];
+    if(!ordered.length||new Set(ordered.map(x=>x.index)).size!==ordered.length)return "UNSAFE";
+    const slots:Array<{key:string;value:string;numeric:boolean;labelOnly?:boolean}>=[];let skeleton="",cursor=0;
+    for(const span of ordered){
+      const fact=facts[span.index];
+      if(!fact||span.start<cursor||span.end<=span.start||span.end>q.length||
+        !/^[a-z][a-z0-9_]{0,79}$/iu.test(fact.key)||["__proto__","prototype","constructor"].includes(fact.key))return "UNSAFE";
+      const value=q.slice(span.start,span.end);
+      const typed=!!fact.value&&typeof fact.value==="object"&&!Array.isArray(fact.value)&&
+        Object.keys(fact.value).length===2&&Object.hasOwn(fact.value,"amount")&&Object.hasOwn(fact.value,"unit");
+      const numeric=typeof fact.value==="number"||typed;
+      const labelOnly=typeof fact.value==="boolean"||fact.value===null||
+        (typeof fact.value==="object"&&!typed);
+      if(!f4FactSurfaceSpans(q,fact.value).some(s=>s.start===span.start&&s.end===span.end))return "UNSAFE";
+      skeleton+=q.slice(cursor,span.start)+"@"+slots.length+"@";
+      slots.push({key:fact.key,value,numeric,labelOnly});cursor=span.end;
+    }
+    skeleton+=q.slice(cursor);
+    if(literalCommerceNumberTokens(q).some(n=>!ordered.some(s=>n.start>=s.start&&n.end<=s.end)))return "UNSAFE";
+    return classifyF4ContextRelation({skeleton,slots});
+  }
+
   function sourceBoundCustomerRequirementScope(question:string,proposed:unknown):Scope {
     const fail=():Scope=>({quotes:[],allCustomer:false,mixed:false});
     const f=proposed as Frame|null;
@@ -1577,7 +1893,7 @@ const p2RequirementScope = (() => {
   /** Pure customer ADD declaration envelope. It only proves the source
    * speech/coverage boundary; the adapter and writer still prove every
    * subject, unit, count, revision and committed readback independently. */
-  function sourceBoundPureRequirementEnvelope(question:string,proposed:unknown):boolean {
+  function sourceBoundPureRequirementEnvelope(question:string,proposed:unknown,proofMode:"declaration"|"f4"|"numeric"="declaration"):boolean {
     const f=proposed as Frame|null;
     if(!f||f.operation!=='ADD_ITEM'||f.intent!=='customer_requirement'||
        !(f.confidence>=.72)||f.ambiguity?.is_ambiguous!==false||f.additive!==false||f.customer_correction!==false||
@@ -1588,7 +1904,7 @@ const p2RequirementScope = (() => {
     if(!source||source.length>1600||control.test(source))return false;
     const spans:{start:number;end:number}[]=[];
     for(const d of f.demands){
-      if(d.source_type!=='general'||d.requested_facts.length||Object.keys(d.constraints).length||
+      if((d.source_type!=='general'&&!(proofMode!=='declaration'&&d.source_type==='unknown'))||d.requested_facts.length||Object.keys(d.constraints).length||
          d.ambiguity?.is_ambiguous!==false||d.customer_correction||d.explicit_negations.length||
          new Set(d.subject_refs).size!==d.subject_refs.length)return false;
       const q=norm(d.source_quote),start=source.indexOf(q);
@@ -1616,7 +1932,7 @@ const p2RequirementScope = (() => {
       }
       at=span.end;
     }
-    if(separators(source.slice(at))||!declared)return false;
+    if(separators(source.slice(at))||(!declared&&proofMode!=="numeric"))return false;
     // A non-possessive recipient within the introductory customer action
     // is not by itself a merchant fact. Keep every other original read veto.
     // This scoped exception is additionally constrained by the runtime's
@@ -1646,9 +1962,9 @@ const p2RequirementScope = (() => {
     return !read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&
       (declaration(q)||/^(?:(?:i|we)\s+)?(?:plan|intend|expect|budget)\b|^(?:我哋|我地|我們|我们|我)?(?:打算|計劃|计划|預計|预计|預算|预算|總預算|总预算)/iu.test(q));
   }
-  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause};
+  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause,sourceBoundF4ContextClauseProof,sourceBoundF4MixedProjection};
 })();
-export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause}=p2RequirementScope;
+export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause,sourceBoundF4ContextClauseProof,sourceBoundF4MixedProjection}=p2RequirementScope;
 
 /** A quote may omit only the existing polite lead and punctuation. This is
  * shared by relative-delta admission, unit inheritance and committed reply;
