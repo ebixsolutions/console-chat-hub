@@ -301,3 +301,95 @@ test('P2c repair ownership independent policy uses shared current subject only',
  assert(/cancellation.policy/i.test(JSON.stringify(requests[0].body)));
  assert(!repairAcknowledged(f));assert.equal(f.tables.conversation_commerce_state[0].state.entities[0].quantity,8);
 });
+
+/* Generic engineering regressions for the ownership/commit boundary.
+ * All fixtures here are original synthetic data; no sealed inputs are read. */
+for(const [i,row] of [
+ repairRow('We require 9 visits of juniper tuning.',[['juniper tuning',9,'visits']],['9 visits of juniper tuning']),
+ repairRow('我需要琉璃裝裱七次；另外琥珀雕刻六次。',[['琉璃裝裱',7,'次'],['琥珀雕刻',6,'次']],['我需要琉璃裝裱七次','另外琥珀雕刻六次'],'yue-HK'),
+ repairRow('I would like 3 rentals of copper easels; 5 rentals of marble stands.',[['copper easels',3,'rentals'],['marble stands',5,'rentals']],['3 rentals of copper easels','5 rentals of marble stands']),
+].entries())test('P2c repair declaration envelope '+i,async()=>{
+ const f=repairFixture(row.text,row.frame);
+ repairWire.assertCanonical(repairCanonical(f,row.text,row.frame),row.frame);
+ const result=await f.run();repairAssertAck(f,result,row);
+ assert.equal(f.tables.conversation_commerce_state[0].state.entities.length,row.items.length);
+});
+test('P2c repair literal background cannot supply a missing quantity',async()=>{
+ const a='We need ashwood mounting',b='For a travelling display';
+ const row=ownershipRepairRow([[a,[0]],[b,[0]]],[['ashwood mounting',null,null]],[{key:'display_context',value:'travelling display'}]);
+ const f=repairFixture(row.text,row.frame),result=await f.run();repairAssertAck(f,result,row);
+ assert.equal(f.tables.conversation_commerce_state[0].state.entities[0].quantity,null);
+ assert(!f.tables.conversation_commerce_state[0].state.entities[0].quantity_evidence);
+ assert(f.tables.conversation_memory_state[0].memory.current_customer_facts.some(x=>x.key==='display_context'&&x.value==='travelling display'));
+});
+for(const [i,text] of ['We require 9 visits of juniper tuning; what is your availability?',
+ 'We require 9 visits of juniper tuning; describe the service procedure.',
+ 'We need to know the price of juniper tuning.',
+ 'We require 9 visits of juniper tuning; I want a human agent now.'].entries())test('P2c repair envelope preserves independent controls '+i,async()=>{
+ const row=repairRow(text,[['juniper tuning',9,'visits']]),f=repairFixture(text,row.frame,i===3?{handoffSetsHumanControl:true}:{});
+ const result=await f.run();assert(!repairAcknowledged(f));
+ if(i===3)assert.equal(f.tables.conversations[0].status,'human_control');
+ else assert(f.requests.some(r=>r.url.includes('/rag/context-search'))||result.body?.no_answer===true);
+});
+test('P2c repair relative correction preserves source ownership after CAS',async()=>{
+ const row=repairRow('We need 9 visits of juniper tuning.',[['juniper tuning',9,'visits']]);
+ const first=repairFixture(row.text,row.frame,{source:uuid(987001)});repairAssertAck(first,await first.run(),row);
+ const before=structuredClone(first.tables.conversation_commerce_state[0]),e=before.state.entities[0];
+ const text='Reduce juniper tuning，-2 visits.';
+ const frame=repairWire.reading(text,{operation:'SET_QUANTITY',intent:'customer_lifecycle',entities:[repairWire.entity(e.entity_id,'juniper tuning',-2,'visits')],referents:[repairWire.persistent(e.entity_id)],correction:true,relative:true,sourceType:'general'});
+ const second=repairFixture(text,frame,{source:uuid(987002),previous:first.tables,history:first.tables.messages.slice().reverse()});
+ const result=await second.run();assert.equal(result.status,200);
+ assert.equal(second.requests.filter(r=>r.url.includes('/rag/context-search')).length,0);
+ assert.equal(second.commits.length,1);assert.equal(result.body.no_answer,false);
+ const after=second.tables.conversation_commerce_state[0],target=after.state.entities.find(x=>x.entity_id===e.entity_id);
+ assert.equal(after.revision,before.revision+1);assert.equal(target.quantity,7);
+ assert.equal(target.quantity_evidence.kind,'derived');assert.equal(target.quantity_evidence.source_message_id,after.source_message_id);
+ assert.equal(second.tables.conversation_memory_state[0].commerce_state_revision,after.revision);
+ assert(second.commits[0].content.includes('7 visits'));assert(!second.commits[0].content.includes(repairSentinel));
+});
+
+test('P2c repair source ownership cannot attest a model-only context',()=>{
+ const row=ownershipRepairRow([['We need ashwood mounting',[0]],['Our purpose is a touring exhibit',[0]]],[['ashwood mounting',null,null]],[{key:'purpose',value:'invented context'}]);
+ const f=repairFixture(row.text,row.frame);
+ const runtime=f.load(path.join(root,'supabase/functions/_shared/commerce-state-runtime-base.ts'));
+ const proof=runtime.sourceBoundRequirementAddition({company_id:uuid(987003),conversation_id:ticket,source_message_id:uuid(987004),text:row.text,language:'en',semantic_frame:repairCanonical(f,row.text,row.frame)},null,0);
+ assert(!(proof&&proof.source_ownership_verified===true));
+});
+test('P2c repair pure relative source envelope rejects an independent read',()=>{
+ const f=repairFixture('We need juniper tuning.',repairRow('We need juniper tuning.',[['juniper tuning',null,null]]).frame);
+ const a=f.load(path.join(root,'supabase/functions/_shared/commerce-state-authority.ts'));
+ assert.equal(a.sourceBoundPureRelativeEnvelope('Reduce juniper tuning by -2 visits; what is the cost?'),false);
+ assert.equal(a.sourceBoundPureRelativeEnvelope('Reduce juniper tuning by -2 visits; describe your policy.'),false);
+});
+
+
+// Independent engineering regressions, no exposed dataset access.
+for(const [text,quote,name,quantity,unit,language] of [
+  ['Please, we want 5 sets of Elm drawing boards.','5 sets of Elm drawing boards.','Elm drawing boards',5,'sets','en'],
+  ['Kindly note 7 rolls of Fern craft ribbon.','7 rolls of Fern craft ribbon.','Fern craft ribbon',7,'rolls','en'],
+  ['我想要青嶼陶藝3節。','青嶼陶藝3節。','青嶼陶藝',3,'節','yue-HK'],
+])test('P2c repair compositional declaration introducer '+name,async()=>{
+  const row=repairRow(text,[[name,quantity,unit]],[quote],language);
+  const f=repairFixture(text,row.frame);
+  const api=f.load(path.join(root,'supabase/functions/_shared/commerce-state-runtime-base.ts'));
+  const canonical=repairCanonical(f,text,row.frame);
+  const proposal=api.sourceBoundRequirementAddition({company_id:uuid(701),conversation_id:ticket,source_message_id:uuid(702),text,language:language==='en'?'en':'zh-TW',semantic_frame:canonical},null,0);
+  assert.equal(proposal?.kind,'handled');
+  const result=await f.run();repairAssertAck(f,result,row);
+});
+for(const [text,name,quantity,unit,language] of [
+  ['I would like to know whether 5 sets of Elm drawing boards include clips','Elm drawing boards',5,'sets','en'],
+  ['我想知青嶼陶藝3節包唔包材料','青嶼陶藝',3,'節','yue-HK'],
+  ['Fern craft ribbon 7 rolls 可唔可以改色','Fern craft ribbon',7,'rolls','yue-en'],
+])test('P2c repair shared source-level question veto '+name,async()=>{
+  const row=repairRow(text,[[name,quantity,unit]],undefined,language);
+  const f=repairFixture(text,row.frame),canonical=repairCanonical(f,text,row.frame);
+  const authority=f.load(path.join(root,'supabase/functions/_shared/commerce-state-authority.ts'));
+  const api=f.load(path.join(root,'supabase/functions/_shared/commerce-state-runtime-base.ts'));
+  assert.equal(authority.sourceBoundInformationSeeking(text),true);
+  assert.equal(authority.sourceBoundCustomerRequirementScope(text,canonical).allCustomer,false);
+  assert.equal(api.sourceBoundRequirementAddition({company_id:uuid(701),conversation_id:ticket,source_message_id:uuid(702),text,language:language==='en'?'en':'zh-TW',semantic_frame:canonical},null,0),null);
+  const result=await f.run();assert.equal(result.status,200);
+  assert(!repairAcknowledged(f));assert.equal(f.requests.filter(r=>r.url.includes('/rag/context-search')).length,1);
+  assert.equal(f.commits.length,1);
+});

@@ -1735,14 +1735,14 @@
   },
   "authorized_task3c_d4_no_industry_sha256": {
     "supabase/functions/_shared/conversation-long-memory.test.ts": "5c09c4f0aa601066efeba7ca6667a3d9606856388d4c7671c02c2f806c7a0cf3",
-    "supabase/functions/_shared/commerce-state-authority.ts": "b5aad9a617aadc07639d0ea11005c4155b7d3a46b2144063597c08b4a5deea8a",
-    "supabase/functions/_shared/commerce-state-runtime-base.ts": "02cd1a46ed00fa4428cee036d855b5c59b57e791a952bc2b2e54f079f46d9858",
+    "supabase/functions/_shared/commerce-state-authority.ts": "711bf519955e2e746bf627fd214c2422d4730b11f2db75db84decab68d7ae673",
+    "supabase/functions/_shared/commerce-state-runtime-base.ts": "a7982206061111f0b34376a9ec3014d4b81e9d2633cfc29c6e1aa099650c55d8",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
     "supabase/functions/_shared/commerce-semantic-adapter.ts": "b741532897f5138a95474b5cb11d252fc29502f5ea9273b55b2b156a37d5de78",
     "supabase/functions/_shared/commerce-subject-resolution.ts": "4df2883890cb1ea73dd0b97529b283f1ebefd5ed8b4698e74d6bdf224ff8aa67",
     "supabase/functions/_shared/conversation-recall.ts": "d832c256dbaf4b20f5b4edb4dda5f81e1666186b4fa49e18e0c5fca95361e6fc",
-    "supabase/functions/generate-reply/index.ts": "97910eff2e5621f3947ec17cc39ee00a37dfc9cf68d36763efcac9d857e949b8",
+    "supabase/functions/generate-reply/index.ts": "18a7ada11e6bc8c40118fac2cdcd972bc7a716d1cb5f286ce47d647f7f65aaa4",
     "supabase/functions/_shared/conversation-service-planner.ts": "bc930c8e90824f2cb75fb7a9b6883f2aede57b18cf5d5906aa828e83baec6c51",
     "tests/task1-director/quantity-source-scope.test.mjs": "600e817e687554f8fb60716026784c07b7284ec265ffec6b39e646d0eee27102",
     "supabase/functions/_shared/conversation-recall.test.ts": "6846692a07deb8e0ea541f08bd6b58a939e043720ce36169cfcf4d9098d3e1c0",
@@ -1813,7 +1813,7 @@
     "tests/task1-director/phase1-full-journey-twins.test.ts": "298374a229b0b1bf147b57c6cdf02b278f714a4bb5ef1b98d16108510d63e9d2",
     "tests/task1-director/phase1-lifecycle-storage-twins.test.ts": "b08506ed1ad75bc2b154579f84cb5e287969ec052a79fd192bade4fbecfd714d",
     "tests/task1-director/phase1-recap-clause-twins.test.ts": "6bb318ac6553f192b6c4547b50184a45f82b2cb546927ad9fbd16b075ea17762",
-    ".github/scripts/c3_named_legacy_checker.mjs": "555182f9ffb5d3f8887645310c49fb737a36993e5c558faaf481a3f6981a66b2",
+    ".github/scripts/c3_named_legacy_checker.mjs": "8d8de4784e020a5cd4b0604bbd8143bde0a50452c5a272e007e6cefa27344c42",
     ".github/scripts/c3_named_legacy_policy.json": "ac4aefddc487b0fc5f5ed2377c5e704b6350c2fc086dc634cc9305925f27cf4f",
     ".github/scripts/c3_director_generic_core_final_gate.mjs": "95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",
     "supabase/functions/_shared/handoff-intent.ts": "4267097cbead511b696cc926110e4b209cade387334a099b6bf4471903e15f7f",
@@ -1915,6 +1915,6 @@
     "tests/task3c/reading-first-standing-validation.json": "8fd20ff7e2f127f3a3988497ec7925fa759f6794264859a37ee283bb2a327623",
     "scripts/run-p2c-repair.mjs": "e9a39b829875ae72e71fa4baf27e99ecf134410483f4637e9a0a3735f564186c",
     "tests/emergency-p0/p2c-repair-wire.mjs": "37e1ca5aa5c61ee63560c902de62221df6f8b7fe52fa5543dca45c16554b8cba",
-    "tests/emergency-p0/p2c-repair.cases.mjs": "866006125cbfa1c8c168f10a1ad97be3f2f6ae8079765894d22689100817cdd9"
+    "tests/emergency-p0/p2c-repair.cases.mjs": "6a07e457ed7c6035d555c55bd2b96abd678afa0e04d7814def52b7e26937f59b"
   }
 }

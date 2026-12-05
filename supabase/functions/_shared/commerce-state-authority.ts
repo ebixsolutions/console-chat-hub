@@ -1450,6 +1450,22 @@ const p2RequirementScope = (() => {
   // existing merchant-fact, human-control and transaction guards independently.
   const read=/[?？]|\b(?:what|which|where|when|who|why|how|whether|can you|could you|would you|can i|could i|may i|do you|does it|is it|are there|are they|is there|will you|will it|tell me|show me|explain|describe|compare|recommend|check|look up|find out|verify|confirm|your|merchant|send me|give me|need you to|want you to|information|instructions|details|price|pricing|cost|stock|inventory|availability|available|warranty|policy|specifications?|opening hours|delivery time|shipping time)\b|幾錢|几钱|幾多|几多|多少|是否|係咪|系咪|有冇|有沒有|有没有|嗎|吗|甚麼|什么|邊個|哪个|如何|點樣|怎样|解釋|解释|介紹|介绍|告訴|告诉|話我知|話畀我知|查詢|查询|比較|比较|推薦|推荐|貴(?:公司|店|平台)|贵(?:公司|店|平台)|你(?:哋|們|们)(?:的|嘅)?|你(?:的|嘅)|售價|售价|價錢|价钱|庫存|库存|保養|保养|政策|規格|规格|現貨|现货/iu;
   const control=/\b(?:if|unless|maybe|perhaps|hypothetically|not|never|cancel|remove|defer|refund|checkout|place an order|book now|pay now|human agent|human support)\b|如果|假如|可能|唔要|不要|取消|暫緩|暂缓|退款|落單|下單|下单|付款|正式預約|正式预约|轉真人|转人工/iu;
+  // Shared source-level indirect-question veto: independent of a model's ADD label.
+  // Interrogative verb structures are language grammar, not merchant/product names.
+  function sourceBoundInformationSeeking(question:string):boolean {
+    const q=norm(question);
+    return /\b(?:want|need|would like|wish|hope|trying)\s+to\s+(?:(?:really|just|first|also)\s+)*(?:know|learn|ask|find out|verify|confirm|understand)\b|\b(?:i|we)\s+(?:wonder|are wondering|am wondering)\b/iu.test(q) ||
+      /(?:想|要|希望|需要|打算|欲)(?:要|先|再|進一步|进一步)*\s*(?:知道|了解|詢問|询问|請問|请问|問|问|知(?!識|识))|(?:要|希望)(?:先|再)?(?:知道|了解|詢問|询问)|詢問|询问|請問|请问|([\p{Script=Han}]{1,3})(?:唔|不|沒|没)\1/u.test(q);
+  }
+  function sourceBoundDeclarationIntroducer(value:string):boolean {
+    const q=norm(value).replace(/^[\s,，;；:：.!！、。]+|[\s,，;；:：.!！、。]+$/gu,'');
+    return /^(?:(?:please|kindly)[\s,，]+)?(?:(?:i|we)\s+(?:(?:also|just|really)\s+)*)?(?:need|want|require|request|record|note|add|would\s+like)(?:\s+to\s+(?:record|note|add))?$/iu.test(q) ||
+      /^(?:(?:please|kindly)[\s,，]+)?(?:i|we)(?:'d|’d)\s+like(?:\s+to\s+(?:record|note|add))?$/iu.test(q) ||
+      /^(?:(?:請|请|麻煩|麻烦)(?:幫我|帮我)?[\s,，]*)?(?:我哋|我地|我們|我们|本方|我)?(?:仲|還|还|亦|也)?(?:(?:想|希望)(?:要|需要|記低|記錄|记录|新增)?|需要|要|要求|記低|記錄|记录|新增)$/u.test(q);
+  }
+  function sourceBoundPoliteLead(value:string):boolean {
+    return /^(?:please|kindly|請|请|麻煩|麻烦)$/iu.test(norm(value));
+  }
   const declarationCore=(q:string)=>/^(?:(?:please\s+)?(?:(?:i|we)\s+(?:also\s+)?)?(?:need|want|require|request|record|note|add|would like)\b|(?:i|we)(?:'d|’d) like\b|(?:i|we)\s+(?:have|prefer|am|are|use|work|live|plan)\b|(?:my|our)\s+|(?:我哋|我地|我們|我们|我|本方)?(?:仲|還|还|亦|也)?(?:想|需要|要|要求|有|用|希望|預計|预计|記低|记录|記錄|新增)|(?:請|请|麻煩|麻烦)(?:記低|記錄|记录|加|新增))/iu.test(q)||/^(?:(?:the|this|my|our)\s+)?[^;.!?]{1,100}\s+(?:has|have|is|are|contains|consists of|uses|holds)\s+\S/iu.test(q)||/^[^；。！？]{1,60}(?:共有|合共|合計|合计|有|係|是|為|为)\s*[^；。！？]+$/u.test(q);
   function declaration(q:string):boolean {
     if(declarationCore(q))return true;
@@ -1492,9 +1508,9 @@ const p2RequirementScope = (() => {
       const q=norm(d.source_quote);
       if(d.ambiguity?.is_ambiguous!==false||d.customer_correction||d.explicit_negations.length||new Set(d.subject_refs).size!==d.subject_refs.length)return fail();
       if(d.source_type==='product'||d.source_type==='policy'){
-        if(!d.requested_facts.length||!read.test(q))return fail();merchant++;continue;
+        if(!d.requested_facts.length||(!read.test(q)&&!sourceBoundInformationSeeking(q)))return fail();merchant++;continue;
       }
-      if(d.source_type!=='general'||d.requested_facts.length||Object.keys(d.constraints).length||read.test(q)||control.test(q))return fail();
+      if(d.source_type!=='general'||d.requested_facts.length||Object.keys(d.constraints).length||read.test(q)||sourceBoundInformationSeeking(q)||control.test(q))return fail();
       const es=d.subject_refs.map(ref=>f.entities.filter(e=>e.entity_ref===ref));
       if(es.some(e=>e.length!==1||e[0].confidence<.72||!literal(source,e[0].name)))return fail();
       const entityClause=es.length>0&&es.every(([e])=>literal(q,e.name)||e.quantity!==null&&literal(q,String(e.quantity))&&!!e.unit&&literal(q,e.unit));
@@ -1507,10 +1523,82 @@ const p2RequirementScope = (() => {
   }
   function sourceBoundRequirementBackgroundClause(question:string,clause:string,proposed:unknown,scope:Scope):boolean {
     const f=proposed as Frame|null,q=norm(clause),source=norm(question),at=source.indexOf(q);
-    return !!f&&!!q&&at>=0&&source.indexOf(q,at+1)<0&&!read.test(q)&&!control.test(q)&&declaration(q)&&
+    return !!f&&!!q&&at>=0&&source.indexOf(q,at+1)<0&&!read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&declaration(q)&&
       scope.quotes.filter(quote=>norm(quote).includes(q)).length===1&&!f.entities.some(e=>literal(q,e.name))&&
       (f.customer_facts??[]).some(fact=>factIn(q,fact));
   }
-  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause};
+  /** Pure customer ADD declaration envelope. It only proves the source
+   * speech/coverage boundary; the adapter and writer still prove every
+   * subject, unit, count, revision and committed readback independently. */
+  function sourceBoundPureRequirementEnvelope(question:string,proposed:unknown):boolean {
+    const f=proposed as Frame|null;
+    if(!f||f.operation!=='ADD_ITEM'||f.intent!=='customer_requirement'||
+       !(f.confidence>=.72)||f.ambiguity?.is_ambiguous!==false||f.additive!==false||f.customer_correction!==false||
+       !Array.isArray(f.explicit_negations)||f.explicit_negations.length||f.requested_facts.length||
+       ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==='none'||v==='unknown')||
+       !Array.isArray(f.entities)||!f.entities.length||!Array.isArray(f.demands)||!f.demands.length)return false;
+    const source=norm(question);
+    if(!source||source.length>1600||control.test(source))return false;
+    const spans:{start:number;end:number}[]=[];
+    for(const d of f.demands){
+      if(d.source_type!=='general'||d.requested_facts.length||Object.keys(d.constraints).length||
+         d.ambiguity?.is_ambiguous!==false||d.customer_correction||d.explicit_negations.length||
+         new Set(d.subject_refs).size!==d.subject_refs.length)return false;
+      const q=norm(d.source_quote),start=source.indexOf(q);
+      if(!q||start<0||source.indexOf(q,start+1)>=0)return false;
+      spans.push({start,end:start+q.length});
+    }
+    if(f.entities.some(e=>e.confidence<.72||!literal(source,e.name)))return false;
+    // A quote can omit a grammatical declaration introducer, never substantive
+    // content. Recognise complete, bounded speech-act framing, not a product
+    // name, feature list, or partial prefix of an unrepresented question.
+    // Only a fully recognized grammatical introducer can fill a quote gap.
+    let declared=declaration(source),at=0;
+    // The same bounded introducer grammar also applies when Reading quotes the whole turn.
+    for(let end=1;!declared&&end<=Math.min(source.length,100);end++){
+      if(/[a-z0-9]$/i.test(source.slice(0,end))&&/^[a-z0-9]/i.test(source.slice(end)))continue;
+      declared=sourceBoundDeclarationIntroducer(source.slice(0,end));
+    }
+    for(const span of spans.sort((a,b)=>a.start-b.start)){
+      if(span.start<at)return false;
+      const gap=source.slice(at,span.start);
+      if(separators(gap)&&!(at===0&&greeting(gap))){
+        const g=gap.replace(new RegExp(clauseConnector.source,'giu'),' ').replace(/^[\s,，;；:：.!！、。]+|[\s,，;；:：.!！、。]+$/gu,'');
+        if(!sourceBoundDeclarationIntroducer(g))return false;
+        declared=true;
+      }
+      at=span.end;
+    }
+    if(separators(source.slice(at))||!declared)return false;
+    // A non-possessive recipient within the introductory customer action
+    // is not by itself a merchant fact. Keep every other original read veto.
+    // This scoped exception is additionally constrained by the runtime's
+    // exact subject/token/grammar residual proof, never by the model alone.
+    const first=Math.min(...f.entities.map(e=>source.indexOf(norm(e.name))));
+    let readText=source;
+    if(first>0&&declaration(source.slice(0,first))){
+      const pre=source.slice(0,first);
+      readText=pre.replace(/你(?:哋|們|们)(?![的嘅])/gu,' ')+source.slice(first);
+    }
+    if(read.test(readText)||sourceBoundInformationSeeking(source))return false;
+    return true;
+  }
+  /** Existing speech-act vetoes also cover the entire relative correction;
+   * a full source quote is not itself permission to discard a merchant read. */
+  function sourceBoundPureRelativeEnvelope(question:string):boolean {
+    const q=norm(question);
+    return !!q&&q.length<=1600&&!read.test(q)&&!control.test(q)&&
+      /\b(?:reduce|decrease|increase|subtract|add|adjust|correct|change|update)\b|更正|修正|調整|调整|減|减|增加|加返|加回|改/iu.test(q)&&
+      !sourceBoundInformationSeeking(q);
+  }
+  /** A fact-bound background is not accepted merely because it contains a
+   * value. Require declaration syntax, or independently allocated context
+   * content with only grammatical framing left in the caller's residual. */
+  function sourceBoundPureContextDeclaration(clause:string):boolean {
+    const q=norm(clause);
+    return !read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&
+      (declaration(q)||/^(?:(?:i|we)\s+)?(?:plan|intend|expect|budget)\b|^(?:我哋|我地|我們|我们|我)?(?:打算|計劃|计划|預計|预计|預算|预算|總預算|总预算)/iu.test(q));
+  }
+  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead};
 })();
-export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause}=p2RequirementScope;
+export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead}=p2RequirementScope;

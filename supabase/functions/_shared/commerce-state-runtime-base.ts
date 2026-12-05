@@ -50,7 +50,9 @@ import {
   withoutExcludedLookups,
   customerBusinessText,
   acceptsInitialAdviceGoalReading,
-  sourceBoundCustomerRequirementScope, sourceBoundRequirementBackgroundClause,
+  sourceBoundCustomerRequirementScope, sourceBoundRequirementBackgroundClause, sourceBoundPureRequirementEnvelope,
+  sourceBoundPureRelativeEnvelope, sourceBoundPureContextDeclaration,
+  sourceBoundInformationSeeking, sourceBoundDeclarationIntroducer, sourceBoundPoliteLead,
   requirementMutationText,
   splitCustomerOperationClauses,
   isReadOnlyCurrentStateAggregateQuery,
@@ -1543,8 +1545,8 @@ function legacySourceBoundRequirementAddition(
 /** Legacy admission stays first. The new branch extends only independently
  * source-covered general ADD, and never changes the existing unknown route. */
 type RequirementAdditionResult = ReturnType<typeof readingQuantityStateEvents> |
-  (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[]});
-export function sourceBoundRequirementAddition(
+  (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[]; source_ownership_verified?:true});
+function strictSourceBoundRequirementAddition(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
 ):RequirementAdditionResult {
   const legacy=legacySourceBoundRequirementAddition(input,previous,revision);
@@ -1606,6 +1608,151 @@ export function sourceBoundRequirementAddition(
     backgrounds.push(clause);
   }
   return {...checked,backgrounds};
+}
+
+/** Extended pure declarations use the same quantity adapter and the same
+ * writer/committed ACK. Only syntax between attested spans is transparent.
+ * A context fact never supplies an item count or a new item identity. */
+function extendedSourceBoundRequirementAddition(
+  input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
+): (Extract<ReturnType<typeof readingQuantityStateEvents>,{kind:"handled"}> & {backgrounds:string[];source_ownership_verified:true}) | null {
+  const frame=input.semantic_frame;
+  if(!frame||!Number.isSafeInteger(revision)||revision<0||(!previous&&revision!==0)||
+     !sourceBoundPureRequirementEnvelope(input.text,frame)||
+     isReadOnlyCommerceQuestion(input.text,frame)||resolveCustomerRequestDecision(input.text,frame).kind==="guidance")return null;
+  const before=previous??createEmptyConversationCommerceState();
+  let checked=readingQuantityStateEvents(input,before,revision);
+  if(checked===null&&frame.entities.length&&frame.entities.every(e=>e.quantity===null&&!Object.keys(e.attributes).length&&!Object.keys(e.constraints).length)){
+    const names=bindReadingQuantities(input,before,revision);
+    if(names.valid&&names.bindings.every(b=>!b.previous))checked={kind:"handled",events:[],bindings:names.bindings};
+  }
+  if(checked?.kind!=="handled"||!checked.bindings.length||checked.bindings.length!==frame.entities.length)return null;
+  const bindings=checked.bindings;
+  const normal=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ").trim();
+  const untrimmed=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ");
+  const source=normal(input.text),lead=untrimmed(input.text).startsWith(" ")?1:0;
+  type Span={start:number;end:number};
+  const overlap=(a:Span,b:Span)=>a.start<b.end&&b.start<a.end;
+  const within=(a:Span,b:Span)=>a.start>=b.start&&a.end<=b.end;
+  const locate=(s:string):Span|null=>{const q=normal(s),at=source.indexOf(q);return !q||at<0||source.indexOf(q,at+1)>=0?null:{start:at,end:at+q.length};};
+  const mapRaw=(a:Span):Span|null=>{
+    const start=untrimmed(input.text.slice(0,a.start)).length-lead,end=untrimmed(input.text.slice(0,a.end)).length-lead;
+    return start<0||end<=start||source.slice(start,end)!==normal(input.text.slice(a.start,a.end))?null:{start,end};
+  };
+  const tokenSpans=new Map<string,Span>();
+  for(const b of bindings){
+    if(!b.token)continue;
+    if(input.text.slice(b.token.start,b.token.end)!==b.token.text)return null;
+    const span=mapRaw(b.token);if(!span)return null;tokenSpans.set(b.entity_id,span);
+  }
+  const factSpans:Span[]=[];
+  for(const fact of frame.customer_facts??[]){
+    const value=fact.value;
+    let span:Span|null=null;
+    if(typeof value==="string"&&normal(value).length>=2)span=locate(value);
+    else if(typeof value==="number"&&Number.isFinite(value)){
+      const candidates=literalCommerceNumberTokens(input.text).filter(n=>n.value===value)
+        .map(n=>mapRaw(n)).filter((s):s is Span=>!!s&&!Array.from(tokenSpans.values()).some(t=>overlap(t,s)));
+      if(candidates.length===1)span=candidates[0];
+    }
+    if(!span||Array.from(tokenSpans.values()).some(t=>overlap(t,span!))||
+       factSpans.some(s=>overlap(s,span!))||
+       bindings.some(b=>matchesReferenceLabel(source.slice(span!.start,span!.end),b.proposed.name)))return null;
+    factSpans.push(span);
+  }
+  const context=(q:Span)=>factSpans.some(s=>within(s,q));
+  const coveredCount=(q:Span,b:ReadingQuantityBinding)=>{const s=tokenSpans.get(b.entity_id);return !!s&&within(s,q);};
+  const labels=new Set<string>(),counts=new Set<string>();
+  for(const d of frame.demands??[]){
+    const q=locate(d.source_quote);if(!q)return null;
+    const bound=d.subject_refs.map(ref=>bindings.filter(b=>b.proposed.entity_ref===ref||b.entity_id===ref));
+    if(bound.some(b=>b.length!==1))return null;
+    const ids=new Set(bound.map(b=>b[0].entity_id));
+    const text=source.slice(q.start,q.end);
+    if(bindings.some(b=>(coveredCount(q,b)||matchesReferenceLabel(text,b.proposed.name))&&!ids.has(b.entity_id)))return null;
+    if(!ids.size&&!context(q))return null;
+    for(const [b] of bound){
+      const named=matchesReferenceLabel(text,b.proposed.name),counted=coveredCount(q,b);
+      if(!named&&!counted&&!context(q))return null;
+      if(named)labels.add(b.entity_id);if(counted)counts.add(b.entity_id);
+    }
+  }
+  if(bindings.some(b=>!labels.has(b.entity_id)||b.token&&!counts.has(b.entity_id)))return null;
+  // Clause residual is deliberately syntax-only. Never erase an independent
+  // factual noun, unknown action or an unattested number just because Reading
+  // proposed ADD_ITEM. Exact subject/token/fact spans do the substantive work.
+  const grammar=(s:string)=>sourceBoundDeclarationIntroducer(s)||s
+    .replace(/^\s*(?:kindly)\s*[,，]?\s*/iu," ")
+    .replace(/\b(?:i|we)(?:'d|’d)\b|\b(?:i|we|me|us|my|our|please|really|need|want|require|request|record|note|add|would|like|and|also|plus|then|of|for|the|a|an|to|is|are|be|just|only)\b/giu," ")
+    .replace(/(?:我哋|我地|我們|我们|本方|我|你哋|你們|你们|麻煩|麻烦|請|请|仲|還|还|亦|也|想|需要|要|要求|希望|記低|記錄|记录|新增|同埋|仲有|另外|以及|並且|并且|和|及|同|就|係|是|做|製作|制作|安排|協助|协助|找|搵|幫|帮)/gu," ")
+    .replace(/[\s,，;；:：.!！、。]+/gu,"").trim()==="";
+  const backgrounds:string[]=[];
+  const clauses=splitCustomerOperationClauses(source.replace(/\r?\n/gu,"; "));
+  if(!clauses.length)return null;
+  for(const [index,clause] of clauses.entries()){
+    if(index===0&&(sourceBoundPoliteLead(clause)||/^(?:hi|hello|hey|good (?:morning|afternoon|evening)|你好|您好|哈囉|哈啰|嗨)$/iu.test(normal(clause))))continue;
+    const q=locate(clause);if(!q)return null;
+    const named=bindings.filter(b=>matchesReferenceLabel(clause,b.proposed.name));
+    const counted=bindings.filter(b=>coveredCount(q,b));
+    const facts=factSpans.filter(s=>within(s,q));
+    // Every literal numeric occurrence must be independently allocated.
+    const numbers=literalCommerceNumberTokens(input.text).map(n=>mapRaw(n)).filter((s):s is Span=>!!s&&within(s,q));
+    if(numbers.some(n=>![...tokenSpans.values(),...facts].some(s=>within(n,s))))return null;
+    if(!named.length&&!counted.length){
+      if(!facts.length||!safeCustomerDisplayText(clause)||Array.from(tokenSpans.values()).some(s=>overlap(s,q)))return null;
+      let remainder=clause;
+      for(const span of facts){const value=source.slice(span.start,span.end),at=remainder.indexOf(value);if(at<0)return null;remainder=remainder.slice(0,at)+" "+remainder.slice(at+value.length);}
+      if(!sourceBoundPureContextDeclaration(clause)&&!grammar(remainder))return null;
+      backgrounds.push(clause);continue;
+    }
+    let residue=clause;
+    for(const b of named){
+      const label=normal(b.proposed.name),at=residue.toLowerCase().indexOf(label.toLowerCase());
+      if(at<0)return null;residue=residue.slice(0,at)+" "+residue.slice(at+label.length);
+    }
+    for(const span of [...counted.map(b=>tokenSpans.get(b.entity_id)!),...facts]){
+      const value=source.slice(span.start,span.end),at=residue.indexOf(value);
+      if(at<0)return null;residue=residue.slice(0,at)+" "+residue.slice(at+value.length);
+    }
+    if(!grammar(residue))return null;
+  }
+  return {...checked,backgrounds,source_ownership_verified:true};
+}
+export function sourceBoundRequirementAddition(
+  input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
+):RequirementAdditionResult {
+  // All legacy, strict and extended ADD ownership paths use the same source veto.
+  if(sourceBoundInformationSeeking(input.text))return null;
+  const strict=strictSourceBoundRequirementAddition(input,previous,revision);
+  const extended=extendedSourceBoundRequirementAddition(input,previous,revision);
+  if(strict?.kind==="handled"&&extended?.kind==="handled")
+    return {...strict,backgrounds:"backgrounds" in strict?strict.backgrounds:extended.backgrounds,source_ownership_verified:true};
+  return strict??extended;
+}
+
+/** A relative customer count update must keep its independently attested
+ * delta/base and full source ownership before general-demand projection. */
+export function sourceBoundRelativeQuantityCorrection(
+  input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
+):ReturnType<typeof readingQuantityStateEvents> {
+  const f=input.semantic_frame,d=f?.demands?.[0];
+  const norm=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ").trim();
+  if(!previous||!Number.isSafeInteger(revision)||revision<=0||!f||
+     f.operation!=="SET_QUANTITY"||!f.additive||!f.customer_correction||
+     f.confidence<.72||f.ambiguity.is_ambiguous||f.explicit_negations.length||
+     f.customer_facts?.length||f.requested_facts.length||f.entities.length!==1||
+     f.demands?.length!==1||!d||d.source_type!=="general"||!d.customer_correction||
+     d.ambiguity.is_ambiguous||d.explicit_negations.length||d.requested_facts.length||
+     Object.keys(d.constraints).length||norm(d.source_quote)!==norm(input.text)||
+     d.subject_refs.length!==1||d.subject_refs[0]!==f.entities[0].entity_ref||
+     ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==="none"||v==="unknown")||
+     isReadOnlyCommerceQuestion(input.text,f)||!sourceBoundPureRelativeEnvelope(input.text))return null;
+  const checked=readingQuantityStateEvents(input,previous,revision);
+  if(checked?.kind!=="handled"||checked.bindings.length!==1)return null;
+  const b=checked.bindings[0];
+  return b.previous&&b.token&&b.evidence?.kind==="derived"&&
+    b.previous.entity_id===d.subject_refs[0]&&b.evidence.source_message_id===input.source_message_id
+    ?checked:null;
 }
 
 /** READ_ONLY_CURRENT_STATE_QUERY is distinct from every mutation operation. */
@@ -6347,7 +6494,7 @@ export async function runCommerceStateRuntime(
   if (persisted.result === "success" && reading?.operation === "SET_QUANTITY" && reading.additive &&
       reading.entities.length === 1 && !reading.requested_facts.length && reading.demands?.length === 1 &&
       !reading.demands[0].requested_facts.length && ["unknown","general"].includes(reading.demands[0].source_type) &&
-      reading.demands[0].source_quote === input.text) {
+      reading.demands[0].source_quote.normalize("NFKC").replace(/\s+/gu," ").trim() === input.text.normalize("NFKC").replace(/\s+/gu," ").trim()) {
     const targets = state.entities.filter(entity => entity.quantity_evidence?.kind === "derived" &&
       entity.quantity_evidence.source_message_id === input.source_message_id &&
       entity.quantity_evidence.state_revision === persisted.revision);
