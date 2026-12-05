@@ -1,3 +1,4 @@
+import { sourceBoundPoliteQuote, sourceBoundPureRelativeEnvelope } from "./commerce-state-authority.ts";
 import {resolveSourceOwnedSubject} from "./commerce-subject-resolution.ts";
 import type {
   CommerceEntity,
@@ -181,29 +182,34 @@ export function bindReadingQuantities(input:ReadingQuantityInput,state:Conversat
     if(!id||bindings.some(b=>b.entity_id===id))return reject('DUPLICATE_OR_UNRESOLVED_SUBJECT');
     const quantity=item.quantity;
     if(quantity===null){bindings.push({proposed:item,entity_id:id,previous:old,token:null,quantity:null,unit:item.unit,evidence:null});continue;}
-    if(!Number.isSafeInteger(quantity)||Math.abs(quantity)>100000||!item.unit||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
-    const literalTokens=literalCommerceQuantityTokens(input.text,item.unit);
+    // A null Reading unit may use the verified base only for the same closed
+    // relative envelope; the model need not invent a unit absent in this turn.
+    // The base proof is reverified below before any event is admitted.
+    const d=f.demands?.[0];
+    const inheritedScope=f.additive&&f.customer_correction&&
+       ['SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)&&f.entities.length===1&&
+       old&&ref&&!['cancelled','deferred','superseded'].includes(old.status)&&old.quantity_evidence&&
+       knownCommerceQuantity(old)!==null&&!f.customer_facts?.length&&!f.requested_facts.length&&
+       f.demands?.length===1&&d&&d.customer_correction&&d.source_quote&&
+       sourceBoundPoliteQuote(input.text,d.source_quote)&&d.subject_refs.length===1&&
+       d.subject_refs[0]===old.entity_id&&!d.requested_facts.length&&!Object.keys(d.constraints).length&&
+       [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v));
+    const baseUnit=typeof old?.attributes.unit==='string'?old.attributes.unit:null;
+    const unit=item.unit??(inheritedScope&&d?.source_type==='general'&&sourceBoundPureRelativeEnvelope(input.text)&&
+      baseUnit&&literalInheritedUnitDeltaTokens(input.text,baseUnit,quantity).length===1?baseUnit:null);
+    if(!Number.isSafeInteger(quantity)||Math.abs(quantity)>100000||!unit||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
+    const literalTokens=literalCommerceQuantityTokens(input.text,unit);
     let tokens=literalTokens.filter(t=>Math.abs(t.value)===Math.abs(quantity));
     let inheritedUnit=false;
     // Only an exact, single, source-bound relative correction may inherit its
     // existing verified unit. Never fall back from an explicit wrong count.
-    const d=f.demands?.[0];
-    const normalized=(v:string)=>v.normalize('NFKC').replace(/\s+/gu,' ').trim();
-    if(!literalTokens.length&&f.additive&&f.customer_correction&&
-       ['SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)&&f.entities.length===1&&
-       old&&ref&&!['cancelled','deferred','superseded'].includes(old.status)&&old.quantity_evidence&&
-       old.attributes.unit===item.unit&&knownCommerceQuantity(old)!==null&&
-       !f.customer_facts?.length&&!f.requested_facts.length&&
-       f.demands?.length===1&&d&&d.customer_correction&&d.source_quote&&
-       normalized(d.source_quote)===normalized(input.text)&&d.subject_refs.length===1&&
-       d.subject_refs[0]===old.entity_id&&!d.requested_facts.length&&!Object.keys(d.constraints).length&&
-       [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v))){
-      tokens=literalInheritedUnitDeltaTokens(input.text,item.unit,quantity);
+    if(!literalTokens.length&&inheritedScope&&old?.attributes.unit===unit){
+      tokens=literalInheritedUnitDeltaTokens(input.text,unit,quantity);
       inheritedUnit=tokens.length===1;
     }
     let token=tokens[0];
     if(tokens.length!==1){
-      const claims=f.entities.filter(e=>e.quantity!==null&&Math.abs(e.quantity)===Math.abs(quantity)&&e.unit===item.unit);
+      const claims=f.entities.filter(e=>e.quantity!==null&&Math.abs(e.quantity)===Math.abs(quantity)&&e.unit===unit);
       if(tokens.length!==claims.length||claims.length<2||claims.some(e=>quantityLabelSpans(input.text,e.name).length!==1))return reject('MISSING_OR_AMBIGUOUS_LITERAL_TOKEN');
       claims.sort((a,b)=>quantityLabelSpans(input.text,a.name)[0].start-quantityLabelSpans(input.text,b.name)[0].start);
       token=tokens[claims.indexOf(item)];

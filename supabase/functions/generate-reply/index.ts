@@ -1,3 +1,4 @@
+import {isCommittedCustomerOwnedMutation} from "../_shared/commerce-source-owned-outcome.ts";
 import {writeProtectedPipelineEvidence} from "../_shared/protected-pipeline-evidence.ts";
 import { resolveCatalogueVariantFollowup } from "../_shared/kb-product-record.ts";
 import { resolveFactualFollowup, buildFactualFollowupPrompt, factualSubject, literalFactualSubject } from "../_shared/conversation-semantic-contract.ts";
@@ -6,6 +7,7 @@ import { executionFailure, failureFromError, safeB2FailureCode, type ExecutionFa
 import { phase1CoachAllowed } from "../_shared/remote-model-accounting.ts";
 import {
   prepareConversationRecall,
+  isTypedCustomerRequirementRecallFrame,
   resolveSourceBoundQuoteConversation,
   isSourceBoundQuoteStatusQuestion,
   loadScopedRecallVisitorSources,
@@ -4914,7 +4916,10 @@ async function orchestrationGenerateReply(
     _a3SemanticFrame.demands?.[0]?.source_type === "general" &&
     _a3SemanticFrame.demands?.[0]?.requested_facts.length === 0 &&
     _a3SemanticFrame.requested_facts.length === 0);
-  const _c3SemanticCustomerRecall = _a3SemanticFrame &&
+  const _c3TypedCustomerRecall = Boolean(_semanticPrepared?.recovery.source_verified &&
+    !_explicitHandoffRequested && classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" &&
+    isTypedCustomerRequirementRecallFrame(_h1LastMsg, _a3SemanticFrame));
+  const _c3SemanticCustomerRecall = _a3SemanticFrame && (_c3TypedCustomerRecall || (
     _a3SemanticFrame.intent === "customer_fact_recall" &&
     (_a3SemanticFrame.operation === "ASK_FACT" || (_a3SemanticFrame.operation === "NO_STATE_CHANGE"&&_a3SemanticFrame.ambiguity.is_ambiguous&&_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) && _a3SemanticFrame.confidence >= 0.72 &&
     (!_a3SemanticFrame.ambiguity.is_ambiguous || (_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) && !_a3SemanticFrame.customer_correction &&
@@ -4925,11 +4930,11 @@ async function orchestrationGenerateReply(
     _a3SemanticFrame.demands?.length === 1 &&
     (_a3SemanticFrame.demands[0].source_type === "general" || (_a3SemanticFrame.ambiguity.is_ambiguous&&_a3SemanticFrame.demands[0].source_type === "unknown"&&_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) &&
     (!_a3SemanticFrame.demands[0].ambiguity.is_ambiguous || (_a3SemanticFrame.requested_facts.length===1&&_a3SemanticFrame.requested_facts[0]==="quantity")) &&
-    !_explicitHandoffRequested && classifyLocalTopicRisk(_h1LastMsg)?.level !== "high"
+    !_explicitHandoffRequested && classifyLocalTopicRisk(_h1LastMsg)?.level !== "high"))
       ? {intent: "customer_fact_recall" as const, conversation_id,
         company_id:_criticalE2ExpectedTenantId ?? "",source_message_id:_h1SourceMessageId,
-        requested_facts:[...new Set([..._a3SemanticFrame.requested_facts,..._a3SemanticFrame.demands[0].requested_facts])],
-        subject_refs:_a3SemanticFrame.demands[0].subject_refs}
+        requested_facts:[...new Set([..._a3SemanticFrame.requested_facts,...(_a3SemanticFrame.demands?.[0]?.requested_facts ?? [])])],
+        subject_refs:_a3SemanticFrame.demands?.[0]?.subject_refs ?? []}
       : undefined;
   // Preserve the accepted full-turn quantity/status proposal before merchant
   // ownership projection. It remains routing evidence only; the scoped
@@ -5036,10 +5041,12 @@ async function orchestrationGenerateReply(
     effective_types:_customerRequestDecision.semantic_demands?.map(d=>d.source_type) ?? [],
     reason:_customerRequestDecision.semantic_demands?.some((d,i)=>d.source_type!==_a3SemanticFrame?.demands?.[i]?.source_type)
       ? "general_knowledge_requires_source" : "source_owned_demand_scope"});
-  // Resolve once before writer, Memory, planner and KB. No new authority.
+  // Knowledge projection may add merchant evidence requirements, but never
+  // rewrites the accepted customer frame supplied to the state writer.
   if (classifyLocalTopicRisk(_h1LastMsg)?.level === "high") _customerRequestDecision.kind="other";
-  if (_a3SemanticFrame) _a3SemanticFrame=applyCustomerRequestDecision(_a3SemanticFrame,_customerRequestDecision);
-  const _mixedRequest=_customerRequestDecision.kind==="mixed";
+  let _kbSemanticFrame = _a3SemanticFrame
+    ? applyCustomerRequestDecision(_a3SemanticFrame, _customerRequestDecision) : null;
+  let _mixedRequest=_customerRequestDecision.kind==="mixed";
   if(_mixedRequest && _customerRequestDecision.merchant_request) _productFactualRequest=_customerRequestDecision.merchant_request;
   // W1 N1: source/tenant-bound no-label handling occurs after the ORIGINAL
   // semantic and business-request decision but BEFORE any Commerce/Memory
@@ -5117,13 +5124,13 @@ async function orchestrationGenerateReply(
   // corrected lookup subject must not create an unresolved commerce correction.
   // Mixed facts/constraints, quantity, lifecycle and option-research turns still
   // use the unchanged state writer. Memory and B2 remain on their original path.
-  const _pureFactualSubjectRead = Boolean(_a3SemanticFrame &&
-    _a3SemanticFrame.operation === "ASK_FACT" && _a3SemanticFrame.confidence >= 0.62 &&
-    !_a3SemanticFrame.ambiguity.is_ambiguous && !_a3SemanticFrame.additive &&
-    (_a3SemanticFrame.requested_facts.length > 0 ||
-      _a3SemanticFrame.demands?.some(demand => ["product","policy"].includes(demand.source_type))) &&
-    !_a3SemanticFrame.customer_facts?.length &&
-    [_a3SemanticFrame.transaction_state,_a3SemanticFrame.payment_state,_a3SemanticFrame.booking_state,_a3SemanticFrame.fulfillment_state].every(s=>s==="none"||s==="unknown"));
+  const _pureFactualSubjectRead = Boolean(!_c3TypedCustomerRecall && _kbSemanticFrame &&
+    _kbSemanticFrame.operation === "ASK_FACT" && _kbSemanticFrame.confidence >= 0.62 &&
+    !_kbSemanticFrame.ambiguity.is_ambiguous && !_kbSemanticFrame.additive &&
+    (_kbSemanticFrame.requested_facts.length > 0 ||
+      _kbSemanticFrame.demands?.some(demand => ["product","policy"].includes(demand.source_type))) &&
+    !_kbSemanticFrame.customer_facts?.length &&
+    [_kbSemanticFrame.transaction_state,_kbSemanticFrame.payment_state,_kbSemanticFrame.booking_state,_kbSemanticFrame.fulfillment_state].every(s=>s==="none"||s==="unknown"));
   const _purePriorGroundedTransform = Boolean(_priorGroundedTransform && _a3SemanticFrame &&
     _a3SemanticFrame.operation === "NO_STATE_CHANGE" && _a3SemanticFrame.confidence >= 0.72 &&
     !_a3SemanticFrame.ambiguity.is_ambiguous && !_a3SemanticFrame.additive &&
@@ -5134,7 +5141,7 @@ async function orchestrationGenerateReply(
     company_id: _criticalE2ExpectedTenantId ?? "", conversation_id,
     source_message_id: _h1SourceMessageId, text: _h1LastMsg,
     language: _visitorLang === "en" ? "en" : _visitorLang === "zh-CN" ? "zh-CN" : "zh-TW",
-    semantic_frame: _a3SemanticFrame,
+    semantic_frame: _kbSemanticFrame,
   };
   let _sourceDimensionComparison: CommerceRuntimeOutcome | null = null;
   if (_criticalE2ExpectedTenantId && _pureFactualSubjectRead) {
@@ -5228,6 +5235,7 @@ async function orchestrationGenerateReply(
       _customerRequestDecision.semantic_demands = _customerRequestDecision.semantic_demands
         .filter(demand => literalName(demand.source_quote) && !demand.ambiguity.is_ambiguous)
         .map(demand => ({...demand, question:demand.source_quote, constraints:{}, customer_correction:false}));
+    _kbSemanticFrame = applyCustomerRequestDecision(_a3SemanticFrame, _customerRequestDecision);
   }
   const _c3PreMemoryResolution = resolveCanonicalCommerceResolution({
     outcome: _a3Commerce,
@@ -5289,16 +5297,18 @@ async function orchestrationGenerateReply(
         };
       }
       try {
-        _c3SourceOwnedMutationCommitted = Boolean(
-          (_sourceRequirementVerified && _sourceRequirementAddition?.kind==="handled" && _a3Commerce?.reason==="reading_add_requirements_committed" ||
-           _pureSourceRelativeQuantity?.kind==="handled" && _a3Commerce?.reason==="reading_relative_quantity_committed") &&
-          _a3Commerce?.authority==="CONVERSATION_STATE" && _a3Commerce.persist_result==="success" &&
-          _a3Commerce.route==="commerce_state_answer" && _a3Commerce.reply &&
-          _criticalE2ExpectedTenantId && _c3CommerceSnapshot &&
-          _c3CommerceSnapshot.company_id===_criticalE2ExpectedTenantId &&
-          _c3CommerceSnapshot.conversation_id===conversation_id &&
-          _c3CommerceSnapshot.source_message_id===_h1SourceMessageId &&
-          _c3CommerceSnapshot.revision===_a3Commerce.revision);
+        _c3SourceOwnedMutationCommitted = !commerceReadError && isCommittedCustomerOwnedMutation({
+          company_id:_criticalE2ExpectedTenantId,conversation_id,source_message_id:_h1SourceMessageId,
+          text:_h1LastMsg,source_verified:_semanticPrepared?.recovery.source_verified===true,
+          frame:_a3SemanticFrame,outcome:_a3Commerce,snapshot:_c3CommerceSnapshot,
+        });
+        if (_c3SourceOwnedMutationCommitted) {
+          Object.assign(_customerRequestDecision,{kind:"other",continuation:false,
+            general_request:null,merchant_request:null,latest_requirements:_h1LastMsg,
+            semantic_demands:_a3SemanticFrame?.demands});
+          _kbSemanticFrame = _a3SemanticFrame;
+          _mixedRequest = false;
+        }
         if (!_sourceDimensionComparison && !_c3RejectedCustomerRequirement && !_c3SourceOwnedMutationCommitted) {
           _currentFactualRequest = resolveCurrentFactualRequest({
             question: _semanticRequestQuestion,
@@ -5306,7 +5316,7 @@ async function orchestrationGenerateReply(
             trusted_company_id: _criticalE2ExpectedTenantId,
             history: _semanticHistory,
             memory: _semanticPrepared?.memory ?? null,
-            semantic: _a3SemanticFrame,
+            semantic: _kbSemanticFrame,
             commerce: commerceState,
             // Only the existing successful writer and exact company/ticket,
             // source and revision readback may distinguish its own dimension
@@ -5366,8 +5376,8 @@ async function orchestrationGenerateReply(
         !_currentFactualRequest?.transaction_required);
       const readOnlyQuoteStatus = !_explicitHandoffRequested && !_mixedRequest &&
         isSourceBoundQuoteStatusQuestion(_h1LastMsg,_a3SemanticFrame);
-      const readOnlyReadingQuantity=Boolean(_c3BoundQuantityReading&&_c3SemanticCustomerRecall?.requested_facts.length===1&&
-        _c3SemanticCustomerRecall.requested_facts[0]==="quantity"&&!_mixedRequest&&!_explicitHandoffRequested&&
+      const readOnlyReadingQuantity=Boolean(_c3BoundQuantityReading&&(_c3TypedCustomerRecall ||
+        _c3SemanticCustomerRecall?.requested_facts.length===1&&_c3SemanticCustomerRecall.requested_facts[0]==="quantity")&&!_mixedRequest&&!_explicitHandoffRequested&&
         !_currentFactualRequest?.transaction_required);
       if ((readOnlyReadingQuantity || readOnlyRecap || readOnlyEffectiveRetention || readOnlyQuoteStatus || _c3UnverifiedDimensionContextAnswerOnly) && persistedMemory && commerceRow &&
         isCanonicalConversationMemory(persistedMemory.memory) &&
@@ -5397,7 +5407,7 @@ async function orchestrationGenerateReply(
         // Preserve the attested pre-refresh correction lineage only when the
         // canonical source presents exactly one live and one cancelled record.
         // Actual original Visitor proof and equality are checked in the resolver.
-        if (readOnlyQuoteStatus) _c3SourceRetainedMemoryForRecall = persistedMemory.memory;
+        if (readOnlyQuoteStatus || readOnlyReadingQuantity) _c3SourceRetainedMemoryForRecall = persistedMemory.memory;
         if (readOnlyEffectiveRetention && (_c3PartitionRead || commerceState?.entities.length === 2 &&
             commerceState.entities.filter(e => e.status === "cancelled").length === 1 &&
             commerceState.entities.filter(e => e.status === "tentative" || e.status === "researching").length === 1)) {
@@ -5419,8 +5429,9 @@ async function orchestrationGenerateReply(
       // receipt: reply finalization requires a source-bound customer commit.
       // Preserve the pre-refresh proof above, but commit this question through
       // the existing Memory CAS path before the B2-supervised reply.
-      const partitionReceiptRequired = _c3PartitionRead && Boolean(_c3TrustedPersistedMemoryReadback && _c3SourceRetainedMemoryForRecall);
-      const memoryOutcome = _c3RejectedCustomerRequirement || _c3UnverifiedDimensionContextAnswerOnly || (!partitionReceiptRequired && !shouldRefreshCanonicalMemory({outcome:_a3Commerce,explicit_handoff:_explicitHandoffRequested,customer_owned_delta:_customerOwnedDelta,semantic_fact_delta:Boolean(_a3SemanticFrame?.customer_facts?.length)}))
+      const sourceBoundRecallReceiptRequired = (_c3PartitionRead || readOnlyReadingQuantity) &&
+        Boolean(_c3TrustedPersistedMemoryReadback && _c3SourceRetainedMemoryForRecall);
+      const memoryOutcome = _c3RejectedCustomerRequirement || _c3UnverifiedDimensionContextAnswerOnly || (!sourceBoundRecallReceiptRequired && !shouldRefreshCanonicalMemory({outcome:_a3Commerce,explicit_handoff:_explicitHandoffRequested,customer_owned_delta:_customerOwnedDelta,semantic_fact_delta:Boolean(_a3SemanticFrame?.customer_facts?.length)}))
         ? null
         : await refreshConversationLongMemory(
           supabaseAdmin as unknown as Parameters<
@@ -5437,9 +5448,9 @@ async function orchestrationGenerateReply(
               ? null
               : Number(commerceRow.revision),
             commerce_state: commerceState,
-            request_decision: partitionReceiptRequired ? undefined : _customerRequestDecision,
-            source_factual_turn: !partitionReceiptRequired && _currentFactualRequest?.kb_required === true,
-            factual_read_request: !partitionReceiptRequired && _currentFactualRequest?.kb_required ? {
+            request_decision: sourceBoundRecallReceiptRequired ? undefined : _customerRequestDecision,
+            source_factual_turn: !sourceBoundRecallReceiptRequired && _currentFactualRequest?.kb_required === true,
+            factual_read_request: !sourceBoundRecallReceiptRequired && _currentFactualRequest?.kb_required ? {
               source_message_id: _h1SourceMessageId,
               subjects: _currentFactualRequest.subjects,
               subject_source_message_ids: _currentFactualRequest.subject_source_message_ids,
@@ -5842,7 +5853,9 @@ async function orchestrationGenerateReply(
     _c3Recall.decision.provenance.commerce_state_revision===_c3CommerceSnapshot?.revision&&
     _c3Recall.decision.provenance.evidence.length>0&&
     _c3Recall.decision.provenance.evidence.every(e=>
-      ["reading_field_quantity_evidence","verified_history_quantity_absence"].includes(e.source_kind)));
+      (["reading_field_quantity_evidence","verified_history_quantity_absence"].includes(e.source_kind) ||
+        e.source_kind==="verified_current_record_quantity_unknown" && e.value===null &&
+        _c3Recall.decision.handled && _c3Recall.decision.fact_type==="reading_record_quantity_unknown")));
   const _c3CustomerRecallRoute = _c3ReadingFieldRecall || _c3VerifiedPartitionRecall ||
     _c3SourceAttestedCustomerRecall || _c3CurrentEffectiveRecall || _c3R1Verified || Boolean(
     _c3SemanticCustomerRecall && !_mixedRequest && !_explicitHandoffRequested &&
@@ -5892,7 +5905,7 @@ async function orchestrationGenerateReply(
       question: _productFactualRequest,
       request_decision: _c3AttestedRequestDecision,
       factual_request: _c3CustomerRecallRoute ? undefined : (_currentFactualRequest ?? undefined),
-      semantic_frame: _a3SemanticFrame,
+      semantic_frame: _c3CustomerRecallRoute ? _a3SemanticFrame : _kbSemanticFrame,
       committed_source_message_id: _c3CommerceSnapshot?.source_message_id === _h1SourceMessageId ? _h1SourceMessageId : undefined,
       language: _visitorLang,
       recall:
@@ -6054,20 +6067,14 @@ async function orchestrationGenerateReply(
     _c3ServicePlan.knowledge_state !== "lookup_required" &&
     !_c3ServicePlan.safe_assumptions.includes("query_context_limit") &&
     !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent);
-  // An unknown-source demand may repeat the entire customer update. Admit only
-  // the committed operation when the independent factual and safety checks agree.
-  const _readingAddOutcome = _a3Commerce?.reason === "reading_add_requirements_committed";
-  const _readingUpdate = Boolean((_c3LifecycleReceipt?.reading || _a3Commerce?.reason === "reading_relative_quantity_committed" ||
-    (_readingAddOutcome && _a3Commerce?.authority === "CONVERSATION_STATE" &&
-      _a3Commerce.persist_result === "success" && _a3Commerce.route === "commerce_state_answer")) &&
-    _a3SemanticFrame && !_a3SemanticFrame.requested_facts.length &&
-    ((_readingAddOutcome && _sourceRequirementAddition?.kind === "handled") ||
-      (_a3SemanticFrame.demands?.length === 1 && !_a3SemanticFrame.demands[0].requested_facts.length &&
-       ["general","unknown"].includes(_a3SemanticFrame.demands[0].source_type) &&
-       _a3SemanticFrame.demands[0].source_quote.normalize("NFKC").replace(/\s+/gu," ").trim() ===
-         _h1LastMsg.normalize("NFKC").replace(/\s+/gu," ").trim())) &&
+  // A committed source-owned result is the only admission for these mutations.
+  // Do not reconstruct an alternate lexical proof from the original frame.
+  const _sourceOwnedReadingOutcome = Boolean(_a3Commerce &&
+    (["reading_add_requirements_committed","reading_relative_quantity_committed"].includes(_a3Commerce.reason) ||
+      _a3Commerce.reason === "authoritative_scoped_lifecycle_applied" && _c3LifecycleReceipt?.reading));
+  const _readingUpdate = Boolean(_c3SourceOwnedMutationCommitted &&
     !_mixedRequest && !_explicitHandoffRequested &&
-    !_currentFactualRequest?.transaction_required && !_currentFactualRequest?.requested_facts.length && (_c3SourceOwnedMutationCommitted || !hasCurrentFactualReadHint(_h1LastMsg)) && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
+    !_currentFactualRequest?.transaction_required && !_currentFactualRequest?.requested_facts.length && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
     !_factualContextLimit && !_criticalE2ThreatSignal && !resolveAuthoritativeComplianceReview(_criticalE2ExpectedTenantId) &&
     classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" && _criticalE2ExpectedTenantId &&
     _c3Memory && _c3CommerceSnapshot && _c3Memory.company_id === _criticalE2ExpectedTenantId && _c3Memory.conversation_id === conversation_id &&
@@ -6094,7 +6101,7 @@ async function orchestrationGenerateReply(
   // A product clarification may coexist with customer-owned changes. Commit
   // those changes and refresh bounded context before emitting an AI reply.
   // Explicit R1 is handled by its control transaction farther below.
-  if (!_explicitHandoffRequested && !(_readingAddOutcome && _readingUpdate) && !_c3PairedSiteConfirmation && !_c3CustomerRecallRoute && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _c3ServicePlan.knowledge_state !== "lookup_required" && !_c3ServicePlan.safe_assumptions.includes("query_context_limit")) {
+  if (!_explicitHandoffRequested && !_readingUpdate && !_c3PairedSiteConfirmation && !_c3CustomerRecallRoute && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _c3ServicePlan.knowledge_state !== "lookup_required" && !_c3ServicePlan.safe_assumptions.includes("query_context_limit")) {
     const immediate = await persistNaturalImmediateResponse(
       supabaseAdmin, conversation_id, _h1SourceMessageId,
       _effectiveNaturalCustomerIntent, _w2FixedLanguage, undefined, undefined, _w2PresentationLocale,
@@ -6111,7 +6118,7 @@ async function orchestrationGenerateReply(
     { explicit_handoff: isHandoffIntent(_h1LastMsg) },
   );
   if (
-    !_explicitHandoffRequested && !(_readingAddOutcome && _readingUpdate) && !_c3PairedSiteConfirmation && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _canonicalTurn.operation === "CUSTOMER_CONTEXT_UPDATE" &&
+    !_explicitHandoffRequested && !_readingUpdate && !_c3PairedSiteConfirmation && !_customerGuidance && !_c3ReadyCustomerCalculation && !_c3VerifiedDimensionComparison && !_c3RejectedCustomerRequirement && _canonicalTurn.operation === "CUSTOMER_CONTEXT_UPDATE" &&
     _c3ServicePlan.knowledge_state !== "lookup_required" && !_c3ServicePlan.safe_assumptions.includes("query_context_limit") &&
     !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent)
   ) {
@@ -6389,7 +6396,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
     (_a3Commerce?.reason === "explicit_address_correction_applied"
       ? null
       : _a3Commerce?.reply ?? null);
-  if (_c3CommerceReply && !_explicitHandoffRequested && (!_readingAddOutcome || _readingUpdate) && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
+  if (_c3CommerceReply && !_explicitHandoffRequested && (!_sourceOwnedReadingOutcome || _readingUpdate) && (_readingUpdate || _c3PairedSiteConfirmation || _c3RejectedCustomerRequirement || !_customerGuidance && !_mixedRequest || Boolean(_c3LifecycleReceipt)) &&
     (_readingUpdate || _c3RejectedCustomerRequirement || _c3VerifiedDimensionComparison || _c3CanUseLocalCommerceReply())) {
     const commerceReply = _a3Commerce?.reason ===
         "previous_quote_not_authoritative_for_current_price"

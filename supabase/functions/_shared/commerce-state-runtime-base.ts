@@ -53,6 +53,7 @@ import {
   sourceBoundCustomerRequirementScope, sourceBoundRequirementBackgroundClause, sourceBoundPureRequirementEnvelope,
   sourceBoundPureRelativeEnvelope, sourceBoundPureContextDeclaration,
   sourceBoundInformationSeeking, sourceBoundDeclarationIntroducer, sourceBoundPoliteLead,
+  sourceBoundLiteralCustomerContextClause, sourceBoundPoliteQuote,
   requirementMutationText,
   splitCustomerOperationClauses,
   isReadOnlyCurrentStateAggregateQuery,
@@ -1702,7 +1703,8 @@ function extendedSourceBoundRequirementAddition(
       if(!facts.length||!safeCustomerDisplayText(clause)||Array.from(tokenSpans.values()).some(s=>overlap(s,q)))return null;
       let remainder=clause;
       for(const span of facts){const value=source.slice(span.start,span.end),at=remainder.indexOf(value);if(at<0)return null;remainder=remainder.slice(0,at)+" "+remainder.slice(at+value.length);}
-      if(!sourceBoundPureContextDeclaration(clause)&&!grammar(remainder))return null;
+      if(!sourceBoundPureContextDeclaration(clause)&&!grammar(remainder)&&
+         !sourceBoundLiteralCustomerContextClause(input.text,clause,frame))return null;
       backgrounds.push(clause);continue;
     }
     let residue=clause;
@@ -1736,14 +1738,13 @@ export function sourceBoundRelativeQuantityCorrection(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
 ):ReturnType<typeof readingQuantityStateEvents> {
   const f=input.semantic_frame,d=f?.demands?.[0];
-  const norm=(s:string)=>s.normalize("NFKC").replace(/\s+/gu," ").trim();
   if(!previous||!Number.isSafeInteger(revision)||revision<=0||!f||
      f.operation!=="SET_QUANTITY"||!f.additive||!f.customer_correction||
      f.confidence<.72||f.ambiguity.is_ambiguous||f.explicit_negations.length||
      f.customer_facts?.length||f.requested_facts.length||f.entities.length!==1||
      f.demands?.length!==1||!d||d.source_type!=="general"||!d.customer_correction||
      d.ambiguity.is_ambiguous||d.explicit_negations.length||d.requested_facts.length||
-     Object.keys(d.constraints).length||norm(d.source_quote)!==norm(input.text)||
+     Object.keys(d.constraints).length||!sourceBoundPoliteQuote(input.text,d.source_quote)||
      d.subject_refs.length!==1||d.subject_refs[0]!==f.entities[0].entity_ref||
      ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==="none"||v==="unknown")||
      isReadOnlyCommerceQuestion(input.text,f)||!sourceBoundPureRelativeEnvelope(input.text))return null;
@@ -6494,13 +6495,27 @@ export async function runCommerceStateRuntime(
   if (persisted.result === "success" && reading?.operation === "SET_QUANTITY" && reading.additive &&
       reading.entities.length === 1 && !reading.requested_facts.length && reading.demands?.length === 1 &&
       !reading.demands[0].requested_facts.length && ["unknown","general"].includes(reading.demands[0].source_type) &&
-      reading.demands[0].source_quote.normalize("NFKC").replace(/\s+/gu," ").trim() === input.text.normalize("NFKC").replace(/\s+/gu," ").trim()) {
+      sourceBoundPureRelativeEnvelope(input.text) && sourceBoundPoliteQuote(input.text,reading.demands[0].source_quote)) {
     const targets = state.entities.filter(entity => entity.quantity_evidence?.kind === "derived" &&
       entity.quantity_evidence.source_message_id === input.source_message_id &&
       entity.quantity_evidence.state_revision === persisted.revision);
     if (targets.length === 1) {
-      const target = targets[0];
-      const rows = await verifiedQuantitySources(db, input, state);
+      const invalid = (): CommerceRuntimeOutcome => ({authority:"CONVERSATION_STATE",reply:null,
+        revision:persisted.revision,persist_result:"quantity_unit_readback_unverified",
+        reason:"relative_quantity_commit_unverified",route:"commerce_state_answer"});
+      const canonical = (value:unknown) => JSON.stringify(value,(_key,v) =>
+        v && typeof v === "object" && !Array.isArray(v)
+          ? Object.fromEntries(Object.keys(v).sort().map(k => [k,v[k]])) : v);
+      let readback:LoadedCommerceState;
+      try { readback = await loadCommerceState(db,input.conversation_id,input.company_id,true); }
+      catch { return invalid(); }
+      if (persisted.revision !== persisted.previous_revision + 1 ||
+          readback.revision !== persisted.revision || canonical(readback.state) !== canonical(state)) return invalid();
+      const target = readback.state.entities.find(entity => entity.entity_id === targets[0].entity_id);
+      if (!target || target.provenance.source_type !== "customer" ||
+          target.provenance.source_message_id !== input.source_message_id) return invalid();
+      const rows = await verifiedQuantitySources(db, input, readback.state);
+      if (!rows || rows.find(row => row.id === input.source_message_id)?.content !== recapOriginalText) return invalid();
       const unchanged = (snapshot: ConversationCommerceState) => snapshot.entities.filter(e => e.entity_id !== target.entity_id);
       if (typeof target.attributes.product_name === "string" && target.attributes.product_name.trim() &&
           rows && verifyCommerceQuantityEvidence(target, {...input, revision:persisted.revision}, rows) &&
@@ -6510,7 +6525,7 @@ export async function runCommerceStateRuntime(
         const reply = language === "en" ? `Updated ${target.attributes.product_name} to ${value}.` :
           language === "zh-CN" ? `已将${target.attributes.product_name}的数量更新为 ${value}。` : `已將${target.attributes.product_name}的數量更新為 ${value}。`;
         return {authority:"CONVERSATION_STATE", reply, revision:persisted.revision, persist_result:"success",
-          reason:"reading_relative_quantity_committed", state_path:`entities.${state.entities.indexOf(target)}.quantity`, route:"commerce_state_answer"};
+          reason:"reading_relative_quantity_committed", state_path:`entities.${readback.state.entities.indexOf(target)}.quantity`, route:"commerce_state_answer"};
       }
     }
   }
@@ -6881,6 +6896,7 @@ function sourceBoundSeparatedRequirementClauses(
       const part=split.get(b.entity_id)??{};if(part.count)return false;
       part.count=text;split.set(b.entity_id,part);continue;
     }
+    if(!named.length&&!owned.length&&sourceBoundLiteralCustomerContextClause(input.text,c.text,frame))continue;
     if(named.length||owned.length||numbers.length!==1)return false;
     const n=numbers[0];
     // A separately stated group headcount may accompany requirements, but

@@ -41,6 +41,7 @@
     "supabase/functions/_shared/commerce-semantic-adapter.ts",
     "supabase/functions/_shared/commerce-semantic-frame.ts",
     "supabase/functions/_shared/commerce-semantic-interpreter.ts",
+    "supabase/functions/_shared/commerce-source-owned-outcome.ts",
     "supabase/functions/_shared/commerce-state-authority.ts",
     "supabase/functions/_shared/commerce-state-contract.ts",
     "supabase/functions/_shared/commerce-state-reducer.ts",
@@ -1735,14 +1736,14 @@
   },
   "authorized_task3c_d4_no_industry_sha256": {
     "supabase/functions/_shared/conversation-long-memory.test.ts": "5c09c4f0aa601066efeba7ca6667a3d9606856388d4c7671c02c2f806c7a0cf3",
-    "supabase/functions/_shared/commerce-state-authority.ts": "711bf519955e2e746bf627fd214c2422d4730b11f2db75db84decab68d7ae673",
-    "supabase/functions/_shared/commerce-state-runtime-base.ts": "a7982206061111f0b34376a9ec3014d4b81e9d2633cfc29c6e1aa099650c55d8",
+    "supabase/functions/_shared/commerce-state-authority.ts": "8c944cafdeb3cccfae57f7e648dbe8c7643b2198088a0c636e0c43cfda9348a8",
+    "supabase/functions/_shared/commerce-state-runtime-base.ts": "5ae7e75f9b7887fbbd92083320a1ea8bc19ec8579ade485d76fba6f9cad76062",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
-    "supabase/functions/_shared/commerce-semantic-adapter.ts": "b741532897f5138a95474b5cb11d252fc29502f5ea9273b55b2b156a37d5de78",
+    "supabase/functions/_shared/commerce-semantic-adapter.ts": "eade381af694010904b5812fbf212025a98f3036d8b36a1a2342cf34ffa46265",
     "supabase/functions/_shared/commerce-subject-resolution.ts": "4df2883890cb1ea73dd0b97529b283f1ebefd5ed8b4698e74d6bdf224ff8aa67",
-    "supabase/functions/_shared/conversation-recall.ts": "d832c256dbaf4b20f5b4edb4dda5f81e1666186b4fa49e18e0c5fca95361e6fc",
-    "supabase/functions/generate-reply/index.ts": "18a7ada11e6bc8c40118fac2cdcd972bc7a716d1cb5f286ce47d647f7f65aaa4",
+    "supabase/functions/_shared/conversation-recall.ts": "8e001a21084942bac91c7b1d898befec7089dfed22098d3af46edde730051ce3",
+    "supabase/functions/generate-reply/index.ts": "a70f0eea430c6c1147368873030b05af61843400268ef321716b70ce77335d5b",
     "supabase/functions/_shared/conversation-service-planner.ts": "bc930c8e90824f2cb75fb7a9b6883f2aede57b18cf5d5906aa828e83baec6c51",
     "tests/task1-director/quantity-source-scope.test.mjs": "600e817e687554f8fb60716026784c07b7284ec265ffec6b39e646d0eee27102",
     "supabase/functions/_shared/conversation-recall.test.ts": "6846692a07deb8e0ea541f08bd6b58a939e043720ce36169cfcf4d9098d3e1c0",
@@ -1758,7 +1759,7 @@
     "tests/task1-director/p1-observation-register.mjs": "cf30f29d4f6ab7eb380b9308bb797790db763129020d62f0cd9c67e226ab8d7f",
     "tests/task1-director/fixtures/task3c-replay/observations-60-plus-7.json": "d607ea02af6ea70a1938a9a6720c9232a8c1f63e9d468ecb3053a5dd81a20e63",
     ".github/workflows/task-ai-abc-c3-final-gate.yml": "f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184",
-    "supabase/functions/_shared/contextual-customer-update.ts": "236464c540aa80f83a65ad6aa90e206311c78faddbf6a8e5e69b35ec81703e69",
+    "supabase/functions/_shared/contextual-customer-update.ts": "f1cb998ccb6754f637fda60761525c171976d597d860d432cd1df4a980104441",
     "supabase/functions/_shared/contextual-customer-update.test.ts": "307b24b541d9dc04bcec5f1a22f17eea7169f588e55fb424c69225f3d4a12e9d",
     "supabase/functions/_shared/commerce-state-canonical-dimension.test.ts": "0841b7fead5502e087b33671de3c07434b03bc736c13b4905b38ab065ad344ce",
     "supabase/functions/_shared/commerce-semantic-frame.ts": "e791f138981feaefd43f52776f83b4836a867e7f32fe0c3a217e7d2c00541c58",
@@ -1813,7 +1814,7 @@
     "tests/task1-director/phase1-full-journey-twins.test.ts": "298374a229b0b1bf147b57c6cdf02b278f714a4bb5ef1b98d16108510d63e9d2",
     "tests/task1-director/phase1-lifecycle-storage-twins.test.ts": "b08506ed1ad75bc2b154579f84cb5e287969ec052a79fd192bade4fbecfd714d",
     "tests/task1-director/phase1-recap-clause-twins.test.ts": "6bb318ac6553f192b6c4547b50184a45f82b2cb546927ad9fbd16b075ea17762",
-    ".github/scripts/c3_named_legacy_checker.mjs": "8d8de4784e020a5cd4b0604bbd8143bde0a50452c5a272e007e6cefa27344c42",
+    ".github/scripts/c3_named_legacy_checker.mjs": "b350df57a87b18732daa72dc106945d69d97c439e9599255343ba31e15c078a7",
     ".github/scripts/c3_named_legacy_policy.json": "57cd9e9686053642e5327c4b3e37fc7a0477b033e35446b2a5db8b71400715e3",
     ".github/scripts/c3_director_generic_core_final_gate.mjs": "95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",
     "supabase/functions/_shared/handoff-intent.ts": "4267097cbead511b696cc926110e4b209cade387334a099b6bf4471903e15f7f",
@@ -1840,7 +1841,8 @@
     "tests/task1-director/phase1-r4b-core.test.ts": "7166ae7de9fc5153bc3ce8a41aa656809d65ad5d1504654f74b72068f68da56d",
     "supabase/functions/_shared/product-factual-query.test.ts": "94807c9ee5c4af7302a3a852337dda88cbbc111135482e163434dee93509f055",
     "supabase/functions/_shared/conversation-runtime-state-core.ts": "9e14231d574f3614389d6be9ab90dcb633fda83792a7b4b21c7176a1d15b8a03",
-    "supabase/functions/_shared/factual-request-context.ts": "76fd5df78ca218c83874dbf575abd4476d801cf7ae028a374286055117609b19"
+    "supabase/functions/_shared/factual-request-context.ts": "76fd5df78ca218c83874dbf575abd4476d801cf7ae028a374286055117609b19",
+    "supabase/functions/_shared/commerce-source-owned-outcome.ts": "62f3eee605a62a0cf971ef06f928bbf285a472c6753eb9c40d2d95eb955b36f9"
   },
   "authorized_task3c_t06_turn2_source_sha256": {
     "supabase/functions/_shared/conversation-recall.ts": "5be5f9f8ba6697c42f23bc8a94b7850c74bb65e003b34b2c68345f523a92b071",
@@ -1915,6 +1917,10 @@
     "tests/task3c/reading-first-standing-validation.json": "8fd20ff7e2f127f3a3988497ec7925fa759f6794264859a37ee283bb2a327623",
     "scripts/run-p2c-repair.mjs": "e9a39b829875ae72e71fa4baf27e99ecf134410483f4637e9a0a3735f564186c",
     "tests/emergency-p0/p2c-repair-wire.mjs": "37e1ca5aa5c61ee63560c902de62221df6f8b7fe52fa5543dca45c16554b8cba",
-    "tests/emergency-p0/p2c-repair.cases.mjs": "6a07e457ed7c6035d555c55bd2b96abd678afa0e04d7814def52b7e26937f59b"
+    "tests/emergency-p0/p2c-repair.cases.mjs": "6a07e457ed7c6035d555c55bd2b96abd678afa0e04d7814def52b7e26937f59b",
+    "supabase/functions/_shared/commerce-state-source-owned-mutation.test.ts": "95e0663794c5ebea0cfc15fdd578a73f685efb0645c2dc8e9ed65ee2fe68c914",
+    "supabase/functions/_shared/conversation-recall-typed.test.ts": "3dea5f5c6421ff365429b474f6de68ce513563d7cbc4adfeb9a46e086d7721ff",
+    "scripts/run-p2c-source-owned.mjs": "3dc07ae6542a665c060be6adbcb1a9e5be930c4154c76621cd2144ff7f351d46",
+    "tests/emergency-p0/p2c-source-owned.cases.mjs": "c961f85da7272ad317c54ada5022c0813fe272d5ea3e934317346c525e45a5f0"
   }
 }

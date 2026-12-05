@@ -1450,11 +1450,20 @@ const p2RequirementScope = (() => {
   // existing merchant-fact, human-control and transaction guards independently.
   const read=/[?？]|\b(?:what|which|where|when|who|why|how|whether|can you|could you|would you|can i|could i|may i|do you|does it|is it|are there|are they|is there|will you|will it|tell me|show me|explain|describe|compare|recommend|check|look up|find out|verify|confirm|your|merchant|send me|give me|need you to|want you to|information|instructions|details|price|pricing|cost|stock|inventory|availability|available|warranty|policy|specifications?|opening hours|delivery time|shipping time)\b|幾錢|几钱|幾多|几多|多少|是否|係咪|系咪|有冇|有沒有|有没有|嗎|吗|甚麼|什么|邊個|哪个|如何|點樣|怎样|解釋|解释|介紹|介绍|告訴|告诉|話我知|話畀我知|查詢|查询|比較|比较|推薦|推荐|貴(?:公司|店|平台)|贵(?:公司|店|平台)|你(?:哋|們|们)(?:的|嘅)?|你(?:的|嘅)|售價|售价|價錢|价钱|庫存|库存|保養|保养|政策|規格|规格|現貨|现货/iu;
   const control=/\b(?:if|unless|maybe|perhaps|hypothetically|not|never|cancel|remove|defer|refund|checkout|place an order|book now|pay now|human agent|human support)\b|如果|假如|可能|唔要|不要|取消|暫緩|暂缓|退款|落單|下單|下单|付款|正式預約|正式预约|轉真人|转人工/iu;
-  // Shared source-level indirect-question veto: independent of a model's ADD label.
+  // Shared source-level information-seeking veto, independent of model labels.
   // Interrogative verb structures are language grammar, not merchant/product names.
   function sourceBoundInformationSeeking(question:string):boolean {
     const q=norm(question);
-    return /\b(?:want|need|would like|wish|hope|trying)\s+to\s+(?:(?:really|just|first|also)\s+)*(?:know|learn|ask|find out|verify|confirm|understand)\b|\b(?:i|we)\s+(?:wonder|are wondering|am wondering)\b/iu.test(q) ||
+    // Imperative read speech acts are scoped to a clause, not factual nouns
+    // anywhere in a customer declaration (e.g. "I show artwork at events").
+    const clauses=q.split(/[;,.!?。！？、]|\b(?:and|also|then|but)\b|同埋|另外|仲有|以及/giu).map(part=>part.trim()).filter(Boolean);
+    const direct=clauses.some(clause=>
+      /^(?:what|which|where|when|who|why|how|whether)\b|^(?:do|does|did|is|are|was|were|has|have)\s+(?:you|your|it|they|there|the|this|that)\b/iu.test(clause)||
+      /^(?:是否|係咪|系咪|有冇|有沒有|有没有|如何|點樣|怎样|幾多|几多|多少|邊個|哪个|甚麼|什么)/u.test(clause)||
+      /^(?:(?:please|kindly)\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?|(?:i|we)\s+(?:need|want|would\s+like)\s+you\s+to\s+)?(?:tell|show|explain|describe|compare|recommend|check|look\s+up|find\s+out|verify|confirm)\b/iu.test(clause)||
+      /^(?:(?:please|kindly)\s+)?(?:(?:give|send|provide)\s+(?:(?:me|us)\s+)?|(?:i|we)\s+(?:need|want|request|would\s+like)\s+)(?:(?:some|more|the|your|further|an?)\s+)*(?:information|details|instructions|explanation|facts)\b/iu.test(clause)||
+      /^(?:(?:請|请|麻煩|麻烦|唔該|劳驾|勞駕)(?:你)?\s*)?(?:(?:幫我|帮我)\s*)?(?:先|再)?(?:解釋|解释|介紹|介绍|告訴|告诉|話(?:畀|俾)?我知|說明|说明|查詢|查询|比較|比较|推薦|推荐|查下|查一查|問你|问你)/u.test(clause));
+    return direct||/\b(?:want|need|would like|wish|hope|trying)\s+to\s+(?:(?:really|just|first|also)\s+)*(?:know|learn|ask|find out|verify|confirm|understand)\b|\b(?:i|we)\s+(?:wonder|are wondering|am wondering)\b/iu.test(q) ||
       /(?:想|要|希望|需要|打算|欲)(?:要|先|再|進一步|进一步)*\s*(?:知道|了解|詢問|询问|請問|请问|問|问|知(?!識|识))|(?:要|希望)(?:先|再)?(?:知道|了解|詢問|询问)|詢問|询问|請問|请问|([\p{Script=Han}]{1,3})(?:唔|不|沒|没)\1/u.test(q);
   }
   function sourceBoundDeclarationIntroducer(value:string):boolean {
@@ -1490,6 +1499,43 @@ const p2RequirementScope = (() => {
     return typeof o.amount==='number'&&Number.isFinite(o.amount)&&typeof o.unit==='string'&&
       Object.keys(o).every(k=>k==='amount'||k==='unit')&&literal(q,String(o.amount))&&literal(q,o.unit);
   }
+  /** A context clause needs complete literal coverage. A typed label is only
+   * transparent when that same field label and a colon occur in the source;
+   * one matching value cannot conceal unrelated customer or merchant prose. */
+  function sourceBoundLiteralCustomerContextClause(question:string,clause:string,proposed:unknown):boolean {
+    const f=proposed as Frame|null,q=norm(clause),source=norm(question),at=source.indexOf(q);
+    if(!f||f.operation!=="ADD_ITEM"||f.intent!=="customer_requirement"||f.confidence<.72||
+       f.ambiguity?.is_ambiguous!==false||f.additive||f.customer_correction||f.explicit_negations.length||
+       f.requested_facts.length||!f.demands?.length||f.demands.some(d=>d.source_type!=="general"||
+         d.requested_facts.length||d.ambiguity.is_ambiguous||d.explicit_negations.length||d.customer_correction||Object.keys(d.constraints).length)||
+       ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==="none"||v==="unknown")||
+       !q||at<0||source.indexOf(q,at+1)>=0||read.test(q)||control.test(q)||sourceBoundInformationSeeking(q)||
+       f.entities.some(e=>literal(q,e.name)))return false;
+    const covered=new Array<boolean>(q.length).fill(false);let matched=false;
+    for(const fact of f.customer_facts??[]){
+      const value=typeof fact.value==="string"?norm(fact.value):
+        typeof fact.value==="number"&&Number.isFinite(fact.value)?String(fact.value):"";
+      if(!value||(typeof fact.value==="string"&&value.length<2))continue;
+      const start=q.indexOf(value),global=source.indexOf(value);
+      if(start<0||q.indexOf(value,start+1)>=0||global<0||source.indexOf(value,global+1)>=0)continue;
+      let fieldStart=start;
+      const left=q.slice(0,start).trimEnd();
+      if(left.endsWith(":")){
+        const head=left.slice(0,-1).trimEnd();
+        for(const label of [norm(fact.key),norm(fact.key.replace(/[_-]+/gu," "))]){
+          const begin=head.length-label.length;
+          if(label&&begin>=0&&head.slice(begin).toLowerCase()===label.toLowerCase()&&
+             (begin===0||/[\s,;、]/u.test(head[begin-1]))){fieldStart=begin;break;}
+        }
+      }
+      // A bare number is not an independently identified background field.
+      if(typeof fact.value==="number"&&fieldStart===start)continue;
+      covered.fill(true,fieldStart,start+value.length);matched=true;
+    }
+    const residue=q.split("").map((c,i)=>covered[i]?" ":c).join("")
+      .replace(/\b(?:and|also|plus)\b|同埋|以及|及|和/giu," ").replace(/[\s,;:.!、。]+/gu,"");
+    return matched&&!residue;
+  }
   function sourceBoundCustomerRequirementScope(question:string,proposed:unknown):Scope {
     const fail=():Scope=>({quotes:[],allCustomer:false,mixed:false});
     const f=proposed as Frame|null;
@@ -1514,7 +1560,8 @@ const p2RequirementScope = (() => {
       const es=d.subject_refs.map(ref=>f.entities.filter(e=>e.entity_ref===ref));
       if(es.some(e=>e.length!==1||e[0].confidence<.72||!literal(source,e[0].name)))return fail();
       const entityClause=es.length>0&&es.every(([e])=>literal(q,e.name)||e.quantity!==null&&literal(q,String(e.quantity))&&!!e.unit&&literal(q,e.unit));
-      const contextClause=declaration(q)&&(f.customer_facts??[]).some(fact=>factIn(q,fact));
+      const contextClause=declaration(q)&&(f.customer_facts??[]).some(fact=>factIn(q,fact))||
+        sourceBoundLiteralCustomerContextClause(question,q,f);
       if(!entityClause&&!contextClause)return fail();
       if(!declaration(q)&&!contextClause){let remainder=fold(q);for(const [e] of es)for(const piece of [e.name,e.quantity===null?'':String(e.quantity),e.unit??''])if(piece&&literal(remainder,piece))remainder=remainder.replace(fold(piece),' ');if(separators(remainder))return fail();}
       quotes.push(d.source_quote);
@@ -1523,7 +1570,7 @@ const p2RequirementScope = (() => {
   }
   function sourceBoundRequirementBackgroundClause(question:string,clause:string,proposed:unknown,scope:Scope):boolean {
     const f=proposed as Frame|null,q=norm(clause),source=norm(question),at=source.indexOf(q);
-    return !!f&&!!q&&at>=0&&source.indexOf(q,at+1)<0&&!read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&declaration(q)&&
+    return !!f&&!!q&&at>=0&&source.indexOf(q,at+1)<0&&!read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&(declaration(q)||sourceBoundLiteralCustomerContextClause(question,q,f))&&
       scope.quotes.filter(quote=>norm(quote).includes(q)).length===1&&!f.entities.some(e=>literal(q,e.name))&&
       (f.customer_facts??[]).some(fact=>factIn(q,fact));
   }
@@ -1599,6 +1646,17 @@ const p2RequirementScope = (() => {
     return !read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&
       (declaration(q)||/^(?:(?:i|we)\s+)?(?:plan|intend|expect|budget)\b|^(?:我哋|我地|我們|我们|我)?(?:打算|計劃|计划|預計|预计|預算|预算|總預算|总预算)/iu.test(q));
   }
-  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead};
+  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause};
 })();
-export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead}=p2RequirementScope;
+export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause}=p2RequirementScope;
+
+/** A quote may omit only the existing polite lead and punctuation. This is
+ * shared by relative-delta admission, unit inheritance and committed reply;
+ * it does not itself authorize a mutation or suppress a merchant question. */
+export function sourceBoundPoliteQuote(text:string,quote:string):boolean {
+  const norm=(value:string)=>value.normalize("NFKC").replace(/\s+/gu," ").trim();
+  const source=norm(text),value=norm(quote),at=source.indexOf(value);
+  if(!value||at<0||source.indexOf(value,at+1)>=0)return false;
+  const prefix=source.slice(0,at).replace(/^[\s,;:.!、。]+|[\s,;:.!、。]+$/gu,"");
+  return (!prefix||sourceBoundPoliteLead(prefix))&&/^[\s,;:.!、。]*$/u.test(source.slice(at+value.length));
+}

@@ -605,6 +605,45 @@ function fail(
 type QuantityQueryScope = Pick<ConversationRecallInput,
   "company_id" | "conversation_id" | "source_message_id" | "commerce" |
   "quantity_reading" | "explicit_handoff">;
+/** A source-bound customer record read, never a fact value or merchant grant.
+ * requested_facts is free text in the Reading schema. Keep it unchanged: the
+ * accepted intent/referent selects an existing record and its field lineage
+ * supplies the answer. Mixed merchant demands and other typed fields retain
+ * their original readers. */
+export function isTypedCustomerRequirementRecallFrame(
+  question: string, frame: CommerceSemanticFrame | null | undefined,
+): boolean {
+  if (!frame || frame.version !== "commerce-semantic-1.0.0" ||
+      frame.intent !== "customer_fact_recall" ||
+      !["ASK_FACT", "NO_STATE_CHANGE"].includes(frame.operation) ||
+      !Number.isFinite(frame.confidence) || frame.confidence < .72 ||
+      frame.additive || frame.customer_correction || frame.explicit_negations.length ||
+      frame.customer_facts?.length || frame.entities.length || frame.demands?.length !== 1 ||
+      frame.requested_facts.length !== 1 ||
+      [frame.transaction_state, frame.payment_state, frame.booking_state, frame.fulfillment_state]
+        .some(value => value !== "none" && value !== "unknown")) return false;
+  const normalize = (value: string) => value.normalize("NFKC").trim();
+  const source = normalize(question), demand = frame.demands[0];
+  if (!source || source.length > 2400 || demand.source_type !== "general" ||
+      normalize(demand.source_quote) !== source || !demand.question.trim() || demand.question.length > 2400 ||
+      demand.customer_correction || demand.explicit_negations.length ||
+      Object.keys(demand.constraints).length || demand.requested_facts.length !== 1 ||
+      customerRecallHasAction(source) || any(withoutExcludedLookups(source), EXTERNAL) ||
+      any(withoutExcludedLookups(demand.question), EXTERNAL)) return false;
+  // A count/requirement read cannot absorb an explicitly requested different
+  // field. Exact old keys (including unknown ones) stay with the old reader.
+  const fields = [...frame.requested_facts, ...demand.requested_facts];
+  if (fields.some(value => !value.trim() || value.length > 200 ||
+      UNSAFE_CUSTOMER_RECALL_KEY.test(value) ||
+      /^[a-z][a-z0-9_]*$/iu.test(value) && keyNorm(value) !== "quantity" ||
+      CUSTOMER_RECALL_FIELDS.some(field => field.fact !== "quantity" &&
+        field.words.some(word => phrase(value, word))))) return false;
+  // Typed customer ownership must agree with the actual speech act. This is
+  // a read-only memory boundary, not a list of product nouns or case phrases.
+  return isReadOnlyMemoryOrCurrentStateRecall(source) ||
+    any(source, OWNER) && (/[?？]/u.test(source) || any(source, ASK)) &&
+      /(?:之前|頭先|头先|剛才|刚才|先前|提過|提过|記得|记得|earlier|previously|remember|recall|recorded|did\s+(?:i|we)\s+(?:ask|request|need|want))/iu.test(source);
+}
 /** S2: a Reading selects a customer-owned quantity field/subject only.
  * Whole-turn or independently separated mixed demands use the same source
  * binding. This is a candidate, never quantity authority or KB admission.
@@ -1713,13 +1752,14 @@ export async function loadScopedRecallVisitorSources(input: {
         (interested(fact.key)||quoteStatusRead&&fact.key==="customer_reported_quote_request"&&quotationReportText(fact.value)))
       add(fact.source_message_id);
   }
-  const readingCount=scope.quantity_reading?.frame.requested_facts.length===1&&scope.quantity_reading.frame.requested_facts[0]==="quantity";
+  const typedRecordRead=isTypedCustomerRequirementRecallFrame(scope.question,scope.quantity_reading?.frame);
+  const readingCount=typedRecordRead || scope.quantity_reading?.frame.requested_facts.length===1&&scope.quantity_reading.frame.requested_facts[0]==="quantity";
   const quantitySources=(p:CommerceEntity["quantity_evidence"]):void=>{if(!p)return;add(p.source_message_id);if(p.base)quantitySources(p.base.evidence);};
   for (const entity of scope.commerce?.state.entities ?? []) {
     if(readingCount)quantitySources(entity.quantity_evidence);
-    if (isCurrentEntity(entity) && originalFacts.some(f =>
+    if (isCurrentEntity(entity) && (typedRecordRead || originalFacts.some(f =>
       ["quantity", "room_size", "horsepower", "brand_constraint",
-       "constraints", "preferences"].includes(f))) {
+       "constraints", "preferences"].includes(f)))) {
       add(entity.provenance.source_type === "customer"
         ? entity.provenance.source_message_id : null);
     }
@@ -2930,6 +2970,95 @@ function sourceAttestedTypedCustomerAttribute(
       evidence:[evidence]}};
 }
 
+/** Free-text Reading selects an existing customer record, never its value.
+ * The original quantity-key reader below remains unchanged. Source receipts,
+ * both canonical projections and the exact readback revision must agree. */
+function typedCustomerRequirementRecall(input: ConversationRecallInput): ConversationRecallDecision | null {
+  const reading=input.quantity_reading, frame=reading?.frame;
+  if (!reading || !frame || !isTypedCustomerRequirementRecallFrame(input.question,frame) ||
+      frame.requested_facts[0]==="quantity" && frame.demands?.[0].requested_facts[0]==="quantity") return null;
+  const bad=(detail:string)=>fail("AMBIGUOUS",detail,["quantity"]);
+  const commerce=input.commerce, memory=input.memory;
+  if (input.explicit_handoff || !input.company_id || !input.conversation_id || !input.source_message_id ||
+      !commerce || !memory || commerce.state.version!=="commerce-state-1.0.0" ||
+      memory.version!=="conversation-memory-1.0.0" ||
+      reading.company_id!==input.company_id || reading.conversation_id!==input.conversation_id ||
+      reading.source_message_id!==input.source_message_id ||
+      commerce.company_id!==input.company_id || commerce.conversation_id!==input.conversation_id ||
+      memory.company_id!==input.company_id || memory.conversation_id!==input.conversation_id ||
+      !Number.isSafeInteger(commerce.revision) || commerce.revision<1 ||
+      !Number.isSafeInteger(memory.memory_revision) || memory.memory_revision<1 ||
+      reading.commerce_revision!==commerce.revision || memory.commerce_state_revision!==commerce.revision ||
+      memory.source_message_id!==input.source_message_id && !hasTrustedPersistedMemoryReadback(input))
+    return bad("READING_CUSTOMER_RECORD_SCOPE_OR_REVISION");
+  const rows=input.trusted_visitor_source_rows??[];
+  if (input.trusted_visitor_source_status!=="verified" || !rows.length || rows.length>500 ||
+      new Set(rows.map(row=>row.id)).size!==rows.length || rows.some(row=>!row.id ||
+        !row.content.trim() || row.content.length>2400 || row.id===input.source_message_id &&
+        row.content.normalize("NFKC").trim()!==input.question.normalize("NFKC").trim()))
+    return bad("READING_CUSTOMER_RECORD_SOURCE_NOT_VERIFIED");
+  const active=commerce.state.entities.filter(entity=>
+    !["cancelled","deferred","superseded"].includes(entity.status));
+  if (!active.length) return bad("READING_CUSTOMER_RECORD_NOT_FOUND");
+  if (frame.referents.some(ref=>ref.source!=="persistent_state" || ref.confidence<.72 ||
+      !active.some(entity=>entity.entity_id===ref.ref))) return bad("READING_CUSTOMER_RECORD_REFERENT_INVALID");
+  const selected=active.filter(entity=>frame.referents.some(ref=>ref.ref===entity.entity_id));
+  const literal=resolveSourceOwnedSubject(commerce.state,input.question,{include_inactive:true});
+  if (selected.length===1 && (literal.kind==="ambiguous" ||
+      literal.kind==="one" && literal.entity.entity_id!==selected[0].entity_id))
+    return bad("READING_CUSTOMER_RECORD_SUBJECT_CONFLICT");
+  // A missing referent must not silently choose the only item or claim an
+  // absent count. More than one retained item requires an explicit choice.
+  if (frame.ambiguity.is_ambiguous || frame.demands![0].ambiguity.is_ambiguous || selected.length!==1)
+    return bad("READING_CUSTOMER_RECORD_SELECT_ENTITY");
+  const entity=selected[0], source=entity.provenance.source_message_id;
+  if (entity.provenance.source_type!=="customer" || !source || source===input.source_message_id ||
+      !customerOwnedDisplayLabel(entity) || rows.filter(row=>row.id===source).length!==1)
+    return bad("READING_CUSTOMER_RECORD_ENTITY_SOURCE_INVALID");
+  const projection=memory.active_entities.filter(item=>item.entity_id===entity.entity_id);
+  const facts=memory.current_customer_facts.filter(fact=>fact.key===`entity:${entity.entity_id}:quantity`);
+  if (projection.length!==1 || projection[0].status!=="active" ||
+      memory.cancelled_or_superseded.some(fact=>fact.entity_id===entity.entity_id&&fact.source_message_id===source))
+    return bad("READING_CUSTOMER_RECORD_MEMORY_MISMATCH");
+  const quantity=knownCommerceQuantity(entity), evidence:RecallEvidence[]=[];
+  if (quantity!==null) {
+    const proof=entity.quantity_evidence;
+    if (!proof || !verifyCommerceQuantityEvidence(entity,{...input,revision:commerce.revision},rows))
+      return bad("READING_CUSTOMER_RECORD_FIELD_SOURCE_INVALID");
+    const unitSource=commerceQuantityUnitSourceMessageId(proof);
+    if (!unitSource || facts.length!==1 || facts[0].authority!=="canonical_commerce" ||
+        facts[0].entity_id!==entity.entity_id || facts[0].value!==quantity ||
+        facts[0].source_message_id!==proof.source_message_id ||
+        projection[0].quantity!==quantity || projection[0].requested_quantity!==quantity ||
+        projection[0].current_requirements.unit!==proof.unit)
+      return bad("READING_CUSTOMER_RECORD_MEMORY_MISMATCH");
+    evidence.push({fact_type:"quantity",state_path:`entities.${commerce.state.entities.indexOf(entity)}.quantity`,
+      value:quantity,authority:"CURRENT_CUSTOMER_MEMORY",entity_id:entity.entity_id,
+      entity_label:customerOwnedDisplayLabel(entity),region:null,evidence_source_message_id:proof.source_message_id,
+      temporal_scope:"current",source_kind:"reading_field_quantity_evidence",quantity_unit:proof.unit,
+      quantity_unit_source_kind:"canonical_customer_attribute",quantity_unit_source_message_id:unitSource});
+  } else {
+    // The record's explicit null is narrower than absence from all history.
+    // A legacy default, a stale numeric projection or an orphaned proof is
+    // an integrity problem, never a safe "not stated" answer.
+    if (entity.quantity!==null || entity.quantity_evidence || facts.length ||
+        projection[0].quantity!==null || projection[0].requested_quantity!==null)
+      return bad("READING_CUSTOMER_RECORD_UNKNOWN_NOT_PROVEN");
+    const original=rows.find(row=>row.id===source)!;
+    if (!sourceOwnedSubjectLabels(entity).some(label=>phrase(original.content,label)))
+      return bad("READING_CUSTOMER_RECORD_ENTITY_SOURCE_INVALID");
+    evidence.push({fact_type:"quantity",state_path:`entities.${commerce.state.entities.indexOf(entity)}.quantity`,
+      value:null,authority:"CURRENT_CUSTOMER_MEMORY",entity_id:entity.entity_id,
+      entity_label:customerOwnedDisplayLabel(entity),region:null,evidence_source_message_id:source,
+      temporal_scope:"current",source_kind:"verified_current_record_quantity_unknown"});
+  }
+  return {handled:true,authority:"CURRENT_CUSTOMER_MEMORY",
+    fact_type:quantity===null?"reading_record_quantity_unknown":"quantity",state_path:evidence[0].state_path,
+    value:quantity,provenance:{company_id:input.company_id,conversation_id:input.conversation_id,
+      source_message_id:input.source_message_id,memory_revision:memory.memory_revision,
+      commerce_state_revision:commerce.revision,commerce_source_message_id:commerce.source_message_id,evidence}};
+}
+
 /** Semantic understanding proposes a field, not an exclusive answer route.
  * F1/S3 + F3/S4: preserve the preexisting typed resolver for unsupported
  * or compound recalls, while scope/source/merchant protections fail closed. */
@@ -3005,6 +3134,8 @@ export function resolveConversationRecall(
   input: ConversationRecallInput,
 ): ConversationRecallDecision {
   if (input.explicit_handoff) return fail("NOT_A_RECALL_QUERY", "HANDOFF_PRECEDENCE");
+  const typedRecord=typedCustomerRequirementRecall(input);
+  if(typedRecord)return typedRecord;
   const readingQuantity=readingFirstQuantityRecall(input);
   if(readingQuantity)return readingQuantity;
   const partition=resolveSourceVerifiedUnitPartition(input);
@@ -3722,6 +3853,11 @@ export function renderConversationRecall(
     const e=decision.provenance.evidence[0];return language==="en"?`You requested ${e.value} ${e.quantity_unit} (${e.entity_label}).`:`你之前提出的${e.entity_label}數量是 ${e.value} ${e.quantity_unit}。`;
   }
   if(decision.fact_type==="reading_quantity_absent")return language==="en"?"In the verified conversation history, you have not provided a quantity for this item.":language==="zh-CN"?"在已核实的对话记录中，你未提供这个项目的数量。":"在已核實的對話記錄中，你未提供這個項目的數量。";
+  if(decision.fact_type==="reading_record_quantity_unknown"){
+    const label=decision.provenance.evidence[0]?.entity_label;
+    return language==="en"?`The current verified customer record for ${label} has no stated quantity.`:
+      language==="zh-CN"?`目前已核实的${label}客户记录未注明数量。`:`目前已核實的${label}客戶記錄未註明數量。`;
+  }
   if(decision.fact_type==="quantity+unit_partition"){
     const facts=decision.provenance.evidence;
     const a=facts.find(e=>e.fact_type==="quantity"&&e.temporal_scope==="current");

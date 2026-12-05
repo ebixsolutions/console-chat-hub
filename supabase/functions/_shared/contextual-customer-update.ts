@@ -1073,12 +1073,22 @@ export function parseScopedAreaClause(clause:string,scope:string,action:"observe
  const unit:ScopedAreaUnit=/^(?:平方[呎尺]|sq\.?\s*ft|square feet|ft2)$/iu.test(m[2])?"sq_ft":"sq_m";
  return {scope,amount,unit,approximate};
 }
+// Legacy deltas may omit intent while explicitly carrying a customer-fact
+// correction. Recognize that sparse shape at the source consumer instead of
+// relabelling the writer frame through the unrelated KB projection. This is
+// only a candidate; both area readers still verify literal scope/value/unit,
+// original ownership, prior receipts and the current CAS revision below.
+function isUnlabelledCustomerFactCorrection(frame:CommerceSemanticFrame):boolean {
+ return frame.intent==="unknown" && frame.operation==="UPDATE_ITEM" && frame.customer_correction &&
+   Boolean(frame.customer_facts?.length) && !frame.entities.length && !frame.referents.length &&
+   !frame.demands?.length && !frame.requested_facts.length;
+}
 // Decode the retained measurement-frame shape only from a complete original
 // exchange. Fact keys do not select a scope, unit, owner or quantity.
 export function sourceAreaFrame(state:ConversationCommerceState,c:ContextualSourceContext,text:string,
  f:CommerceSemanticFrame|null|undefined,history:PairedHistory):CommerceSemanticFrame|null {
  if(!f || !f.customer_facts?.length || f.customer_facts.length>8 || f.referents.length || f.entities.length ||
-   f.demands?.length || !(f.intent==="customer_context_update" || (f.customer_correction && f.intent==="customer_guidance")) || f.additive || f.ambiguity.is_ambiguous ||
+   f.demands?.length || !(f.intent==="customer_context_update" || (f.customer_correction && f.intent==="customer_guidance") || isUnlabelledCustomerFactCorrection(f)) || f.additive || f.ambiguity.is_ambiguous ||
    f.explicit_negations.length || f.requested_facts.length || f.confidence<.9 ||
    [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].some(x=>x!=="none"&&x!=="unknown"))return null;
  if(new Set(f.customer_facts.map(fact=>fact.key)).size!==f.customer_facts.length)return null;
@@ -1144,7 +1154,7 @@ export function mixedScopedAreaReceipt(previous:ConversationCommerceState,state:
  context:ContextualSourceContext|undefined,source:string,frame:CommerceSemanticFrame|null|undefined,history:PairedHistory):ScopedAreaReceipt|null{
  if(!validSourceContext(context)||!frame || frame.confidence<.9 || frame.ambiguity.is_ambiguous || frame.additive ||
     frame.explicit_negations.length || !frame.customer_facts?.length ||
-    !["customer_context_update","customer_guidance"].includes(frame.intent) ||
+    (!["customer_context_update","customer_guidance"].includes(frame.intent) && !isUnlabelledCustomerFactCorrection(frame)) ||
     [frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state].some(v=>v!=="none"&&v!=="unknown"))return null;
  const text=pairedText(source),action=frame.customer_correction?"correct":"observe";
  const clauses=mixedAreaClauses(text,action);
