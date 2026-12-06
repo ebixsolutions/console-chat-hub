@@ -225,3 +225,23 @@ for(const sample of [
  assert(f.commits[0].content.includes(sample.context),'required proved background must be echoed');
  assert.equal(g1Kb(f),0);
 });
+
+// Source-ambiguous evidence stays rejected; its user-visible recovery is not a system outage.
+test('P1 evidence ambiguous predicate retains source rejection and asks for a truthful restatement',async()=>{
+ const context='Our workshop theme is alpine and our budget is flexible';
+ const row=p1Row({context,evidence:{...p1Evidence(),source_quote:context,predicate_quote:'is'}});
+ const f=p1Fixture(row);assert.equal((await f.run()).status,200);
+ assert.equal(f.commits.length,1);
+ const meta=f.commits[0].metadata;
+ assert.equal(meta.source_error_code,'LLM_INVALID_OUTPUT');
+ assert.equal(meta.semantic_failure_receipt.stage,'semantic_source_binding');
+ assert.equal(meta.semantic_failure_receipt.contract_rejection,'canonical_fact_evidence');
+ assert.equal(meta.generation_success,false);
+ assert.match(f.commits[0].content,/not recorded.*request|暫未記錄|暂未记录/u);
+ assert.match(f.commits[0].content,/restate|重新講清楚|重新说明/u);
+ assert.equal((f.tables.conversation_commerce_state??[]).length,0);
+ assert.equal((f.tables.conversation_memory_state??[]).length,0);
+ assert.equal(f.requests.filter(r=>r.url.includes('/rag/context-search')).length,0);
+ assert(!repairAcknowledged(f));
+ const after=await f.run();assert.equal(after.status,200);assert.equal(f.commits.length,1);
+});

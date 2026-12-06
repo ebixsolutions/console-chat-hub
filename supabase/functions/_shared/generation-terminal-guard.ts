@@ -106,7 +106,24 @@ export function historicalQuoteValidityReply(
 export function terminalRecoveryReply(
   language: "zh-TW" | "zh-CN" | "en",
   failure?: ExecutionFailure,
+  semanticSourceRejection?: Readonly<{
+    source_message_id: string;
+    stage: string | null;
+    contract_rejection: string | null;
+  }>,
 ): string {
+  // Only the existing private, same-source receipt can identify a rejected
+  // fact-evidence binding. Clarify without relaxing rejection, retrying the
+  // model, authorizing a write, or changing the recorded technical failure.
+  if (failure?.code === "LLM_INVALID_OUTPUT" && failure.stage === "canonical_validation" &&
+      failure.retryable === false && failure.source_message_id &&
+      semanticSourceRejection?.source_message_id === failure.source_message_id &&
+      semanticSourceRejection.stage === "semantic_source_binding" &&
+      semanticSourceRejection.contract_rejection === "canonical_fact_evidence") {
+    if (language === "en") return "I could not confirm one of the details you mentioned, so I have not recorded this request yet. Could you restate what you need and the relevant detail? You can also ask for a human support agent.";
+    if (language === "zh-CN") return "你提到的有一项资料我未能确认，因此暂未记录这次需求。可以请你重新说明你的需求及相关资料吗？你也可以要求人工客服协助。";
+    return "你提到嘅資料有一項我未能確認，所以暫未記錄今次需求。可以請你重新講清楚你嘅需求同相關資料嗎？你亦可以要求真人客服協助。";
+  }
   // A closed price-authority rejection is an unresolved price question, not
   // evidence of a provider/configuration fault. Preserve the B2 block and do
   // not repeat the amount, promise a transfer, or retry an unverified quote.

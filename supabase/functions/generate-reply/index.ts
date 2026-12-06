@@ -2502,8 +2502,12 @@ async function persistTerminalRecovery(
       http_status: originalResponse?.status,
       b2_code: b2Code,
     });
-    const reply = terminalRecoveryReply(language, diagnostic);
     const semanticReceipt = originalResponse ? semanticFailureReceipts.get(originalResponse) : undefined;
+    const sameSourceSemanticRejection = semanticReceipt?.input.source_message_id === sourceMessageId
+      ? { source_message_id: sourceMessageId, stage: semanticReceipt.stage,
+          contract_rejection: semanticReceipt.contract_rejection }
+      : undefined;
+    const reply = terminalRecoveryReply(language, diagnostic, sameSourceSemanticRejection);
     const committed = await commitAiReplyWithControlGate(
       admin,
       conversationId,

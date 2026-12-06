@@ -190,6 +190,33 @@ Deno.test("Task1C truthful B2 terminal diagnostic preserves the existing safe cu
   }
 });
 
+Deno.test("C3 same-source fact-evidence rejection asks for clarification without changing failure authority", () => {
+  const source = "33333333-3333-4333-8333-333333333333";
+  const failure = executionFailure("LLM_INVALID_OUTPUT", {stage:"canonical_validation",source_message_id:source});
+  const receipt = {source_message_id:source,stage:"semantic_source_binding",contract_rejection:"canonical_fact_evidence"};
+  const before = JSON.stringify(failure);
+  for (const language of ["en", "zh-CN", "zh-TW"] as const) {
+    const reply = terminalRecoveryReply(language, failure, receipt);
+    assert(reply !== terminalRecoveryReply(language, failure), "same-source refusal still uses a technical-error reply");
+    assert(/not recorded|暂未记录|暫未記錄/u.test(reply), "no false acknowledgement");
+    assert(/restate|重新说明|重新講清楚/u.test(reply), "truthful clarification required");
+    assert(!reply.includes(source) && !reply.includes(failure.code), "private failure labels leaked");
+    for (const invalid of [undefined, {...receipt,source_message_id:"44444444-4444-4444-8444-444444444444"},
+      {...receipt,stage:"semantic_contract"}, {...receipt,contract_rejection:"canonical_demand_source_quote"}]) {
+      assert(terminalRecoveryReply(language,failure,invalid) === terminalRecoveryReply(language,failure),"unrelated rejection acquired clarification authority");
+    }
+    const timeout = executionFailure("LLM_TIMEOUT",{source_message_id:source});
+    assert(terminalRecoveryReply(language,timeout,receipt) === terminalRecoveryReply(language,timeout),"timeout behavior changed");
+    const decision = evaluateB2BeforeCommit({proposed_response:reply,persistence_kind:"ai_reply",snapshot:{
+      conversation_id:"11111111-1111-4111-8111-111111111111",company_id:"22222222-2222-4222-8222-222222222222",
+      source_message_id:source,commerce_state_revision:0,commerce_state_source_message_id:null,
+      state:createEmptyConversationCommerceState(),
+    },metadata:{response_route:"terminal_failure_recovery"}});
+    assert(decision.decision === "allow", "clarification must satisfy unchanged B2: " + decision.code);
+  }
+  assert(JSON.stringify(failure) === before && failure.retryable === false,"technical refusal was changed");
+});
+
 Deno.test("C3 historical quote validity reply passes frozen B2 without asserting current price", () => {
   const state = createEmptyConversationCommerceState();
   state.quotes = [{
