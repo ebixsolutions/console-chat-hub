@@ -1,5 +1,5 @@
 import { factualSubject, literalFactualSubject } from "./conversation-semantic-contract.ts";
-import { bindCustomerFactEvidence, proveCompositionalFactRelation, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles } from "./commerce-fact-evidence.ts";
+import { bindCustomerFactEvidence, customerFactKeyProtected, proveCompositionalFactRelation, proveRegistryFactRelation, registryClauseRelation, registryFactRelation, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles } from "./commerce-fact-evidence.ts";
 import { matchesReferenceLabel } from "./industry-agent-registry.ts";
 import { sourceOwnedSubjectLabels } from "./commerce-subject-resolution.ts";
 import { classifyHandoffIntent, splitHandoffClauses } from "./handoff-intent.ts";
@@ -1836,6 +1836,7 @@ const p2RequirementScope = (() => {
     if(/\b(?:used to|formerly|previously|but now|instead|no longer|want|need|would like|request|order|buy|purchase|book|pay|refund|calculate|compute|add up)\b|原先|以前|之前|曾經|曾经|而家轉|而家改|現在改|现在改|改為|改为|順便|顺便|另外要|仲要|再要|計算|计算|計下|算下|加埋/iu.test(q))return "UNSAFE";
     const ordered=[...assigned].sort((a,b)=>a.start-b.start),facts=proposed.customer_facts??[];
     if(!ordered.length||new Set(ordered.map(x=>x.index)).size!==ordered.length)return "UNSAFE";
+    const allEvidence=[...evidence.bindings.values()];let semanticUnproven=false,registryProven=0;
     const slots:Array<{key:string;value:string;numeric:boolean;labelOnly?:boolean}>=[];let skeleton="",cursor=0;
     for(const span of ordered){
       const fact=facts[span.index];
@@ -1852,9 +1853,24 @@ const p2RequirementScope = (() => {
         // Each fact may anchor its own complete relationship inside a
         // conjunction. The entire enclosing clause is still proved below;
         // an omitted qualifier, other fact or action cannot disappear here.
-        if(!core||!verifyBoundCustomerFactEvidenceRoles(question,fact.key,anchored)||
-            coreStart<at||coreStart+core.length>at+q.length||
+        const inside=coreStart>=at&&coreStart+core.length<=at+q.length;
+        // A registry relation proves its own conjunct and the coverage of its
+        // whole quoted clause, so that clause may contain this source slice.
+        const registry=proveRegistryFactRelation(question,fact.key,anchored,allEvidence);
+        const spanning=registry&&at>=anchored.clause.start&&at+q.length<=anchored.clause.end;
+        if(!core||(!inside&&!spanning)||
             at+span.start<anchored.value.start||at+span.end>anchored.value.end)return "UNSAFE";
+        // Source-valid evidence whose relation is not proved is semantic
+        // non-proof (never a decoder failure and never an admitted fact).
+        if(registry)registryProven++;
+        else if(!verifyBoundCustomerFactEvidenceRoles(question,fact.key,anchored)){
+          // Only an affirmative customer-owned clause that the registry does
+          // not understand may be separated; an understood relation that
+          // contradicts the proposed key/roles, protected or non-current
+          // meaning keeps the original complete rejection.
+          if(registryFactRelation(question,fact.key,anchored,allEvidence)!=="UNKNOWN")return "UNSAFE";
+          semanticUnproven=true;
+        }
       }
       const value=q.slice(span.start,span.end);
       const typed=!!fact.value&&typeof fact.value==="object"&&!Array.isArray(fact.value)&&
@@ -1868,9 +1884,32 @@ const p2RequirementScope = (() => {
     }
     skeleton+=q.slice(cursor);
     if(literalCommerceNumberTokens(q).some(n=>!ordered.some(s=>n.start>=s.start&&n.end<=s.end)))return "UNSAFE";
+    // F4: only a positively separable clause may leave its independently
+    // proved requirement committed; a reference into the requirement keeps
+    // the original rejection. Nothing unproved is stored or echoed.
+    const separable=!/\b(?:it|its|them|they|that|those|these|this|one|ones|each|same|there|then|otherwise)\b|佢|它|這|这|呢|嗰|那|同樣|同样|一樣|一样|否則|否则/iu.test(q);
+    if(semanticUnproven)return separable?"UNPROVEN_SAFE":"UNSAFE";
+    // G1 registry route: every fact of this clause proved its own relation.
+    if(registryProven===ordered.length)return "PROVEN";
     const original=classifyF4ContextRelation({skeleton,slots});
+    const keyAware=proveCompositionalFactRelation({skeleton,slots});
+    const withEvidence=ordered.some(x=>evidence.bindings.has(x.index));
+    // G4: a frame without evidence gets the same server-owned relation
+    // contract over the spans the server allocated itself.
+    const allocated=ordered.map(x=>[x.start,x.end] as const);
+    const verdicts=withEvidence?[]:ordered.map((x,i)=>registryClauseRelation(q,facts[x.index].key,allocated,i));
+    // The original shape catalogue admits some relations without reading the
+    // proposed key. Where the registry understands the same relation and it
+    // contradicts that key (and no key-aware proof agrees), nothing is stored.
+    if(original==="PROVEN"&&!keyAware&&(verdicts.some(v=>v==="MISMATCH")||
+        ordered.some(x=>customerFactKeyProtected(facts[x.index].key))))return "UNSAFE";
     if(original!=="UNSAFE")return original;
-    return proveCompositionalFactRelation({skeleton,slots})?"PROVEN":"UNSAFE";
+    if(keyAware)return "PROVEN";
+    // Every fact proved -> admitted; an affirmative customer-owned clause the
+    // registry does not understand -> positively separated; else rejected.
+    if(withEvidence)return "UNSAFE";
+    if(verdicts.every(v=>v==="PROVEN"))return "PROVEN";
+    return separable&&verdicts.every(v=>v==="PROVEN"||v==="UNKNOWN")?"UNPROVEN_SAFE":"UNSAFE";
   }
 
   function sourceBoundCustomerRequirementScope(question:string,proposed:unknown):Scope {

@@ -412,3 +412,164 @@ Deno.test("Reading fact evidence runtime: compound source independently owns two
   assert(!out.reply?.includes("not recorded"), "neither proved compound fact is downgraded");
 });
 
+// ---------------------------------------------------------------------------
+// G1 registry route / F1-F5 successor regressions (development, not acceptance).
+// ---------------------------------------------------------------------------
+type RegistryFact = {key: string; value: string | number; subject: string; predicate: string; quote: string};
+function registryTurn(background: string, list: RegistryFact[], withEvidence = true, zh = false) {
+  const turn = reading({
+    background, requirement: zh ? "我想要五包手帶。" : "I need 5 packs of wristbands.",
+    name: zh ? "手帶" : "wristbands", quantity: 5, unit: zh ? "包" : "packs",
+    facts: list.map((x): Fact => withEvidence
+      ? {key: x.key, value: x.value, evidence: proof(background, x.subject, x.predicate, x.quote)}
+      : {key: x.key, value: x.value}),
+  });
+  if (zh) turn.frame.language = "zh-TW";
+  return turn;
+}
+function assertSeparated(fixture: ReturnType<typeof storage>, out: Awaited<ReturnType<ReturnType<typeof storage>["run"]>>,
+  source: string, forbidden: string[], label: string) {
+  assert(out, label + ": runtime outcome required");
+  equal(facts(fixture.live.state), {}, label + ": unproved fact is not stored");
+  equal(out.route, "commerce_state_answer", label + ": no KB route");
+  equal(fixture.live.writes, 1, label + ": only the independently proved requirement is written");
+  assertItem(fixture.live.state, "wristbands", 5, "packs", source);
+  assert(!out.source_owned_add_context_facts?.length, label + ": no admitted-fact projection");
+  assert(out.reply && /not recorded the remaining detail/i.test(out.reply), label + ": truthful targeted clarification");
+  for (const word of forbidden) assert(!out.reply.includes(word), label + ": unproved value is not echoed as recorded: " + word);
+}
+
+for (const sample of [
+  {id: "owned place floor", background: "My studio is on the third floor.",
+    fact: {key: "studio_floor", value: "third floor", subject: "My studio", predicate: "is on", quote: "third floor"}},
+  {id: "classification", background: "My bike is a tandem.",
+    fact: {key: "bike_type", value: "tandem", subject: "My bike", predicate: "is", quote: "tandem"}},
+  {id: "full possessor chain", background: "My neighbour's theme is coral.",
+    fact: {key: "neighbour_theme", value: "coral", subject: "My neighbour's theme", predicate: "is", quote: "coral"}},
+  {id: "typed colour of owned item", background: "My jacket is blue.",
+    fact: {key: "jacket_colour", value: "blue", subject: "My jacket", predicate: "is", quote: "blue"}},
+]) Deno.test("G1 registry runtime: " + sample.id + " is stored, read back and echoed", async () => {
+  const fixture = storage(), source = "registry-" + sample.id.replace(/ /g, "-");
+  const out = await fixture.run(registryTurn(sample.background, [sample.fact]), source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "registry relation admits the complete turn");
+  equal(out.route, "commerce_state_answer", "no KB for customer context");
+  equal(fixture.live.writes, 1, "single canonical write");
+  assertFact(fixture.live.state, sample.fact.key, sample.fact.value, source);
+  assertItem(fixture.live.state, "wristbands", 5, "packs", source);
+  equal(out.source_owned_add_context_facts, [{key: sample.fact.key, value: sample.fact.value}], "typed readback projection");
+  assert(out.reply?.includes(String(sample.fact.value)), "required fact echoed");
+  assert(!/not recorded/i.test(out.reply ?? ""), "no downgrade of a proved fact");
+});
+
+Deno.test("G1 registry runtime: Chinese shared-owner clause proves each fact from its own conjunct", async () => {
+  const fixture = storage(), source = "registry-zh-compound";
+  const background = "我星期四下晝四點嚟攞，預算上限係900蚊。";
+  const out = await fixture.run(registryTurn(background, [
+    {key: "pickup_day", value: "星期四", subject: "我", predicate: "嚟攞", quote: "星期四"},
+    {key: "pickup_time", value: "下晝四點", subject: "我", predicate: "嚟攞", quote: "下晝四點"},
+    {key: "budget_cap", value: "900蚊", subject: "預算上限", predicate: "係", quote: "900蚊"},
+  ], true, true), source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "three local relations");
+  const stored = facts(fixture.live.state);
+  equal(Object.keys(stored).sort(), ["budget_cap", "pickup_day", "pickup_time"], "exactly the three proposed keys");
+  equal([stored.pickup_day.value, stored.pickup_time.value, stored.budget_cap.value], ["星期四", "下晝四點", "900蚊"], "exact values");
+  for (const fact of Object.values(stored)) equal([fact.provenance.source_type, fact.provenance.source_message_id],
+    ["customer", source], "customer provenance on the current message");
+  equal(fixture.live.writes, 1, "single canonical write");
+});
+
+for (const sample of [
+  {id: "C02 approximation has no approved value representation", background: "Our budget is approximately 5000.", forbidden: [],
+    fact: {key: "budget", value: 5000, subject: "Our budget", predicate: "is", quote: "5000"}},
+  {id: "unknown relation stays unproven", background: "My garden slopes steeply.", forbidden: [],
+    fact: {key: "garden_gradient", value: "steeply", subject: "My garden", predicate: "slopes", quote: "steeply"}},
+]) Deno.test("F1-F4 runtime: " + sample.id + " -> requirement only, targeted clarification, no fact", async () => {
+  const fixture = storage(), source = "separated-" + sample.id.slice(0, 3);
+  const out = await fixture.run(registryTurn(sample.background, [sample.fact]), source);
+  assertSeparated(fixture, out, source, sample.forbidden, sample.id);
+});
+
+for (const sample of [
+  {id: "C01 key names a different owned thing", background: "My jacket is blue.",
+    fact: {key: "hair_color", value: "blue", subject: "My jacket", predicate: "is", quote: "blue"}},
+  {id: "C03 inner possessor missing from key", background: "My neighbour's theme is coral.",
+    fact: {key: "theme", value: "coral", subject: "My neighbour's theme", predicate: "is", quote: "coral"}},
+  {id: "role spans exchanged", background: "Our group has 14 people.",
+    fact: {key: "group_size", value: 14, subject: "Our group", predicate: "Our", quote: "14"}},
+]) Deno.test("F2 mismatch runtime: " + sample.id + " keeps the original complete rejection", async () => {
+  const fixture = storage();
+  const out = await fixture.run(registryTurn(sample.background, [sample.fact]), "mismatch-source");
+  assertNoCurrentPromotion(fixture, out, sample.id);
+  equal(fixture.live.writes, 0, "an understood relation that contradicts the proposal authorises nothing");
+  equal(fixture.live.revision, 0, "no revision");
+});
+
+for (const sample of [
+  {id: "C04 financial balance", background: "My invoice balance is zero.",
+    fact: {key: "outstanding_balance", value: 0, subject: "My invoice balance", predicate: "is", quote: "zero"}},
+  {id: "protected key over a harmless clause", background: "My jacket is blue.",
+    fact: {key: "order_status", value: "blue", subject: "My jacket", predicate: "is", quote: "blue"}},
+  {id: "deposit amount", background: "My deposit is 500.",
+    fact: {key: "deposit", value: 500, subject: "My deposit", predicate: "is", quote: "500"}},
+]) Deno.test("F2 protected runtime: " + sample.id + " is never written from a customer clause", async () => {
+  const fixture = storage();
+  const out = await fixture.run(registryTurn(sample.background, [sample.fact]), "protected-source");
+  equal(facts(fixture.live.state), {}, "no protected or mis-keyed fact");
+  assert(!out?.source_owned_add_context_facts?.length, "no admitted-fact projection");
+  assert(!Object.keys(facts(fixture.live.state)).some(k => /balance|order|deposit/.test(k)), "no protected key in state");
+});
+
+Deno.test("F2 runtime: two facts cannot exchange values across coordinated relations", async () => {
+  const fixture = storage(), background = "My theme is coral and our colour is blue.";
+  const out = await fixture.run(registryTurn(background, [
+    {key: "theme", value: "blue", subject: "My theme", predicate: "My theme is", quote: "blue"},
+    {key: "colour", value: "coral", subject: "our colour", predicate: "our colour is", quote: "coral"},
+  ]), "swap-source");
+  equal(facts(fixture.live.state), {}, "swapped values are never stored");
+  assert(!out?.source_owned_add_context_facts?.length, "no admitted-fact projection");
+  const straight = storage(), source = "swap-straight-source";
+  const ok = await straight.run(registryTurn(background, [
+    {key: "theme", value: "coral", subject: "My theme", predicate: "My theme is", quote: "coral"},
+    {key: "colour", value: "blue", subject: "our colour", predicate: "our colour is", quote: "blue"},
+  ]), source);
+  equal(ok?.reason, "reading_add_requirements_committed", "each value with its own relation is admitted");
+  const stored = facts(straight.live.state);
+  equal(Object.keys(stored).sort(), ["colour", "theme"], "exactly the two proposed keys");
+  equal([stored.theme.value, stored.colour.value], ["coral", "blue"], "each value stays with its own relation");
+});
+
+Deno.test("F2 runtime: an omitted coordinated action is never covered by a proved neighbour relation", async () => {
+  const fixture = storage(), background = "My garden faces south and throw in a sprinkler too.";
+  const out = await fixture.run(registryTurn(background, [
+    {key: "garden_aspect", value: "south", subject: "My garden", predicate: "faces", quote: "south"}]), "omitted-action");
+  equal(facts(fixture.live.state), {}, "incomplete clause stores no fact");
+  assert(!(out?.reply ?? "").startsWith("I've noted your requirements:") || /not recorded/i.test(out?.reply ?? ""),
+    "never a silent complete acknowledgement");
+});
+
+for (const remark of ["Hope you're having a good day.", "Thanks in advance.", "Sorry to bother you."])
+  Deno.test("F5 runtime: positively typed courtesy needs no KB or clarification: " + remark, async () => {
+    const fixture = storage(), source = "f5-courtesy";
+    const out = await fixture.run(reading({background: remark, requirement: "I need 2 boxes of ribbons.",
+      name: "ribbons", quantity: 2, unit: "boxes"}), source);
+    assert(out, "runtime outcome required");
+    equal(out.reason, "reading_add_requirements_committed", "courtesy does not block confirmation");
+    equal(out.route, "commerce_state_answer", "no KB");
+    equal(facts(fixture.live.state), {}, "no invented fact");
+    assertItem(fixture.live.state, "ribbons", 2, "boxes", source);
+    assert(out.reply && !/clarify|not recorded/i.test(out.reply), "no needless clarification");
+  });
+
+Deno.test("F5 runtime: hypothetical customer-only evidence asks for the detail and never reaches a KB route", async () => {
+  const fixture = storage(), background = "If our group had 14 people we would come Saturday.";
+  const out = await fixture.run(registryTurn(background, [
+    {key: "group_size", value: 14, subject: "our group", predicate: "had", quote: "14"}]), "f5-hypothetical");
+  assert(out, "runtime outcome required");
+  equal(out.route, "commerce_state_answer", "customer-only unresolved context is not a KB lookup");
+  equal(out.persist_result, "read_only", "nothing is written");
+  equal(facts(fixture.live.state), {}, "no hypothetical promotion");
+  equal(fixture.live.writes, 0, "no write");
+  assert(!(out.reply ?? "").includes("Saturday") && !(out.reply ?? "").includes("14"), "no hypothetical echo");
+});

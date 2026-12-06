@@ -9,8 +9,7 @@ import {
 import {
   COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA,
   normalizeCustomerFactEvidence,
-  type CommerceCustomerFactEvidence,
-} from "./commerce-fact-evidence.ts";
+  type CommerceCustomerFactEvidence, CUSTOMER_FACT_REGISTRY_KEY_GUIDANCE } from "./commerce-fact-evidence.ts";
 export type { CommerceCustomerFactEvidence } from "./commerce-fact-evidence.ts";
 export const COMMERCE_SEMANTIC_FRAME_VERSION = "commerce-semantic-1.0.0" as const;
 
@@ -1942,7 +1941,9 @@ const CUSTOMER_FACT_EVIDENCE_INSTRUCTION = "For ADD_ITEM customer_facts only, th
   "Use the native fact value unchanged. Do not invent a quote, subject, unit, current status, model authority, or numeric offset; " +
   "the server derives positions and independently verifies meaning. If evidence cannot be supplied faithfully, omit this optional " +
   "field rather than fabricating it; retain the required semantic facts/demands and report ambiguity honestly. " +
-  "This extension does not grant state mutation or replace transaction/handoff rules. Keep the existing output and call bounds. ";
+  "This extension does not grant state mutation or replace transaction/handoff rules. Keep the existing output and call bounds. " +
+  // G1: the interpreter proposes keys from the same server-owned registry the verifier applies.
+  CUSTOMER_FACT_REGISTRY_KEY_GUIDANCE + " ";
 export const COMMERCE_SEMANTIC_SYSTEM_PROMPT = CUSTOMER_FACT_EVIDENCE_INSTRUCTION + SEMANTIC_INTERPRETER_SYSTEM +
   COMMERCE_SEMANTIC_PROVIDER_INSTRUCTIONS_V8 +
   "\nFor corrections to a requirement, cancel only the superseded field value, never the item: use UPDATE_ITEM with the new constraint values encoded in constraints and customer_correction=true. Output budget 4096 tokens; emit only current-turn facts/entities, never placeholder customer facts or copied state. Do not include reasoning.";

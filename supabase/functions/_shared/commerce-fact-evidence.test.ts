@@ -5,6 +5,10 @@ import {
   factEvidenceText,
   normalizeCustomerFactEvidence,
   proveCompositionalFactRelation,
+  proveRegistryFactRelation,
+  registryFactRelation,
+  CUSTOMER_FACT_PROTECTED_KEY_TOKENS,
+  CUSTOMER_FACT_REGISTRY_VERSION,
   semanticFactEvidencePresence,
   sourceBoundHarmlessRemark,
   verifyBoundCustomerFactEvidenceRoles,
@@ -481,4 +485,140 @@ Deno.test("implicit handedness and calendar relations derive keys and verify act
     assert(!bindCustomerFactEvidence(source,boundFrame(proposal)).valid,
       "true repeated or partial-word quotes must stay invalid: "+source);
   }
+});
+
+// ---------------------------------------------------------------------------
+// G1 server-owned relation registry (development contracts, not acceptance).
+// ---------------------------------------------------------------------------
+type RegFact = {key: string; subject: string; predicate: string; value: string; status?: string};
+function registry(context: string, list: RegFact[]): string {
+  const text = "I need 5 packs of wristbands. " + context;
+  const bound = bindCustomerFactEvidence(text, {operation: "ADD_ITEM",
+    demands: [{source_quote: text, source_type: "general", requested_facts: []}],
+    customer_facts: list.map(x => ({evidence: {version: 1, status: x.status ?? "current", source_quote: context,
+      subject_quote: x.subject, predicate_quote: x.predicate, value_quote: x.value}}))});
+  if (!bound.valid) return "INVALID";
+  const all = [...bound.bindings.values()];
+  return list.map((x, i) => proveRegistryFactRelation(text, x.key, bound.bindings.get(i)!, all) ? "Y" : "n").join("");
+}
+const one = (context: string, key: string, subject: string, predicate: string, value: string) =>
+  registry(context, [{key, subject, predicate, value}]);
+
+Deno.test("G1 registry: version and protected inventory are server-owned constants", () => {
+  assert(/^g1-\d{4}-\d{2}-\d{2}\.\d+$/.test(CUSTOMER_FACT_REGISTRY_VERSION), "versioned registry");
+  for (const token of ["order", "invoice", "balance", "payment", "refund", "booking", "status", "price", "stock"])
+    assert(CUSTOMER_FACT_PROTECTED_KEY_TOKENS.includes(token), "protected token " + token);
+});
+
+Deno.test("G1 registry: typed productions derive the canonical key from the fact's own relation", () => {
+  for (const [context, key, subject, predicate, value] of [
+    ["My studio is on the third floor.", "studio_floor", "My studio", "is on", "third floor"],
+    ["My bike is a tandem.", "bike_type", "My bike", "is", "tandem"],
+    ["My garden faces south.", "garden_aspect", "My garden", "faces", "south"],
+    ["Our group has 14 people.", "group_size", "Our group", "has", "14"],
+    ["We have 30 guests.", "guest_count", "We", "have", "30"],
+    ["We have 30 guests.", "number_of_guests", "We", "have", "30"],
+    ["Our budget is 5000.", "budget", "Our budget", "is", "5000"],
+    ["My ceiling is $520.", "spend_ceiling", "My ceiling", "is", "$520"],
+    ["My desk is 120 cm wide.", "desk_width", "My desk", "is", "120 cm"],
+    ["My daughter's school is in Sha Tin.", "daughter_school_location", "My daughter's school", "is in", "Sha Tin"],
+    ["Our workshop lasts 3 hours.", "workshop_duration", "Our workshop", "lasts", "3 hours"],
+    ["I will pick up on Tuesday.", "pickup_day", "I", "will pick up on", "Tuesday"],
+    ["我間補習社喺二樓。", "centre_floor", "我間補習社", "喺", "二樓"],
+    ["我架單車係摺合款。", "bike_style", "我架單車", "係", "摺合款"],
+    ["我哋有22個人。", "party_size", "我哋", "有", "22"],
+    ["我的教室在五樓。", "classroom_floor", "我的教室", "在", "五樓"],
+    ["我的窗簾是亞麻材質。", "curtain_material", "我的窗簾", "是", "亞麻"],
+    ["我們的預算是5000元。", "budget", "我們的預算", "是", "5000元"],
+  ] as const) equal(one(context, key, subject, predicate, value), "Y", context + " -> " + key);
+});
+
+Deno.test("G1 registry: a model-chosen key is rejected unless the source relation derives it", () => {
+  for (const [context, key, subject, predicate, value] of [
+    ["My jacket is blue.", "hair_color", "My jacket", "is", "blue"],
+    ["My jacket is blue.", "jacket_type", "My jacket", "is", "blue"],
+    ["My neighbour's theme is coral.", "theme", "My neighbour's theme", "is", "coral"],
+    ["My daughter's school is in Sha Tin.", "school_location", "My daughter's school", "is in", "Sha Tin"],
+    ["Our budget is 5000.", "budget_limit", "Our budget", "is", "5000"],
+    ["We have 30 guests.", "party_size", "We", "have", "30"],
+    ["Our group has 14 people.", "guest_count", "Our group", "has", "14"],
+    ["My garden faces south.", "garden_size", "My garden", "faces", "south"],
+    ["My studio is on the third floor.", "studio_location", "My studio", "is on", "third floor"],
+    ["我的教室在五樓。", "office_floor", "我的教室", "在", "五樓"],
+    ["我養柴犬。", "dog_breed", "我", "養", "柴犬"],
+  ] as const) equal(one(context, key, subject, predicate, value), "n", context + " !-> " + key);
+});
+
+Deno.test("G1 registry: qualifiers, scope, non-customer owners and protected meaning stay unproven", () => {
+  for (const [context, key, subject, predicate, value] of [
+    ["Our budget is approximately 5000.", "budget", "Our budget", "is", "5000"],
+    ["Our budget is at most 5000.", "budget", "Our budget", "is", "5000"],
+    ["Our budget is under 5000.", "budget", "Our budget", "is", "5000"],
+    ["我們的預算大約是5000元。", "budget", "我們的預算", "是", "5000元"],
+    ["Our budget was 5000.", "budget", "Our budget", "was", "5000"],
+    ["Our budget is not 5000.", "budget", "Our budget", "is", "5000"],
+    ["Our budget might be 5000.", "budget", "Our budget", "might be", "5000"],
+    ["Your shop faces south.", "shop_aspect", "Your shop", "faces", "south"],
+    ["The hall has 14 windows.", "hall_window_count", "The hall", "has", "14"],
+    ["My invoice balance is zero.", "invoice_balance", "My invoice balance", "is", "zero"],
+    ["My deposit is 500.", "deposit", "My deposit", "is", "500"],
+    ["My jacket is blue.", "order_status", "My jacket", "is", "blue"],
+  ] as const) equal(one(context, key, subject, predicate, value), "n", context + " !-> " + key);
+  equal(registry("Our budget is 5000.", [{key: "budget", subject: "Our budget", predicate: "is", value: "5000", status: "former"}]),
+    "n", "a non-current status never proves a current fact");
+});
+
+Deno.test("G1 registry: coordination binds each value to its own relation; coverage is only completeness", () => {
+  const context = "My theme is coral and our colour is blue.";
+  equal(registry(context, [
+    {key: "theme", subject: "My theme", predicate: "My theme is", value: "coral"},
+    {key: "colour", subject: "our colour", predicate: "our colour is", value: "blue"}]), "YY", "own values");
+  equal(registry(context, [
+    {key: "theme", subject: "My theme", predicate: "My theme is", value: "blue"},
+    {key: "colour", subject: "our colour", predicate: "our colour is", value: "coral"}]), "nn", "no value borrowing");
+  equal(one("My garden faces south and throw in a sprinkler too.", "garden_aspect", "My garden", "faces", "south"),
+    "n", "an uncovered conjunct defeats the clause");
+  equal(registry("I will pick up on Tuesday at 7am and my ceiling is $520.", [
+    {key: "pickup_day", subject: "I", predicate: "will pick up on", value: "Tuesday"},
+    {key: "pickup_time", subject: "I", predicate: "at", value: "7am"},
+    {key: "spend_ceiling", subject: "my ceiling", predicate: "is", value: "$520"}]), "YYY", "three local relations");
+  equal(registry("I will pick up on Tuesday at 7am and my ceiling is $520.", [
+    {key: "pickup_time", subject: "I", predicate: "will pick up on", value: "Tuesday"},
+    {key: "pickup_day", subject: "I", predicate: "at", value: "7am"},
+    {key: "spend_ceiling", subject: "my ceiling", predicate: "is", value: "$520"}]), "nnY", "day and time are typed by their own values");
+});
+
+Deno.test("G1 registry: role spans must be the relation's own roles", () => {
+  equal(one("Our group has 14 people.", "group_size", "Our group", "Our", "14"), "n", "owner token is not a predicate");
+  equal(one("Our group has 14 people.", "group_size", "group", "has", "14"), "n", "subject must start at the owner");
+});
+
+Deno.test("F4: an unknown relation is distinguished from mismatch, protected and non-current meaning", () => {
+  const verdict = (context: string, key: string, subject: string, predicate: string, value: string) => {
+    const text = "I need 5 packs of wristbands. " + context;
+    const bound = bindCustomerFactEvidence(text, {operation: "ADD_ITEM",
+      demands: [{source_quote: text, source_type: "general", requested_facts: []}],
+      customer_facts: [{evidence: {version: 1, status: "current", source_quote: context,
+        subject_quote: subject, predicate_quote: predicate, value_quote: value}}]});
+    assert(bound.valid, "bound: " + context);
+    return registryFactRelation(text, key, bound.bindings.get(0)!, [...bound.bindings.values()]);
+  };
+  equal(verdict("My garden slopes steeply.", "garden_gradient", "My garden", "slopes", "steeply"), "UNKNOWN", "registry gap");
+  equal(verdict("Our budget is approximately 5000.", "budget", "Our budget", "is", "5000"), "UNKNOWN", "unrepresentable qualifier");
+  equal(verdict("My jacket is blue.", "hair_color", "My jacket", "is", "blue"), "MISMATCH", "understood relation, wrong key");
+  equal(verdict("My neighbour's theme is coral.", "theme", "My neighbour's theme", "is", "coral"), "MISMATCH", "possessor dropped");
+  equal(verdict("Our group has 14 people.", "group_size", "Our group", "Our", "14"), "MISMATCH", "wrong role");
+  equal(verdict("My oven was gas.", "oven_type", "My oven", "was", "gas"), "EXCLUDED", "former scope");
+  equal(verdict("The hall has 14 windows.", "hall_window_count", "The hall", "has", "14"), "EXCLUDED", "non-customer owner");
+  equal(verdict("My invoice balance is zero.", "invoice_balance", "My invoice balance", "is", "zero"), "EXCLUDED", "protected meaning");
+  equal(verdict("My jacket is blue.", "jacket_colour", "My jacket", "is", "blue"), "PROVEN", "derived key");
+});
+
+Deno.test("F5: courtesy is positively typed; unknown text is never harmless", () => {
+  for (const text of ["Hope you're having a good day", "Have a great weekend", "Thanks in advance", "Sorry to bother you",
+    "I really appreciate it", "麻煩你了", "辛苦晒", "唔好意思，打擾晒", "祝你工作順利", "多謝你嘅幫忙"])
+    assert(sourceBoundHarmlessRemark(text), "courtesy: " + text);
+  for (const text of ["Hope you can deliver by Friday", "Have a look at my order", "Thanks, and add 3 more", "Sorry, cancel that",
+    "I appreciate a discount", "麻煩你送貨", "辛苦晒，要多兩盒", "祝你快啲覆我", "My studio is on the third floor", "Hope it is in stock?"])
+    assert(!sourceBoundHarmlessRemark(text), "not courtesy: " + text);
 });

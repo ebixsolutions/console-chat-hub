@@ -1663,8 +1663,12 @@ function extendedSourceBoundRequirementAddition(
 
   const f4Scoped=isF4PureAddBackgroundFrame(frame);
   const factEvidence=bindCustomerFactEvidence(input.text,frame);
-  if(!factEvidence.valid||[...factEvidence.bindings.entries()].some(([i,b])=>
-    !verifyBoundCustomerFactEvidenceRoles(input.text,frame.customer_facts?.[i]?.key??"",b)))return null;
+  // Source-invalid evidence keeps the original rejection. Source-valid but
+  // semantically unproved evidence is decided by the complete F4 clause plan
+  // (admit / positively separated clarification / reject); outside that plan
+  // it can never reach a writer.
+  if(!factEvidence.valid||(!f4Scoped&&[...factEvidence.bindings.entries()].some(([i,b])=>
+    !verifyBoundCustomerFactEvidenceRoles(input.text,frame.customer_facts?.[i]?.key??"",b,[...factEvidence.bindings.values()]))))return null;
   const factSpans:Array<Span&{index:number}>=[];
   const entitySpans:Span[]=bindings.flatMap(b=>{
     const label=normal(b.proposed.name),folded=source.toLowerCase(),needle=label.toLowerCase(),out:Span[]=[];
@@ -1994,8 +1998,10 @@ export function sourceBoundRequirementAddition(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
 ):RequirementAdditionResult {
   const evidence=bindCustomerFactEvidence(input.text,input.semantic_frame??{});
-  if(!evidence.valid||[...evidence.bindings.entries()].some(([i,b])=>
-    !verifyBoundCustomerFactEvidenceRoles(input.text,input.semantic_frame?.customer_facts?.[i]?.key??"",b)))return null;
+  if(!evidence.valid)return null;
+  const evidenceRolesProved=[...evidence.bindings.entries()].every(([i,b])=>
+    verifyBoundCustomerFactEvidenceRoles(input.text,input.semantic_frame?.customer_facts?.[i]?.key??"",b,[...evidence.bindings.values()]));
+  if(!evidenceRolesProved&&!isF4PureAddBackgroundFrame(input.semantic_frame))return null;
   // All legacy, strict and extended ADD ownership paths use the same source veto.
   if(sourceBoundInformationSeeking(input.text))return null;
   // For this affected generic background class, all former strict/legacy
@@ -2005,7 +2011,8 @@ export function sourceBoundRequirementAddition(
     // The complete relational plan may add facts; the independent original
     // Reading token plan may admit only the quantity events it proves.
     const context=extendedSourceBoundRequirementAddition(input,previous,revision);
-    return hasF4ContextProof(context)?context:sourceBoundNumericRequirementAddition(input,previous,revision);
+    // A quantity-only fallback must not silently drop an unproved evidence fact.
+    return hasF4ContextProof(context)?context:evidenceRolesProved?sourceBoundNumericRequirementAddition(input,previous,revision):null;
   }
   const strict=strictSourceBoundRequirementAddition(input,previous,revision);
   const extended=extendedSourceBoundRequirementAddition(input,previous,revision);
@@ -6204,9 +6211,18 @@ export async function runCommerceStateRuntime(
   // Evidence belongs to the complete generic ADD proof plan. It cannot leave
   // that shape through attributes, a specialized fact, missing subjects or an
   // alternate intent and then reach an independent generic writer/Memory path.
-  if(semanticFactEvidencePresence(input.semantic_frame??{})==="present"&&
-      (!isF4AddBackgroundFrame(input.semantic_frame)||
-       !bindCustomerFactEvidence(recapOriginalText,input.semantic_frame??{}).valid)){
+  // F5: a customer-only requirement whose source-valid background evidence
+  // is neither admitted nor positively separated asks for that detail; it is
+  // never sent to an unrelated KB lookup. A real merchant question or a
+  // second-person/merchant-owned subject keeps its original grounded path.
+  const f5Evidence=semanticFactEvidencePresence(input.semantic_frame??{})==="present";
+  const f5Bound=f5Evidence?bindCustomerFactEvidence(recapOriginalText,input.semantic_frame??{}):null;
+  const f5Unresolved=!!f5Bound&&f5Bound.valid&&isF4PureAddBackgroundFrame(input.semantic_frame)&&
+    !sourceBoundInformationSeeking(recapOriginalText)&&
+    !/\b(?:you|your|yours)\b|你|您|貴|贵/iu.test(recapOriginalText.normalize("NFKC"))&&
+    sourceBoundRequirementAddition({...input,text:recapOriginalText},contextualBefore.state,contextualBefore.revision)?.kind!=="handled";
+  if(f5Evidence&&
+      (!isF4AddBackgroundFrame(input.semantic_frame)||!f5Bound!.valid||f5Unresolved)){
     const reply=language==="en"
       ?"Which item do you want to update? Please restate the exact measurement or quantity and its unit."
       :language==="zh-CN"?"你想更改哪一项？请重新说明确切的尺寸或数量，以及单位。"

@@ -139,7 +139,11 @@ export function bindCustomerFactEvidence(
  * This supplements (never replaces) typed-value, complete-scope and CAS proofs. */
 export function verifyBoundCustomerFactEvidenceRoles(
   rawSource:string, key:string, binding:BoundCustomerFactEvidence,
+  all?:readonly BoundCustomerFactEvidence[],
 ):boolean {
+  // Separate acceptance route: the server-owned relation registry. Callers
+  // that do not supply every sibling binding keep the original proof only.
+  if(all&&proveRegistryFactRelation(rawSource,key,binding,all))return true;
   if(typeof rawSource!=="string" || rawSource.length>6000 ||
     typeof key!=="string" || !/^[a-z][a-z0-9_]{0,79}$/iu.test(key) ||
     !binding || !binding.proposal) return false;
@@ -277,9 +281,33 @@ export function semanticFactEvidencePresence(wire: unknown): "present" | "absent
 
 /** Positive courtesy proof: arbitrary unmatched text is not harmless. */
 export function sourceBoundHarmlessRemark(text:string):boolean {
-  const q = factEvidenceText(text).replace(/^[,，;；.!！。\s]+|[,，;；.!！。\s]+$/gu, "");
-  return /^(?:(?:many |much )?thanks(?: (?:very much|so much|a lot|for your help|again))?|thank you(?: (?:very much|so much|for your help|again))?|much appreciated|cheers|good (?:morning|afternoon|evening)|hello|hi|hey)$/iu.test(q) ||
-    /^(?:你好|您好|哈囉|哈啰|嗨|早晨|早上好|午安|晚安|多謝(?:晒|你|你哋|幫忙|帮忙)?|謝謝(?:你|幫忙)?|谢谢(?:你|帮忙)?|唔該(?:晒|你)?|感謝(?:你|幫忙)?|感谢(?:你|帮忙)?)$/u.test(q);
+  const q = factEvidenceText(text).replace(/^[,，;；.!！。\s]+|[,，;；.!！。~～\s]+$/gu, "");
+  if(!q||q.length>80||/[0-9?？@]/u.test(q))return false;
+  // Original closed courtesy forms.
+  if(/^(?:(?:many |much )?thanks(?: (?:very much|so much|a lot|for your help|again))?|thank you(?: (?:very much|so much|for your help|again))?|much appreciated|cheers|good (?:morning|afternoon|evening)|hello|hi|hey)$/iu.test(q) ||
+    /^(?:你好|您好|哈囉|哈啰|嗨|早晨|早上好|午安|晚安|多謝(?:晒|你|你哋|幫忙|帮忙)?|謝謝(?:你|幫忙)?|谢谢(?:你|帮忙)?|唔該(?:晒|你)?|感謝(?:你|幫忙)?|感谢(?:你|帮忙)?)$/u.test(q))return true;
+  // F5: positively typed courtesy families (thanks / well-wishing / apology
+  // for the trouble / sign-off). Each is a complete closed construction over
+  // typed slots; any other word, a request, a fact or a question is not
+  // courtesy, and unknown text is never treated as harmless.
+  const good="(?:good|great|nice|lovely|wonderful|pleasant|fantastic)";
+  const period="(?:day|week|weekend|morning|afternoon|evening|night|one|holiday)";
+  const en=[
+    "(?:thanks|thank you|many thanks|thanks a lot|thanks so much|thank you so much|thank you very much)(?: (?:in advance|again|for (?:your|the) (?:help|time|assistance|support|patience)|for helping))?",
+    "(?:i |we )?(?:really |truly )?appreciate (?:it|that|your help|your time|the help)",
+    "(?:i |we )?hope (?:you are|you're|you’re|your (?:day|week|weekend) is) (?:having |doing )?(?:well|(?:going )?(?:well|great)|(?:a |an )?"+good+"(?: "+period+")?)",
+    "(?:have|wishing you|wish you) (?:a|an) "+good+" "+period+"(?: ahead)?",
+    "(?:sorry|apologies) (?:to bother you|for the trouble|for the bother|to trouble you)",
+    "(?:take care|best wishes|kind regards|best regards|regards|all the best)",
+  ];
+  if(en.some(p=>new RegExp("^(?:"+p+")$","iu").test(q)))return true;
+  const zh=[
+    "(?:麻煩|麻烦|辛苦|有勞|有劳|拜託|拜托|打擾|打扰|勞煩|劳烦)(?:你|您|你哋|你們|你们|大家)?(?:晒|了|啦|喇|囉)?",
+    "(?:唔好意思|不好意思|抱歉)(?:[,，]?(?:打擾|打扰|麻煩|麻烦)(?:你|您)?(?:晒|了|啦)?)?",
+    "(?:多謝|謝謝|谢谢|感謝|感谢|唔該|唔该)(?:你|您|你哋|你們|你们)?(?:嘅|的)?(?:幫忙|帮忙|協助|协助|時間|时间|耐心)?(?:晒|了|啦)?",
+    "(?:祝|願|愿)(?:你|您|你哋|你們|你们)?(?:有(?:個|个)?)?(?:工作順利|工作顺利|生意興隆|生意兴隆|一切順利|一切顺利|順利|顺利|愉快|開心|开心|(?:美好|愉快|開心|开心)(?:嘅|的)?(?:一天|一日|週末|周末))",
+  ];
+  return zh.some(p=>new RegExp("^(?:"+p+")$","u").test(q));
 }
 
 /** Small typed relations compose across source clauses. This proves only the
@@ -438,3 +466,355 @@ export function proveCompositionalFactRelation(input:{
   }
   return parts.length===slots.length;
 }
+
+/* ===========================================================================
+ * G1 — server-owned customer-fact relation registry (versioned).
+ *
+ * Evidence proposes segments; it never authorises a key. A proposed key is
+ * admitted on this route only when the fact's OWN local relation (owner chain
+ * -> relation -> value -> tail) parses under one typed production below AND
+ * the key is exactly the canonical key family that production derives from
+ * the source: the complete possessor chain is in the key, no key token is
+ * unsupported by the source, a qualifier that has no approved value
+ * representation leaves the fact unproven, and protected transaction /
+ * financial / booking / fulfilment meaning is never written from a customer
+ * clause. Clause coverage is only the final completeness check. Anything
+ * unknown is UNPROVEN (never harmless, never authoritative).
+ * The same tables feed the interpreter instruction (registry key guidance).
+ * ======================================================================== */
+export const CUSTOMER_FACT_REGISTRY_VERSION = "g1-2026-12-06.1";
+
+/** Never derivable from a customer clause (key tokens). */
+export const CUSTOMER_FACT_PROTECTED_KEY_TOKENS: readonly string[] = [
+  "order","invoice","balance","payment","paid","unpaid","refund","refunded","deposit","credit","debt","owed","outstanding",
+  "booking","booked","reservation","reserved","confirmed","confirmation","fulfilment","fulfillment","fulfilled",
+  "shipped","shipment","dispatched","delivered","tracking","status","receipt","transaction","price","quote","quotation",
+  "discount","coupon","voucher","warranty","stock","inventory","availability","policy","account","verified","approved",
+];
+/** Protected transaction/financial/booking/fulfilment authority by key. */
+export function customerFactKeyProtected(key:string):boolean {
+  return typeof key!=="string"||key.toLowerCase().split(/[_-]+/u).some(t=>CUSTOMER_FACT_PROTECTED_KEY_TOKENS.includes(t));
+}
+const regProtectedSource=/\b(?:invoice|balance|paid|unpaid|payment|refund(?:ed|s)?|deposit|credit|owe[sd]?|outstanding|order(?:ed|s)?|book(?:ed|ing)|reserv(?:ed|ation)|confirm(?:ed|ation)|shipped|dispatched|delivered|tracking|receipt|transaction|warranty|stock|discount|coupon|voucher|quot(?:e|ed|ation)|price[sd]?)\b|發票|发票|餘額|余额|結餘|结余|付款|已付|未付|退款|訂金|订金|按金|押金|欠|訂單|订单|落單|下單|下单|預訂|预订|預約|预约|確認|确认|發貨|发货|出貨|出货|送達|送达|收據|收据|保養|保修|折扣|優惠|优惠|報價|报价|價錢|价钱|價格|价格|存貨|库存|有貨|有货|缺貨|缺货/iu;
+/** Negation, former/hypothetical scope, second person, questions, requests. */
+const regScopeEn=/\b(?:not|no|never|none|neither|nor|without|used to|previous|previously|former|formerly|before|earlier|was|were|had|if|unless|when|once|until|would|could|might|may|should|must|maybe|perhaps|probably|possibly|suppose|supposed|wish|hope|think|guess|unsure|your|yours|you|whether|please|can|instead|except|but|although|though)\b|n['’]t\b|\?/iu;
+const regScopeZh=/冇|沒|没|不|未|唔|無|无|非|別|别|以前|原本|之前|曾經|曾经|原先|過去|过去|舊|旧|如果|假如|要是|倘若|若|除非|可能|或者|也許|也许|應該|应该|好似|似乎|你|您|貴|贵|請|请|麻煩|麻烦|嗎|吗|呢|咩|？|但|不過|不过|雖然|虽然|改|換|换|搬/u;
+/** Qualifiers with no approved value representation: the fact stays unproven. */
+const regQualifier=/\b(?:about|around|approximately|approx|roughly|nearly|almost|at least|at most|up to|under|over|above|below|more than|less than|fewer than|between|or so|or more|or less|give or take|ish)\b|~|≈|大約|大约|大概|約|约|左右|上下|最多|最少|至少|以上|以下|以內|以内|超過|超过|差唔多|差不多|幾乎|几乎|將近|将近/iu;
+
+const regCanon:Record<string,string>={color:"colour",favorite:"favourite",max:"maximum",num:"number",storey:"floor",story:"floor",
+  bicycle:"bike",mum:"mother",mom:"mother",dad:"father",kid:"child",children:"child",people:"person",persons:"person"};
+const regSing=(w:string):string=>{
+  const x=w.toLowerCase().replace(/['’]s$/u,"");
+  if(regCanon[x])return regCanon[x];
+  const s=/(?:[^s]s|ies)$/u.test(x)&&x.length>3?(x.endsWith("ies")?x.slice(0,-3)+"y":x.slice(0,-1)):x;
+  return regCanon[s]??s;
+};
+const regEsc=(s:string)=>s.replace(/[.*+?^${}()|[\]\\]/gu,"\\$&");
+const regColours=/^(?:(?:light|dark|deep|pale|bright|navy|sky|royal|olive|lime|hot|baby)\s+)?(?:red|blue|green|yellow|orange|purple|violet|pink|brown|black|white|grey|gray|gold|golden|silver|beige|cream|ivory|navy|teal|turquoise|maroon|burgundy|coral|magenta|cyan|khaki|tan|lavender|mint|peach|rose)$|^(?:淺|浅|深|粉|淡)?(?:紅|红|藍|蓝|綠|绿|黃|黄|橙|紫|粉紅|粉红|啡|棕|黑|白|灰|金|銀|银|米|杏|青|天藍|天蓝|寶藍|宝蓝|海軍藍|海军蓝)色?$/iu;
+const regMaterials=/^(?:cotton|linen|silk|wool|leather|suede|denim|polyester|nylon|velvet|canvas|wood|wooden|oak|pine|bamboo|metal|steel|stainless steel|aluminium|aluminum|iron|brass|copper|glass|plastic|ceramic|marble|granite|concrete|rubber|paper|cardboard)$|^(?:棉|純棉|纯棉|亞麻|亚麻|麻|絲|丝|真絲|真丝|羊毛|皮|真皮|牛仔|滌綸|涤纶|尼龍|尼龙|絨|绒|帆布|木|實木|实木|橡木|松木|竹|金屬|金属|鋼|钢|不鏽鋼|不锈钢|鋁|铝|鐵|铁|銅|铜|玻璃|塑膠|塑胶|塑料|陶瓷|大理石|石|水泥|橡膠|橡胶|紙|纸)$/iu;
+const regMoney=/^(?:(?:hk|us|nt|s|a|c)?\$|£|€|¥|hkd|usd|twd|rmb|cny)\s*[0-9][0-9,]*(?:\.[0-9]+)?$|^[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:蚊|元|塊|块|圓|圆|港元|港幣|港币|美元|台幣|台币|人民幣|人民币|dollars?|hkd|usd|twd|rmb|cny)?$/iu;
+const regInt=/^[0-9][0-9,]*$/u;
+const regAmountUnit=/^[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:mm|cm|m|km|in|inch|inches|ft|feet|foot|yd|yards?|g|kg|lb|lbs|pounds?|oz|ml|l|litres?|liters?|sq\s?ft|sqm|m2|㎡|毫米|厘米|公分|米|公里|吋|寸|呎|尺|克|公斤|千克|磅|安士|毫升|升|平方呎|平方尺|平方米|坪)$/iu;
+const regDuration=/^[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|秒|分鐘|分钟|小時|小时|個鐘|个钟|粒鐘|日|天|星期|個星期|个星期|週|周|個月|个月|年)$/iu;
+const regYears=/^[0-9]{1,3}(?:\s*(?:years?|歲|岁))?$/iu;
+const regFloor=/^(?:(?:the\s+)?(?:[0-9]{1,3}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ground|top|basement|mezzanine)\s+(?:floor|level|storey)|(?:floor|level)\s+[0-9]{1,3}|[0-9]{1,3}\/f|(?:地下|頂樓|顶楼|閣樓|阁楼|[0-9一二三四五六七八九十百]{1,4}(?:樓|楼|層|层)))$/iu;
+const regDay=/^(?:(?:this|next|coming)\s+)?(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?$|^(?:today|tomorrow)$|^(?:[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+[0-9]{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{1,2}(?:,?\s+[0-9]{4})?|[0-9]{4}-[0-9]{2}-[0-9]{2})$|^(?:(?:今個|今个|本|這|这|呢個|呢个|下|下個|下个)?(?:星期|禮拜|礼拜|週|周)[一二三四五六日天]|今日|今天|聽日|明天|後日|后天|[0-9一二三四五六七八九十]{1,3}月[0-9一二三四五六七八九十]{1,3}(?:日|號|号))$/iu;
+const regTime=/^(?:[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)|[0-9]{1,2}:[0-9]{2}|noon|midnight|(?:the\s+)?(?:morning|afternoon|evening|night))$|^(?:上午|下午|上晝|上昼|下晝|下昼|朝早|早上|晏晝|晏昼|中午|傍晚|夜晚|晚上)?(?:[0-9一二三四五六七八九十兩两]{1,3}(?:點|点|時|时)(?:半|[0-9一二三四五六七八九十]{1,3}分?)?)?$/iu;
+
+/** zh noun -> canonical English key tokens (alternatives). Bounded on purpose:
+ * an unlisted head stays unproven rather than guessed. */
+const regZhNouns:Record<string,string[]>={
+  "店":["shop","store"],"舖":["shop","store"],"铺":["shop","store"],"舖頭":["shop","store"],"铺头":["shop","store"],"店舖":["shop","store"],"店铺":["shop","store"],"商店":["shop","store"],
+  "公司":["company","office"],"辦公室":["office"],"办公室":["office"],"寫字樓":["office"],"写字楼":["office"],"屋企":["home","house"],"家":["home","house"],"屋":["home","house"],"住所":["home","residence"],
+  "教室":["classroom"],"課室":["classroom"],"课室":["classroom"],"學校":["school"],"学校":["school"],"補習社":["centre","center","tutorial_centre","tutoring_centre","learning_centre"],"补习社":["centre","center","tutorial_centre","tutoring_centre","learning_centre"],
+  "餐廳":["restaurant"],"餐厅":["restaurant"],"咖啡店":["cafe","coffee_shop"],"工作室":["studio"],"花園":["garden"],"花园":["garden"],"廚房":["kitchen"],"厨房":["kitchen"],"房":["room"],"房間":["room"],"房间":["room"],
+  "客廳":["living_room","lounge"],"客厅":["living_room","lounge"],"睡房":["bedroom"],"臥室":["bedroom"],"卧室":["bedroom"],"浴室":["bathroom"],"露台":["balcony"],"陽台":["balcony"],"阳台":["balcony"],"倉":["warehouse"],"倉庫":["warehouse"],"仓库":["warehouse"],
+  "診所":["clinic"],"诊所":["clinic"],"檔口":["stall"],"档口":["stall"],"攤位":["stall","booth"],"摊位":["stall","booth"],"場地":["venue"],"场地":["venue"],"車":["car"],"车":["car"],"單車":["bike"],"单车":["bike"],"自行車":["bike"],"自行车":["bike"],
+  "電話":["phone"],"电话":["phone"],"手機":["phone","mobile"],"手机":["phone","mobile"],"電腦":["computer","laptop"],"电脑":["computer","laptop"],"窗簾":["curtain"],"窗帘":["curtain"],"狗":["dog"],"貓":["cat"],"猫":["cat"],
+  "枱":["table"],"檯":["table"],"桌":["table"],"桌子":["table"],"書枱":["desk"],"书桌":["desk"],"梳化":["sofa","couch"],"沙發":["sofa","couch"],"沙发":["sofa","couch"],"床":["bed"],"門":["door"],"门":["door"],"窗":["window"],"牆":["wall"],"墙":["wall"],
+  "女":["daughter"],"女兒":["daughter"],"女儿":["daughter"],"囡囡":["daughter"],"仔":["son"],"兒子":["son"],"儿子":["son"],"小朋友":["child"],"孩子":["child"],"太太":["wife"],"老婆":["wife"],"先生":["husband"],"老公":["husband"],
+  "媽媽":["mother"],"妈妈":["mother"],"爸爸":["father"],"朋友":["friend"],"同事":["colleague"],"老闆":["boss"],"老板":["boss"],"學生":["student"],"学生":["student"],"團隊":["team"],"团队":["team"],"小組":["group"],"小组":["group"],
+  "活動":["event"],"活动":["event"],"派對":["party"],"派对":["party"],"婚禮":["wedding"],"婚礼":["wedding"],"生日會":["birthday_party"],"生日会":["birthday_party"],"會議":["meeting"],"会议":["meeting"],"工作坊":["workshop"],"課程":["course"],"课程":["course"],"班":["class"],
+  "預算":["budget"],"预算":["budget"],"主題":["theme"],"主题":["theme"],"顏色":["colour"],"颜色":["colour"],"風格":["style"],"风格":["style"],"尺寸":["size"],"大小":["size"],"尺碼":["size"],"尺码":["size"],"碼數":["size"],"码数":["size"],
+  "材質":["material","fabric"],"材质":["material","fabric"],"物料":["material","fabric"],"質地":["material","fabric"],"质地":["material","fabric"],"闊度":["width"],"宽度":["width"],"高度":["height"],"長度":["length"],"长度":["length"],"重量":["weight"],"面積":["area"],"面积":["area"],
+  "日期":["date"],"時間":["time"],"时间":["time"],"地點":["location","venue"],"地点":["location","venue"],"地址":["address"],"人數":["headcount","head_count","party_size","group_size","people_count","number_of_people"],"人数":["headcount","head_count","party_size","group_size","people_count","number_of_people"],
+};
+const regZhPeople:Record<string,string>={"人":"person","位":"person","嘉賓":"guest","嘉宾":"guest","賓客":"guest","宾客":"guest","客人":"guest","參加者":"participant","参加者":"participant","出席者":"attendee","學生":"student","学生":"student","成員":"member","成员":"member","員工":"staff","员工":"staff","同事":"colleague","義工":"volunteer","义工":"volunteer","小朋友":"child","大人":"adult"};
+const regEnPeople=/^(?:person|guest|member|participant|attendee|student|staff|employee|colleague|volunteer|child|adult|player|visitor|customer|client|trainee)$/u;
+const regBound="(?:maximum|limit|cap|ceiling|upper_limit)";
+const regBudgetBound="(?:(?:budget|spend|spending)_"+regBound+"|"+regBound+"_(?:budget|spend|spending)|"+regBound+")";
+const regSelfGroup="(?:(?:party|group|team)_(?:size|count|headcount)|headcount|head_count|person_count|number_of_person|person)";
+
+type RegOther={subject:FactEvidenceSpan|null;predicate:FactEvidenceSpan;value:FactEvidenceSpan;clause:FactEvidenceSpan;proposal:CommerceCustomerFactEvidence};
+type RegParse={keys:string[];ownerEnd:number;relation:Array<[number,number]>};
+
+function regEnglish(left:string,right:string,value:string,inherited:boolean):RegParse|null {
+  const L=left.toLowerCase();
+  const stop=/^(?:is|are|am|has|have|will|faces?|lasts?|runs?|seats?|holds?|fits?|accommodates?|weighs?|measures?|prefers?|likes?|loves?|uses?|lives?|works?|stays?|and|or|the|a|an|of|in|on|at|for|to|exactly|currently|now|only|just)$/u;
+  const poss=/^(my|our)\s+/u.exec(L),self=/^(i|we)(?=\s|['’])/u.exec(L);
+  if(poss){
+    const words=L.slice(poss[0].length).split(/\s+/u).filter(Boolean);
+    for(let h=1;h<=Math.min(3,words.length);h++){
+      const head=words.slice(0,h);
+      if(head.some(w=>stop.test(w)||!/^[a-z][a-z-]*(?:['’]s)?$/u.test(w)))break;
+      if(/['’]s$/u.test(head[h-1]))continue;
+      const ownerText=poss[0]+head.join(" ");
+      if(!L.startsWith(ownerText))return null;
+      const parsed=regEnglishRelation(L,L.slice(ownerText.length),right,value,head.map(regSing),false,ownerText.length);
+      if(parsed)return parsed;
+    }
+    return null;
+  }
+  if(self)return regEnglishRelation(L,L.slice(self[0].length),right,value,[],true,self[0].length);
+  return inherited?regEnglishRelation(L,L,right,value,[],false,0,true):null;
+}
+
+function regEnglishRelation(L:string,rest:string,right:string,value:string,head:string[],first:boolean,ownerEnd:number,ownerless=false):RegParse|null {
+  const R=right.toLowerCase().trim(),V=factEvidenceText(value);
+  const H=head.join("_"),pre=H?H+"_":"";
+  const adv="(?:\\s+(?:exactly|currently|now|only|just))?";
+  const m=(rx:string)=>new RegExp("^\\s*"+rx+"\\s*$","u").exec(rest);
+  const relAt=(word:string):Array<[number,number]>=>{const at=L.indexOf(word,Math.max(0,ownerEnd-1));return at<0?[]:[[at,at+word.length]]};
+  const out=(keys:string[],words:string[]):RegParse=>({keys,ownerEnd,relation:words.flatMap(relAt)});
+  let x:RegExpExecArray|null;
+  if(ownerless&&!/^\s*(?:will|['’]ll|plan to|intend to|am going to|are going to)\b/u.test(rest))return null;
+  // Typed copula over an owned noun phrase.
+  if(!first&&head.length&&(x=m("(is|are)"+adv+"(\\s+(?:a|an))?"))){
+    if(x[2]){return R?null:out([pre+"(?:type|kind|category|model|variety|style)"],[x[1]]);}
+    const measure=/^(wide|tall|long|deep|high|thick|heavy|old|years old)$/u.exec(R);
+    if(measure){
+      const field:Record<string,string>={wide:"width",tall:"height",long:"length",deep:"depth",high:"height",thick:"thickness",heavy:"weight",old:"age","years old":"age"};
+      const ok=/old$/u.test(measure[1])?regYears.test(V)||regDuration.test(V):regAmountUnit.test(V);
+      return ok?out([pre+field[measure[1]]],[x[1],measure[1]]):null;
+    }
+    if(R&&!/^in total$/u.test(R))return null;
+    const last=head[head.length-1],keys=[H];
+    if(regColours.test(V)&&last!=="colour")keys.push(pre+"colour");
+    if(regMaterials.test(V)&&!/^(?:material|fabric)$/u.test(last))keys.push(pre+"(?:material|fabric)");
+    if(regMoney.test(V)&&/^(?:maximum|limit|cap|ceiling)$/u.test(last)&&head.length===1)keys.push(regBudgetBound);
+    if(regMoney.test(V)&&head.some(w=>/^(?:maximum|limit|cap|ceiling)$/u.test(w))&&head.some(w=>/^(?:budget|spend|spending)$/u.test(w)))keys.push(regBudgetBound);
+    return out(keys,[x[1]]);
+  }
+  // Locative relation of an owned place/item, or the customer's own residence/work.
+  if(!first&&head.length&&!R&&(x=m("(is|are)"+adv+"\\s+(on|in|at|near|located in|located at|located on|based in)(?:\\s+the)?")))
+    return out([pre+(regFloor.test(V)?"(?:floor|level)":"(?:location|address|area|place|site|district)")],[x[1],x[2]]);
+  if(first&&!R&&(x=m("(live|am based|are based|stay)\\s+(in|at|on|near)")))
+    return out(["(?:home|residence|living)_(?:location|address|area|district|estate|city|town)","(?:location|address|area|district|city|town)"],[x[1],x[2]]);
+  if(first&&!R&&(x=m("(work)\\s+(in|at)")))return out(["(?:work|workplace|office)_(?:location|address|area|district|place)","workplace"],[x[1],x[2]]);
+  // Possession of a counted population or thing.
+  if((x=m("(has|have)"+adv))&&(first||head.length)){
+    const noun=/^([a-z][a-z-]*)(?:\s+in total)?$/u.exec(R);
+    if(!noun||!regInt.test(V))return null;
+    const n=regSing(noun[1]),keys=[pre+n+"_(?:count|number|total)",pre+"number_of_"+n,pre+n];
+    if(regEnPeople.test(n)){
+      // The population noun is itself the customer's own counted role.
+      if(head.length)keys.push(n+"_(?:count|number|total)","number_of_"+n);
+      if(!head.length&&n==="person")keys.push(regSelfGroup);
+      // A customer-owned group and its members: the group's size.
+      if(head.length===1&&/^(?:party|group|team|class|crew|family)$/u.test(head[0]))keys.push(H+"_(?:size|count|headcount)");
+    }
+    return out(keys,[x[1],noun[1]]);
+  }
+  // Verb relations with a server-owned field alias.
+  if(!first&&head.length&&!R){
+    const verbs:Array<[string,string,(v:string)=>boolean]>=[
+      ["faces?","(?:aspect|orientation|facing|direction)",v=>/^(?:north|south|east|west|north[- ]?east|north[- ]?west|south[- ]?east|south[- ]?west)$/iu.test(v)],
+      ["(?:lasts?|runs?)(?:\\s+for)?","duration",v=>regDuration.test(v)],
+      ["(?:seats?|holds?|fits?|accommodates?)","(?:capacity|seating|seats?)",v=>regInt.test(v)],
+      ["weighs?","weight",v=>regAmountUnit.test(v)],
+      ["measures?","(?:size|dimension|measurement|length|width|height)",v=>regAmountUnit.test(v)],
+    ];
+    for(const [verb,field,domain] of verbs)if((x=m("("+verb+")"+adv))&&domain(V))return out([pre+field],[x[1]]);
+  }
+  if(first&&!R&&(x=m("(prefer|like|love)"+adv)))
+    return out(regColours.test(V)?["(?:colour_preference|favourite_colour|preferred_colour|preference)"]:["preference"],[x[1]]);
+  if(first&&!R&&(x=m("(am|are)"+adv+"\\s+(?:a|an)")))return out(["(?:occupation|job|role|profession|job_title)"],[x[1]]);
+  if(first&&(x=m("(am|are)"+adv))&&/^years old$/u.test(R)&&regYears.test(V))return out(["age"],[x[1],"years old"]);
+  // Stated future intent with its own day/time; never a confirmed booking.
+  const intent="(?:will|['’]ll|plan to|intend to|am going to|are going to)\\s+(pick up|collect|come by|come|visit|arrive|drop by|stop by)";
+  if((first||ownerless)&&(x=new RegExp("^\\s*"+intent+"((?:\\s+(?:on|at)\\s+@)*)(?:\\s+(on|at))?\\s*$","u").exec(rest))&&/^(?:(?:\s*(?:on|at)\s+@)*)$/u.test(R)){
+    const noun:Record<string,string>={"pick up":"(?:pickup|pick_up|collection)",collect:"(?:collection|pickup)","come by":"(?:visit|arrival)",come:"(?:visit|arrival)",visit:"visit",arrive:"arrival","drop by":"visit","stop by":"visit"};
+    const role=regTime.test(V)&&V?"time":regDay.test(V)?"(?:day|date)":null;
+    if(!role||(x[3]&&((x[3]==="at")!==(role==="time"))))return null;
+    return out([noun[x[1]]+"_"+role],[]);
+  }
+  return null;
+}
+
+function regChinese(left:string,right:string,value:string,inherited:boolean):RegParse|null {
+  const V=factEvidenceText(value),R=right.trim();
+  const owner=/^(我哋|我地|我們|我们|我|本方)/u.exec(left);
+  const plural=!!owner&&owner[1]!=="我";
+  let rest=owner?left.slice(owner[0].length):left;
+  if(!owner&&!inherited&&!/^(?:總預算|总预算|預算|预算)/u.test(left))return null;
+  const ownerEnd=owner?owner[0].length:0;
+  const adv="(?:而家|現在|现在|目前|一共|合共|總共|总共|共)?";
+  const rel=/(係|是|為|为|有|喺|在|位於|位于|向|朝)$/u.exec(rest.replace(new RegExp(adv+"$","u"),""));
+  const relAt=(w:string):Array<[number,number]>=>{const at=left.lastIndexOf(w);return at<0?[]:[[at,at+w.length]]};
+  // Stated future collection/visit intent: values precede the verb.
+  const intentTail=/^(@*)(嚟攞|來拿|来拿|來取|来取|取貨|取货|自取|嚟|到訪|到访)$/u.exec(R.replace(/\s+/gu,""));
+  if(intentTail&&(owner||inherited)&&/^(?:(?:預計|预计|打算|會|会|將|将)?@*)$/u.test(rest.replace(/\s+/gu,""))){
+    const noun=/攞|拿|取/u.test(intentTail[2])?"(?:pickup|pick_up|collection)":"(?:visit|arrival)";
+    const role=regDay.test(V)?"(?:day|date)":V&&regTime.test(V)?"time":null;
+    return role?{keys:[noun+"_"+role],ownerEnd,relation:[]}:null;
+  }
+  if(!rel)return null;
+  const np=rest.slice(0,rest.replace(new RegExp(adv+"$","u"),"").length-rel[1].length)
+    .replace(/^(?:嘅|的)/u,"").replace(/^(?:間|架|隻|只|個|个|部|張|张|條|条|對|对|件|位|台|把|輛|辆|棟|栋|層|层|班)/u,"");
+  // np = head(嘅|的)?field — both through the bounded lexicon only.
+  const parts=np?np.split(/嘅|的/u).filter(Boolean):[];
+  const alts:string[][]=[];
+  for(const part of parts){
+    if(/^(?:總預算|总预算)$/u.test(part)){if(!regMoney.test(V))return null;alts.push(["budget","total_budget"]);continue;}
+    if(/^(?:預算上限|预算上限|最高預算|最高预算)$/u.test(part)){if(!regMoney.test(V))return null;alts.push([regBudgetBound]);continue;}
+    if(/^(?:預算|预算)$/u.test(part)&&!regMoney.test(V))return null;
+    const a=regZhNouns[part];if(!a)return null;alts.push(a);
+  }
+  if(parts.length>2)return null;
+  const heads=alts.reduce<string[]>((acc,a)=>acc.length?acc.flatMap(p=>a.map(q=>p+"_"+q)):[...a],[]);
+  const H=heads.length?"(?:"+heads.join("|")+")":"",pre=H?H+"_":"";
+  const relation=relAt(rel[1]);
+  if(/^(?:係|是|為|为)$/u.test(rel[1])){
+    if(!parts.length)return null;
+    const tail=/^(材質|材质|物料|質地|质地|款式|款|型號|型号|類型|类型|顏色|颜色|色)?$/u.exec(R);
+    if(!tail)return null;
+    const keys:string[]=[];
+    if(/^(?:材質|材质|物料|質地|质地)$/u.test(tail[1]??"")){if(regMaterials.test(V))keys.push(pre+"(?:material|fabric)");}
+    else if(/^(?:款式|款|型號|型号|類型|类型)$/u.test(tail[1]??"")||/(?:款|型|式)$/u.test(V))keys.push(pre+"(?:type|style|model|kind)");
+    else if(/^(?:顏色|颜色|色)$/u.test(tail[1]??"")){if(regColours.test(V))keys.push(pre+"colour");}
+    else {
+      keys.push(H);
+      if(regColours.test(V))keys.push(pre+"colour");
+      if(regMaterials.test(V))keys.push(pre+"(?:material|fabric)");
+    }
+    return keys.length?{keys,ownerEnd,relation}:null;
+  }
+  if(/^(?:喺|在|位於|位于)$/u.test(rel[1])){
+    if(!parts.length||R)return null;
+    return {keys:[pre+(regFloor.test(V)?"(?:floor|level)":"(?:location|address|area|place|site|district)")],ownerEnd,relation};
+  }
+  if(/^(?:向|朝)$/u.test(rel[1])){
+    if(!parts.length||!/^(?:東|东|南|西|北|東南|东南|東北|东北|西南|西北)?$/u.test(R)&&R)return null;
+    return /^(?:東|东|南|西|北|東南|东南|東北|东北|西南|西北)(?:面|邊|边|方)?$/u.test(V)?{keys:[pre+"(?:aspect|orientation|facing|direction)"],ownerEnd,relation}:null;
+  }
+  if(rel[1]==="有"){
+    const noun=/^(?:個|个|位|名)?(人|位|嘉賓|嘉宾|賓客|宾客|客人|參加者|参加者|出席者|學生|学生|成員|成员|員工|员工|同事|義工|义工|小朋友|大人)?$/u.exec(R);
+    if(!noun||!regInt.test(V)||(!noun[1]&&!/^(?:個|个|位|名)$/u.test(R))||!owner)return null;
+    const n=regZhPeople[noun[1]??"人"]??"person";
+    const keys=[pre+n+"_(?:count|number|total)",pre+"number_of_"+n,pre+n];
+    if(!parts.length&&plural&&n==="person")keys.push(regSelfGroup);
+    if(parts.length===1&&n==="person")keys.push(H+"_(?:size|count|headcount)");
+    return {keys,ownerEnd,relation};
+  }
+  return null;
+}
+
+/** Registry proof of ONE fact from its own bound spans. `all` are every valid
+ * binding of the same frame; siblings only supply value placeholders and the
+ * final clause-coverage check, never a value, owner or relation. */
+export type RegistryFactVerdict="PROVEN"|"MISMATCH"|"UNKNOWN"|"EXCLUDED";
+/** PROVEN: the registry derives exactly this key from this fact's relation.
+ * MISMATCH: the relation is understood and contradicts the proposed key/roles.
+ * UNKNOWN: affirmative customer-owned text outside the registry, an uncovered
+ * conjunct, or a qualifier with no approved value representation.
+ * EXCLUDED: protected meaning, non-current scope, non-customer owner, invalid. */
+export function registryFactRelation(
+  rawSource:string,key:string,binding:BoundCustomerFactEvidence,all:readonly BoundCustomerFactEvidence[],
+):RegistryFactVerdict {
+  if(typeof rawSource!=="string"||rawSource.length>6000||!binding||!Array.isArray(all)||!all.includes(binding))return "EXCLUDED";
+  const proposal=normalizeCustomerFactEvidence(binding.proposal);
+  if(!proposal||proposal.status!=="current")return "EXCLUDED";
+  const source=factEvidenceText(rawSource),c=binding.clause;
+  const siblings=all.filter(x=>x.clause.start===c.start&&x.clause.end===c.end);
+  if(siblings.some(x=>normalizeCustomerFactEvidence(x.proposal)?.status!=="current"))return "EXCLUDED";
+  const cut=(s:FactEvidenceSpan):[number,number]=>[s.start-c.start,s.end-c.start];
+  return registryRelationCore(source.slice(c.start,c.end),key,siblings.map(x=>cut(x.value)),siblings.indexOf(binding),
+    {subject:binding.subject?cut(binding.subject):null,predicate:cut(binding.predicate)});
+}
+
+/** G4: the same server-owned relation contract applied to a clause whose value
+ * spans the server allocated itself (a frame that carries no evidence). The
+ * server parses every role, so nothing here is taken from a model label. */
+export function registryClauseRelation(
+  clause:string,key:string,values:ReadonlyArray<readonly [number,number]>,self:number,
+):RegistryFactVerdict {
+  if(typeof clause!=="string"||!clause||clause.length>1600||!Array.isArray(values)||!values.length||values.length>16||
+    !Number.isInteger(self)||self<0||self>=values.length||
+    values.some(([a,b])=>!Number.isInteger(a)||!Number.isInteger(b)||a<0||b<=a||b>clause.length))return "EXCLUDED";
+  return registryRelationCore(clause,key,values.map(([a,b])=>[a,b] as [number,number]),self,null);
+}
+
+function registryRelationCore(
+  clause:string,key:string,values:Array<[number,number]>,self:number,
+  roles:{subject:[number,number]|null;predicate:[number,number]}|null,
+):RegistryFactVerdict {
+  if(typeof key!=="string"||!/^[a-z][a-z0-9_]{0,79}$/u.test(key)||self<0)return "EXCLUDED";
+  const tokens=key.split("_").filter(Boolean);
+  if(tokens.some(t=>CUSTOMER_FACT_PROTECTED_KEY_TOKENS.includes(t)||["__proto__","prototype","constructor"].includes(t)))return "EXCLUDED";
+  if(regProtectedSource.test(clause)||regScopeEn.test(clause)||regScopeZh.test(clause)||
+    !/^\s*(?:(?:my|our|i|we)\b|我哋|我地|我們|我们|我|本方)/iu.test(clause))return "EXCLUDED";
+  if(regQualifier.test(clause))return "UNKNOWN";
+  // No two facts may claim overlapping value text; each value is its own slot.
+  for(const a of values)for(const b of values)if(a!==b&&a[0]<b[1]&&b[0]<a[1])return "EXCLUDED";
+  // Mask values, then split coordination. A value is never split or borrowed.
+  const chars=clause.split("");
+  for(const [a,b] of values)for(let i=a;i<b;i++)chars[i]=i===a?"\u0001":"\u0002";
+  const masked=chars.join("");
+  const bounds:Array<[number,number]>=[];let at=0;
+  const splitter=/\s+(?:and also|and|also|plus)\s+|[,，;；、]|同埋|以及|並且|并且|而且|另外/giu;
+  for(const m of masked.matchAll(splitter)){bounds.push([at,m.index!]);at=m.index!+m[0].length;}
+  bounds.push([at,masked.length]);
+  const [vs,ve]=values[self];
+  let mine:[number,number]|null=null,inherited=false,firstOwner=false;
+  for(const [a,b] of bounds){
+    const text=masked.slice(a,b).replace(/[.!！。\s]+$/u,"");
+    if(!text.trim())continue;
+    // Final completeness: every conjunct carries at least one bound value.
+    if(!text.includes("\u0001"))return "UNKNOWN";
+    const owned=/^\s*(?:(?:my|our|i|we)\b|我哋|我地|我們|我们|我|本方)/iu.test(text);
+    if(vs>=a&&ve<=b){mine=[a,b];inherited=firstOwner&&!owned;}
+    if(owned)firstOwner=true;
+  }
+  if(!mine)return "EXCLUDED";
+  const lead=masked.slice(mine[0],vs).length-masked.slice(mine[0],vs).trimStart().length;
+  const start=mine[0]+lead;
+  const hole=(s:string)=>s.replace(/\u0001\u0002*/gu,"@");
+  const left=hole(masked.slice(start,vs)),right=hole(masked.slice(ve,mine[1]).replace(/[.!！。\s]+$/u,""));
+  if(/@/u.test(left+right)&&!/(?:pick|collect|come|visit|arrive|drop|stop|攞|拿|取|嚟|到)/iu.test(left+right))return "MISMATCH";
+  const zh=/[\p{Script=Han}]/u.test(left+right);
+  const value=clause.slice(vs,ve);
+  const parsed=zh?regChinese(left,right,value,inherited):regEnglish(left,right,value,inherited);
+  if(!parsed)return "UNKNOWN";
+  const canonical=tokens.map(regSing).join("_");
+  if(!parsed.keys.some(k=>k&&new RegExp("^(?:"+k+")$","u").test(canonical)))return "MISMATCH";
+  if(!roles)return "PROVEN";
+  // The model's own role spans must be this relation's roles: the subject is
+  // the owner side, the predicate lies outside owner-only text and the value.
+  const [ps,pe]=roles.predicate;
+  if(ps<mine[0]||pe>mine[1]||(ps<ve&&vs<pe))return "MISMATCH";
+  if(roles.subject){
+    const [ss,se]=roles.subject;
+    if(ss!==start||se>vs)return "MISMATCH";
+  } else if(!inherited)return "MISMATCH";
+  // An owner token alone is never the predicate (the swapped-role witness).
+  if(parsed.ownerEnd&&pe<=start+parsed.ownerEnd)return "MISMATCH";
+  if(parsed.relation.length&&!parsed.relation.some(([a,b])=>ps<start+b&&start+a<pe))return "MISMATCH";
+  return "PROVEN";
+}
+export function proveRegistryFactRelation(
+  rawSource:string,key:string,binding:BoundCustomerFactEvidence,all:readonly BoundCustomerFactEvidence[],
+):boolean {
+  return registryFactRelation(rawSource,key,binding,all)==="PROVEN";
+}
+
+/** Interpreter-side guidance generated from the same registry (no duplicate table). */
+export const CUSTOMER_FACT_REGISTRY_KEY_GUIDANCE =
+  "customer_facts keys are snake_case and are composed only from words the customer actually used: "+
+  "<owned noun>[_<owned noun>]_<field>. Keep every possessor in the key (my daughter's school -> daughter_school_...). "+
+  "Fields: type|kind|model|style (X is a Y), colour, material, floor, location|address|area, aspect, duration, capacity, "+
+  "weight, width|height|length|depth|age, <noun>_count / number_of_<noun> / group_size|party_size|headcount, budget, "+
+  "budget_limit|budget_cap|spend_ceiling (stated upper bound), preference|favourite_colour, occupation, "+
+  "pickup|collection|visit|arrival + _day|_date|_time. Never emit a customer fact for an order, invoice, balance, payment, "+
+  "refund, booking, delivery status, price, stock or policy. An approximate, bounded, former, negated or hypothetical "+
+  "statement is reported with its true status and is not a current exact fact.";

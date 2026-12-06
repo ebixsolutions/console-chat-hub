@@ -107,3 +107,80 @@ for(const grounded of [false,true])test('P1 evidence mixed request retains actua
  else assert(!f.commits[0].content.includes('48'),'missing KB cannot borrow other fixture evidence');
  assert(!/^I(?:'ve| have) noted your requirements.*[.!]$/s.test(f.commits[0].content),'mixed turn cannot end with only a requirement ACK');
 });
+// --- G1 registry / F1-F5 successor: complete handler, with and without evidence ---
+const g1Facts=f=>f.tables.conversation_commerce_state?.[0]?.state.customer_constraints.customer_reported_facts??{};
+const g1Memory=f=>(f.tables.conversation_memory_state??[]).flatMap(m=>m.memory.current_customer_facts??[]);
+const g1Kb=f=>f.requests.filter(r=>r.url.includes('/rag/context-search')).length;
+const g1Ev=(context,subject,predicate,value)=>({version:1,status:'current',source_quote:context,subject_quote:subject,predicate_quote:predicate,value_quote:value});
+function g1Row(context,facts,{evidence=true,merchant=null}={}){
+ const row=p1Row({context,merchant});
+ row.frame.customer_facts=facts.map(x=>({key:x.key,value:x.value,...(evidence?{evidence:g1Ev(context,x.subject,x.predicate,x.quote??String(x.value))}:{})}));
+ return row;
+}
+const g1Studio=[{key:'studio_floor',value:'third floor',subject:'My studio',predicate:'is on'}];
+for(const evidence of [true,false])test('P1 evidence G1 registry relation is stored, in Memory, echoed and idempotent; evidence='+evidence,async()=>{
+ const row=g1Row('My studio is on the third floor',g1Studio,{evidence});
+ const f=p1Fixture(row);repairAssertAck(f,await f.run(),row);p1ExactFacts(f,'studio_floor','third floor');
+ assert(f.commits[0].content.includes('third floor'),'required proved background must be echoed');
+ assert(!/not recorded the remaining detail/i.test(f.commits[0].content));assert.equal(g1Kb(f),0);
+ const before=structuredClone(f.tables.conversation_commerce_state[0]);
+ assert.equal((await f.run()).status,200);assert.equal(f.commits.length,1);assert.deepEqual(f.tables.conversation_commerce_state[0],before);
+});
+for(const sample of [
+ {id:'unknown relation',context:'My garden slopes steeply',facts:[{key:'garden_gradient',value:'steeply',subject:'My garden',predicate:'slopes'}]},
+ {id:'approximate budget',context:'Our budget is approximately 5000',facts:[{key:'budget',value:5000,subject:'Our budget',predicate:'is',quote:'5000'}]},
+])for(const evidence of [true,false])test('P1 evidence F4 '+sample.id+' is positively separated; evidence='+evidence,async()=>{
+ const row=g1Row(sample.context,sample.facts,{evidence});
+ const f=p1Fixture(row);assert.equal((await f.run()).status,200);
+ assert(repairAcknowledged(f),'the independently proved requirement is committed');
+ assert.deepEqual(g1Facts(f),{},'unproved fact is not stored');
+ assert(!g1Memory(f).some(x=>x.key===sample.facts[0].key||x.key.endsWith('.'+sample.facts[0].key)),'unproved fact is not in Memory');
+ assert.equal(g1Kb(f),0,'no unrelated KB');assert.equal(f.commits.length,1);
+ assert(/not recorded the remaining detail/i.test(f.commits[0].content),'truthful targeted clarification');
+ const state=f.tables.conversation_commerce_state[0];
+ assert.equal(state.state.entities.length,1);assert.equal(state.state.entities[0].quantity,5);
+});
+for(const sample of [
+ {id:'C01 mis-keyed owned item',context:'My jacket is blue',facts:[{key:'hair_color',value:'blue',subject:'My jacket',predicate:'is'}]},
+ {id:'C03 dropped possessor',context:"My neighbour's theme is coral",facts:[{key:'theme',value:'coral',subject:"My neighbour's theme",predicate:'is'}]},
+ {id:'C04 financial balance',context:'My invoice balance is zero',facts:[{key:'outstanding_balance',value:0,subject:'My invoice balance',predicate:'is',quote:'zero'}]},
+ {id:'protected key',context:'My jacket is blue',facts:[{key:'order_status',value:'blue',subject:'My jacket',predicate:'is'}]},
+])for(const evidence of [true,false])test('P1 evidence F2 '+sample.id+' is never stored; evidence='+evidence,async()=>{
+ const row=g1Row(sample.context,sample.facts,{evidence});
+ const f=p1Fixture(row);assert.equal((await f.run()).status,200);
+ assert.deepEqual(g1Facts(f),{},'no canonical fact');
+ assert(!g1Memory(f).some(x=>sample.facts.some(y=>x.key===y.key||x.key.endsWith('.'+y.key))),'no Memory fact');
+ assert.equal(f.commits.length,1);assert(!f.commits[0].content.includes(repairSentinel));
+ assert(!/You also mentioned/i.test(f.commits[0].content),'nothing echoed as recorded');
+});
+test('P1 evidence F2 coordinated facts cannot exchange values',async()=>{
+ const context='My theme is coral and our colour is blue';
+ const swapped=g1Row(context,[{key:'theme',value:'blue',subject:'My theme',predicate:'My theme is'},{key:'colour',value:'coral',subject:'our colour',predicate:'our colour is'}]);
+ const f=p1Fixture(swapped);assert.equal((await f.run()).status,200);assert.deepEqual(g1Facts(f),{});
+ const straight=g1Row(context,[{key:'theme',value:'coral',subject:'My theme',predicate:'My theme is'},{key:'colour',value:'blue',subject:'our colour',predicate:'our colour is'}]);
+ const g=p1Fixture(straight);repairAssertAck(g,await g.run(),straight);
+ const rows=g1Facts(g);assert.deepEqual(Object.keys(rows).sort(),['colour','theme']);
+ assert.equal(rows.theme.value,'coral');assert.equal(rows.colour.value,'blue');
+});
+test('P1 evidence F5 typed courtesy needs no KB, fact or clarification',async()=>{
+ const row=p1Row({context:"Hope you're having a good day"});row.frame.customer_facts=[];
+ const f=p1Fixture(row);repairAssertAck(f,await f.run(),row);
+ assert.deepEqual(g1Facts(f),{});assert.equal(g1Kb(f),0);
+ assert(!/clarify|not recorded/i.test(f.commits[0].content));
+});
+test('P1 evidence F5 hypothetical customer-only evidence asks for the detail without KB or write',async()=>{
+ const row=g1Row('If our group had 14 people we would come Saturday',[{key:'group_size',value:14,subject:'our group',predicate:'had',quote:'14'}]);
+ const f=p1Fixture(row);assert.equal((await f.run()).status,200);
+ assert(!repairAcknowledged(f));assert.equal(g1Kb(f),0,'customer-only unresolved context is not a KB lookup');
+ assert.deepEqual(g1Facts(f),{});assert.equal(f.commits.length,1);
+ assert(!f.commits[0].content.includes('Saturday')&&!f.commits[0].content.includes('14'));
+});
+test('P1 evidence G1 mixed turn keeps the registry fact and the actual merchant KB question',async()=>{
+ const merchant='What is your cancellation policy for wristbands';
+ const row=g1Row('My studio is on the third floor',g1Studio,{merchant});
+ const f=p1Fixture(row);assert.equal((await f.run()).status,200);
+ const kb=f.requests.filter(r=>r.url.includes('/rag/context-search'));
+ assert.equal(kb.length,1,'exactly the merchant question reaches KB');
+ assert(!JSON.stringify(kb[0].body??'').includes('third floor'),'customer context is not a KB query');
+ assert.equal(g1Facts(f).studio_floor?.value,'third floor');
+});
