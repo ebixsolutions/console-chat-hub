@@ -641,7 +641,8 @@ Deno.test("F4 population counts and purpose are independent of named requirement
  const rows=[
    {clause:"Our team has 9 participants",key:"team_size",value:9,nameOnly:true},
    {clause:"The crew has 16 people",key:"party_size",value:16,nameOnly:false},
-   {clause:"Our workshop has 12 trainees",key:"trainee_count",value:12,nameOnly:false},
+   // Director-ruled semantic correction (2026-12-06): the owned noun chain stays in the key.
+   {clause:"Our workshop has 12 trainees",key:"workshop_trainee_count",value:12,nameOnly:false},
    {clause:"Our project is for a community exhibition",key:"purpose",value:"community exhibition",nameOnly:false},
    {clause:"For a mobile demonstration",key:"display_context",value:"mobile demonstration",nameOnly:true},
  ];

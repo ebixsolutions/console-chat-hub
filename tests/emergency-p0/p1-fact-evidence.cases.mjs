@@ -155,9 +155,9 @@ for(const sample of [
 });
 test('P1 evidence F2 coordinated facts cannot exchange values',async()=>{
  const context='My theme is coral and our colour is blue';
- const swapped=g1Row(context,[{key:'theme',value:'blue',subject:'My theme',predicate:'My theme is'},{key:'colour',value:'coral',subject:'our colour',predicate:'our colour is'}]);
+ const swapped=g1Row(context,[{key:'theme',value:'blue',subject:'My',predicate:'theme is'},{key:'colour',value:'coral',subject:'our',predicate:'colour is'}]);
  const f=p1Fixture(swapped);assert.equal((await f.run()).status,200);assert.deepEqual(g1Facts(f),{});
- const straight=g1Row(context,[{key:'theme',value:'coral',subject:'My theme',predicate:'My theme is'},{key:'colour',value:'blue',subject:'our colour',predicate:'our colour is'}]);
+ const straight=g1Row(context,[{key:'theme',value:'coral',subject:'My',predicate:'theme is'},{key:'colour',value:'blue',subject:'our',predicate:'colour is'}]);
  const g=p1Fixture(straight);repairAssertAck(g,await g.run(),straight);
  const rows=g1Facts(g);assert.deepEqual(Object.keys(rows).sort(),['colour','theme']);
  assert.equal(rows.theme.value,'coral');assert.equal(rows.colour.value,'blue');
@@ -183,4 +183,45 @@ test('P1 evidence G1 mixed turn keeps the registry fact and the actual merchant 
  assert.equal(kb.length,1,'exactly the merchant question reaches KB');
  assert(!JSON.stringify(kb[0].body??'').includes('third floor'),'customer context is not a KB query');
  assert.equal(g1Facts(f).studio_floor?.value,'third floor');
+});
+// --- Canonical proof repair: seven confirmed wrong writes, the wrong clarification, both routes ---
+for(const sample of [
+ {id:'only operator',context:'Our budget is only 5000',separated:true,facts:[{key:'budget',value:5000,subject:'Our budget',predicate:'is',quote:'5000'}]},
+ {id:'budget as ceiling',context:'Our budget is 5000',facts:[{key:'budget_limit',value:5000,subject:'Our budget',predicate:'is',quote:'5000'}]},
+ {id:'guests as party size',context:'We have 30 guests',facts:[{key:'party_size',value:30,subject:'We',predicate:'have',quote:'30'}]},
+ {id:'mass unit as width',context:'My desk is 4 kg wide',facts:[{key:'desk_width',value:'4 kg',subject:'My desk',predicate:'is'}]},
+ {id:'invalid date',context:'I will pick up on 2026-99-99',facts:[{key:'pickup_date',value:'2026-99-99',subject:'I',predicate:'will pick up on'}]},
+ {id:'invalid time',context:'I will pick up at 99:99',facts:[{key:'pickup_time',value:'99:99',subject:'I',predicate:'will pick up at'}]},
+ {id:'dropped owner',context:'Our workshop has 12 trainees',facts:[{key:'trainee_count',value:12,subject:'Our workshop',predicate:'has',quote:'12'}]},
+ {id:'wrong clarification',context:'We use gas',facts:[{key:'payment_method',value:'gas',subject:'We',predicate:'use'}]},
+ {id:'zh approximate budget',context:'我哋嘅預算大約係5000蚊',separated:true,facts:[{key:'budget',value:'5000蚊',subject:'我哋嘅預算',predicate:'係'}]},
+ {id:'purpose under a wrong key',context:'Our project is for a community exhibition',separated:true,facts:[{key:'favourite_colour',value:'community exhibition',subject:'Our project',predicate:'is for'}]},
+])for(const evidence of [true,false])test('P1 evidence canonical '+sample.id+' is never stored; evidence='+evidence,async()=>{
+ const row=g1Row(sample.context,sample.facts,{evidence});
+ const f=p1Fixture(row);assert.equal((await f.run()).status,200);
+ assert.deepEqual(g1Facts(f),{},'no canonical fact');
+ assert(!g1Memory(f).some(x=>sample.facts.some(y=>x.key===y.key||x.key.endsWith('.'+y.key))),'no Memory fact');
+ assert.equal(g1Kb(f),0,'no unrelated KB');assert.equal(f.commits.length,1);
+ const reply=f.commits[0].content;
+ assert(!/You also mentioned|你亦提到|你还提到/i.test(reply),'nothing echoed as recorded');
+ assert(!/measurement or quantity|尺寸或數量|尺寸或数量/i.test(reply),'no quantity prompt for a background detail');
+ if(sample.separated){assert(repairAcknowledged(f),'independent requirement committed');
+  assert(/not recorded the remaining detail|其餘內容暫未記錄|其余内容暂未记录/i.test(reply),'truthful targeted clarification');}
+ else{assert(!repairAcknowledged(f),'an understood contradiction commits nothing');
+  assert(/could not confirm one of the details|其中一項資料我未能確認|其中一项资料我未能确认/i.test(reply),'truthful request to restate that detail');}
+});
+for(const sample of [
+ {context:'Our budget is exactly 5000',fact:{key:'budget',value:5000,subject:'Our budget',predicate:'is',quote:'5000'}},
+ {context:'Our budget limit is 5000',fact:{key:'budget_limit',value:5000,subject:'Our budget limit',predicate:'is',quote:'5000'}},
+ {context:'We have 30 guests',fact:{key:'guest_count',value:30,subject:'We',predicate:'guests',quote:'30'}},
+ {context:'My desk is 120 cm wide',fact:{key:'desk_width',value:'120 cm',subject:'My desk',predicate:'wide'}},
+ {context:'I will pick up on 2026-12-09',fact:{key:'pickup_date',value:'2026-12-09',subject:'I',predicate:'will pick up on'}},
+ {context:'I will pick up at 16:30',fact:{key:'pickup_time',value:'16:30',subject:'I',predicate:'will pick up at'}},
+ {context:'Our workshop has 12 trainees',fact:{key:'workshop_trainee_count',value:12,subject:'Our workshop',predicate:'has',quote:'12'}},
+ {context:'I use well water',fact:{key:'water_source',value:'well water',subject:'I',predicate:'use'}},
+])for(const evidence of [true,false])test('P1 evidence canonical true relation '+sample.fact.key+' is stored, in Memory and echoed; evidence='+evidence,async()=>{
+ const row=g1Row(sample.context,[sample.fact],{evidence});
+ const f=p1Fixture(row);repairAssertAck(f,await f.run(),row);p1ExactFacts(f,sample.fact.key,sample.fact.value);
+ assert(f.commits[0].content.includes(sample.context),'required proved background must be echoed');
+ assert.equal(g1Kb(f),0);
 });

@@ -141,9 +141,15 @@ export function verifyBoundCustomerFactEvidenceRoles(
   rawSource:string, key:string, binding:BoundCustomerFactEvidence,
   all?:readonly BoundCustomerFactEvidence[],
 ):boolean {
-  // Separate acceptance route: the server-owned relation registry. Callers
-  // that do not supply every sibling binding keep the original proof only.
-  if(all&&proveRegistryFactRelation(rawSource,key,binding,all))return true;
+  // The server-owned relation registry is the authoritative verdict. Callers
+  // that do not supply every sibling binding get the original proof only.
+  if(all){
+    const verdict=registryFactRelation(rawSource,key,binding,all);
+    if(verdict==="PROVEN")return true;
+    // A registry contradiction, qualifier or incomplete clause is final; only
+    // text the registry does not model may use the original key-aware proof.
+    if(verdict!=="UNKNOWN"&&verdict!=="DECLINED")return false;
+  }
   if(typeof rawSource!=="string" || rawSource.length>6000 ||
     typeof key!=="string" || !/^[a-z][a-z0-9_]{0,79}$/iu.test(key) ||
     !binding || !binding.proposal) return false;
@@ -399,9 +405,14 @@ function compositionalFactLabels(key:string):string[] {
   const words=key.toLowerCase().replace(/_/gu," ");
   const exact=[words,key.toLowerCase()];
   const groups:Array<[RegExp,string[]]>=[
-    [/^(?:party_size|group_size|headcount|guest_count|participant_count|attendee_count|people_count|number_of_guests)$/u,
-      ["party size","group size","headcount","guests","participants","attendees","people","persons","人","位","嘉賓","嘉宾","賓客","宾客","參加者","参加者"]],
-    [/^(?:budget|budget_limit|maximum_budget|max_budget)$/u,["budget","budget limit","maximum budget","預算","预算"]],
+    // Distinct semantic roles are not interchangeable spellings: a guest or
+    // participant count is not the party size, a budget is not a ceiling.
+    [/^(?:party_size|group_size|headcount|people_count)$/u,["party size","group size","headcount","people","persons","人","位"]],
+    [/^(?:guest_count|number_of_guests)$/u,["guests","嘉賓","嘉宾","賓客","宾客"]],
+    [/^participant_count$/u,["participants","參加者","参加者"]],
+    [/^attendee_count$/u,["attendees"]],
+    [/^budget$/u,["budget","預算","预算"]],
+    [/^(?:budget_limit|maximum_budget|max_budget)$/u,["budget limit","maximum budget","預算上限","预算上限","最高預算","最高预算"]],
     [/^(?:theme|event_theme)$/u,["theme","主題","主题"]],
     [/^(?:colour|color|preferred_color|preferred_colour)$/u,["colour","color","顏色","颜色"]],
     [/^(?:style|preferred_style)$/u,["style","風格","风格"]],
@@ -496,11 +507,20 @@ export function customerFactKeyProtected(key:string):boolean {
   return typeof key!=="string"||key.toLowerCase().split(/[_-]+/u).some(t=>CUSTOMER_FACT_PROTECTED_KEY_TOKENS.includes(t));
 }
 const regProtectedSource=/\b(?:invoice|balance|paid|unpaid|payment|refund(?:ed|s)?|deposit|credit|owe[sd]?|outstanding|order(?:ed|s)?|book(?:ed|ing)|reserv(?:ed|ation)|confirm(?:ed|ation)|shipped|dispatched|delivered|tracking|receipt|transaction|warranty|stock|discount|coupon|voucher|quot(?:e|ed|ation)|price[sd]?)\b|發票|发票|餘額|余额|結餘|结余|付款|已付|未付|退款|訂金|订金|按金|押金|欠|訂單|订单|落單|下單|下单|預訂|预订|預約|预约|確認|确认|發貨|发货|出貨|出货|送達|送达|收據|收据|保養|保修|折扣|優惠|优惠|報價|报价|價錢|价钱|價格|价格|存貨|库存|有貨|有货|缺貨|缺货/iu;
-/** Negation, former/hypothetical scope, second person, questions, requests. */
-const regScopeEn=/\b(?:not|no|never|none|neither|nor|without|used to|previous|previously|former|formerly|before|earlier|was|were|had|if|unless|when|once|until|would|could|might|may|should|must|maybe|perhaps|probably|possibly|suppose|supposed|wish|hope|think|guess|unsure|your|yours|you|whether|please|can|instead|except|but|although|though)\b|n['’]t\b|\?/iu;
-const regScopeZh=/冇|沒|没|不|未|唔|無|无|非|別|别|以前|原本|之前|曾經|曾经|原先|過去|过去|舊|旧|如果|假如|要是|倘若|若|除非|可能|或者|也許|也许|應該|应该|好似|似乎|你|您|貴|贵|請|请|麻煩|麻烦|嗎|吗|呢|咩|？|但|不過|不过|雖然|虽然|改|換|换|搬/u;
-/** Qualifiers with no approved value representation: the fact stays unproven. */
-const regQualifier=/\b(?:about|around|approximately|approx|roughly|nearly|almost|at least|at most|up to|under|over|above|below|more than|less than|fewer than|between|or so|or more|or less|give or take|ish)\b|~|≈|大約|大约|大概|約|约|左右|上下|最多|最少|至少|以上|以下|以內|以内|超過|超过|差唔多|差不多|幾乎|几乎|將近|将近/iu;
+/** Known contradiction of a current customer-owned fact: negation, former or
+ * hypothetical scope, second person. Never admitted by any route. */
+const regScopeEn=/\b(?:not|no|never|none|neither|nor|without|used to|previous|previously|former|formerly|was|were|had|if|unless|would|could|might|maybe|perhaps|probably|possibly|suppose|supposed|wish|hope|your|yours|you)\b|n['’]t\b/iu;
+const regScopeZh=/冇|沒|没|唔(?:係|系|會|会|再|用|要|想|需|鍾意|钟意|喺)|不(?:是|會|会|再|用|要|想|需|喜|在)|未(?:必|有|曾)|並非|并非|以前|原本|之前|曾經|曾经|原先|過去|过去|如果|假如|假設|假设|要是|倘若|除非|可能|或者|也許|也许|你|您|貴|贵/u;
+/** The registry declines (questions, requests, concessions, obligations and
+ * other wording it does not model); an original key-aware proof may still hold. */
+const regDeclineEn=/\b(?:before|earlier|when|once|until|may|should|must|think|guess|unsure|whether|please|can|instead|except|but|although|though)\b|\?/iu;
+const regDeclineZh=/不|未|唔|無|无|非|別|别|舊|旧|應該|应该|好似|似乎|請|请|麻煩|麻烦|嗎|吗|咩|？|但|不過|不过|雖然|虽然|改|換|换|搬/u;
+/** Operators and scope that change the value and have no approved value
+ * representation: the fact is unproven on every route (never erased). */
+const regQualifier=/\b(?:only|just|merely|solely|about|around|approximately|approx|roughly|nearly|almost|at least|at most|up to|under|over|above|below|more than|less than|fewer than|between|or so|or more|or less|give or take|ish)\b|~|≈|只|僅|仅|淨係|净系|大約|大约|大概|約|约|左右|上下|最多|最少|至少|以上|以下|以內|以内|超過|超过|差唔多|差不多|幾乎|几乎|將近|将近/iu;
+export function customerFactQualifierPresent(text:string):boolean {
+  return typeof text!=="string"||regQualifier.test(factEvidenceText(text));
+}
 
 const regCanon:Record<string,string>={color:"colour",favorite:"favourite",max:"maximum",num:"number",storey:"floor",story:"floor",
   bicycle:"bike",mum:"mother",mom:"mother",dad:"father",kid:"child",children:"child",people:"person",persons:"person"};
@@ -515,12 +535,42 @@ const regColours=/^(?:(?:light|dark|deep|pale|bright|navy|sky|royal|olive|lime|h
 const regMaterials=/^(?:cotton|linen|silk|wool|leather|suede|denim|polyester|nylon|velvet|canvas|wood|wooden|oak|pine|bamboo|metal|steel|stainless steel|aluminium|aluminum|iron|brass|copper|glass|plastic|ceramic|marble|granite|concrete|rubber|paper|cardboard)$|^(?:棉|純棉|纯棉|亞麻|亚麻|麻|絲|丝|真絲|真丝|羊毛|皮|真皮|牛仔|滌綸|涤纶|尼龍|尼龙|絨|绒|帆布|木|實木|实木|橡木|松木|竹|金屬|金属|鋼|钢|不鏽鋼|不锈钢|鋁|铝|鐵|铁|銅|铜|玻璃|塑膠|塑胶|塑料|陶瓷|大理石|石|水泥|橡膠|橡胶|紙|纸)$/iu;
 const regMoney=/^(?:(?:hk|us|nt|s|a|c)?\$|£|€|¥|hkd|usd|twd|rmb|cny)\s*[0-9][0-9,]*(?:\.[0-9]+)?$|^[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:蚊|元|塊|块|圓|圆|港元|港幣|港币|美元|台幣|台币|人民幣|人民币|dollars?|hkd|usd|twd|rmb|cny)?$/iu;
 const regInt=/^[0-9][0-9,]*$/u;
-const regAmountUnit=/^[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:mm|cm|m|km|in|inch|inches|ft|feet|foot|yd|yards?|g|kg|lb|lbs|pounds?|oz|ml|l|litres?|liters?|sq\s?ft|sqm|m2|㎡|毫米|厘米|公分|米|公里|吋|寸|呎|尺|克|公斤|千克|磅|安士|毫升|升|平方呎|平方尺|平方米|坪)$/iu;
+const regNumber="[0-9][0-9,]*(?:\\.[0-9]+)?\\s*";
+// One dimension per relation role; a unit of another dimension never proves it.
+const regLengthUnit=new RegExp("^"+regNumber+"(?:mm|cm|m|km|in|inch|inches|ft|feet|foot|yd|yards?|毫米|厘米|公分|米|公里|吋|寸|呎|尺)$","iu");
+const regMassUnit=new RegExp("^"+regNumber+"(?:g|kg|lb|lbs|pounds?|oz|克|公斤|千克|磅|安士)$","iu");
 const regDuration=/^[0-9][0-9,]*(?:\.[0-9]+)?\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|秒|分鐘|分钟|小時|小时|個鐘|个钟|粒鐘|日|天|星期|個星期|个星期|週|周|個月|个月|年)$/iu;
 const regYears=/^[0-9]{1,3}(?:\s*(?:years?|歲|岁))?$/iu;
 const regFloor=/^(?:(?:the\s+)?(?:[0-9]{1,3}(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|ground|top|basement|mezzanine)\s+(?:floor|level|storey)|(?:floor|level)\s+[0-9]{1,3}|[0-9]{1,3}\/f|(?:地下|頂樓|顶楼|閣樓|阁楼|[0-9一二三四五六七八九十百]{1,4}(?:樓|楼|層|层)))$/iu;
-const regDay=/^(?:(?:this|next|coming)\s+)?(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?$|^(?:today|tomorrow)$|^(?:[0-9]{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+[0-9]{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+[0-9]{1,2}(?:,?\s+[0-9]{4})?|[0-9]{4}-[0-9]{2}-[0-9]{2})$|^(?:(?:今個|今个|本|這|这|呢個|呢个|下|下個|下个)?(?:星期|禮拜|礼拜|週|周)[一二三四五六日天]|今日|今天|聽日|明天|後日|后天|[0-9一二三四五六七八九十]{1,3}月[0-9一二三四五六七八九十]{1,3}(?:日|號|号))$/iu;
-const regTime=/^(?:[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)|[0-9]{1,2}:[0-9]{2}|noon|midnight|(?:the\s+)?(?:morning|afternoon|evening|night))$|^(?:上午|下午|上晝|上昼|下晝|下昼|朝早|早上|晏晝|晏昼|中午|傍晚|夜晚|晚上)?(?:[0-9一二三四五六七八九十兩两]{1,3}(?:點|点|時|时)(?:半|[0-9一二三四五六七八九十]{1,3}分?)?)?$/iu;
+const regZhNumber=(t:string):number=>{
+  if(/^[0-9]+$/u.test(t))return Number(t);
+  const d:Record<string,number>={"一":1,"二":2,"兩":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9};
+  const m=/^([一二兩两三四五六七八九])?(十)?([一二三四五六七八九])?$/u.exec(t);
+  if(!m||!t)return NaN;
+  return m[2]?(m[1]?d[m[1]]:1)*10+(m[3]?d[m[3]]:0):(m[1]&&!m[3]?d[m[1]]:NaN);
+};
+/** A real day or calendar date literal (weekday / relative day / valid date). */
+function regDayLiteral(value:string):boolean {
+  const q=factEvidenceText(value);
+  if(/^(?:(?:this|next|coming)\s+)?(?:mon|tues?|wed(?:nes)?|thur?s?|fri|sat(?:ur)?|sun)(?:day)?$|^(?:today|tomorrow)$/iu.test(q)||
+    /^(?:(?:今個|今个|本|這|这|呢個|呢个|下|下個|下个)?(?:星期|禮拜|礼拜|週|周)[一二三四五六日天]|今日|今天|聽日|明天|後日|后天)$/u.test(q))return true;
+  if(isLiteralCalendarDate(q))return true;
+  const zh=/^([0-9一二兩两三四五六七八九十]{1,3})月([0-9一二兩两三四五六七八九十]{1,3})(?:日|號|号)$/u.exec(q);
+  if(!zh)return false;
+  const month=regZhNumber(zh[1]),day=regZhNumber(zh[2]);
+  return month>=1&&month<=12&&day>=1&&day<=[31,29,31,30,31,30,31,31,30,31,30,31][month-1];
+}
+/** A real clock time or named part of day; never an empty or out-of-range literal. */
+function regTimeLiteral(value:string):boolean {
+  const q=factEvidenceText(value);
+  if(!q)return false;
+  if(isLiteralClockTime(q)||/^(?:the\s+)?(?:morning|afternoon|evening|night)$/iu.test(q))return true;
+  const zh=/^(上午|下午|上晝|上昼|下晝|下昼|朝早|早上|晏晝|晏昼|中午|傍晚|夜晚|晚上)?(?:([0-9一二兩两三四五六七八九十]{1,3})(?:點|点|時|时)(?:(半)|([0-9一二兩两三四五六七八九十]{1,3})分?)?)?$/u.exec(q);
+  if(!zh||(!zh[1]&&!zh[2]))return false;
+  if(!zh[2])return true;
+  const hour=regZhNumber(zh[2]),minute=zh[4]?regZhNumber(zh[4]):0;
+  return hour>=0&&hour<=(zh[1]?12:23)&&minute>=0&&minute<60;
+}
 
 /** zh noun -> canonical English key tokens (alternatives). Bounded on purpose:
  * an unlisted head stays unproven rather than guessed. */
@@ -547,11 +597,17 @@ const regBudgetBound="(?:(?:budget|spend|spending)_"+regBound+"|"+regBound+"_(?:
 const regSelfGroup="(?:(?:party|group|team)_(?:size|count|headcount)|headcount|head_count|person_count|number_of_person|person)";
 
 type RegOther={subject:FactEvidenceSpan|null;predicate:FactEvidenceSpan;value:FactEvidenceSpan;clause:FactEvidenceSpan;proposal:CommerceCustomerFactEvidence};
-type RegParse={keys:string[];ownerEnd:number;relation:Array<[number,number]>};
+/** keys: canonical key patterns this relation derives ([] = the relation is
+ * understood but its value is outside the typed domain). ownerEnd: end of the
+ * first-person owner; npEnd: end of the complete owned noun phrase. */
+type RegParse={keys:string[];ownerEnd:number;npEnd:number};
+// A customer-owned occasion may be keyed by its own noun or by the class "event".
+const regEventHead=/^(?:event|session|workshop|fundraiser|party|ceremony|meeting|class|course|wedding|birthday|celebration|gathering|conference|seminar|exhibition|show|festival)$/u;
+const regHeadKey=(head:string[]):string=>head.map(w=>regEventHead.test(w)&&w!=="event"?"(?:"+w+"|event)":w).join("_");
 
 function regEnglish(left:string,right:string,value:string,inherited:boolean):RegParse|null {
   const L=left.toLowerCase();
-  const stop=/^(?:is|are|am|has|have|will|faces?|lasts?|runs?|seats?|holds?|fits?|accommodates?|weighs?|measures?|prefers?|likes?|loves?|uses?|lives?|works?|stays?|and|or|the|a|an|of|in|on|at|for|to|exactly|currently|now|only|just)$/u;
+  const stop=/^(?:is|are|am|has|have|will|faces?|lasts?|runs?|seats?|holds?|fits?|accommodates?|weighs?|measures?|prefers?|likes?|loves?|uses?|lives?|works?|stays?|and|or|the|a|an|of|in|on|at|for|to|exactly|currently|now)$/u;
   const poss=/^(my|our)\s+/u.exec(L),self=/^(i|we)(?=\s|['’])/u.exec(L);
   if(poss){
     const words=L.slice(poss[0].length).split(/\s+/u).filter(Boolean);
@@ -561,22 +617,24 @@ function regEnglish(left:string,right:string,value:string,inherited:boolean):Reg
       if(/['’]s$/u.test(head[h-1]))continue;
       const ownerText=poss[0]+head.join(" ");
       if(!L.startsWith(ownerText))return null;
-      const parsed=regEnglishRelation(L,L.slice(ownerText.length),right,value,head.map(regSing),false,ownerText.length);
+      const parsed=regEnglishRelation(L.slice(ownerText.length),right,value,head.map(regSing),false,poss[0].trimEnd().length,ownerText.length);
       if(parsed)return parsed;
     }
     return null;
   }
-  if(self)return regEnglishRelation(L,L.slice(self[0].length),right,value,[],true,self[0].length);
-  return inherited?regEnglishRelation(L,L,right,value,[],false,0,true):null;
+  if(self)return regEnglishRelation(L.slice(self[0].length),right,value,[],true,self[0].length,self[0].length);
+  return inherited?regEnglishRelation(L,right,value,[],false,0,0,true):null;
 }
 
-function regEnglishRelation(L:string,rest:string,right:string,value:string,head:string[],first:boolean,ownerEnd:number,ownerless=false):RegParse|null {
+function regEnglishRelation(rest:string,right:string,value:string,head:string[],first:boolean,ownerEnd:number,npEnd:number,ownerless=false):RegParse|null {
   const R=right.toLowerCase().trim(),V=factEvidenceText(value);
-  const H=head.join("_"),pre=H?H+"_":"";
-  const adv="(?:\\s+(?:exactly|currently|now|only|just))?";
+  const H=regHeadKey(head),pre=H?H+"_":"";
+  // Value-neutral adverbs only. only/just and every other operator are
+  // qualifiers handled before parsing; nothing here erases meaning.
+  const adv="(?:\\s+(?:exactly|currently|now))?";
   const m=(rx:string)=>new RegExp("^\\s*"+rx+"\\s*$","u").exec(rest);
-  const relAt=(word:string):Array<[number,number]>=>{const at=L.indexOf(word,Math.max(0,ownerEnd-1));return at<0?[]:[[at,at+word.length]]};
-  const out=(keys:string[],words:string[]):RegParse=>({keys,ownerEnd,relation:words.flatMap(relAt)});
+  const out=(keys:string[],_words?:string[]):RegParse=>({keys,ownerEnd,npEnd});
+  const invalid=():RegParse=>({keys:[],ownerEnd,npEnd});
   let x:RegExpExecArray|null;
   if(ownerless&&!/^\s*(?:will|['’]ll|plan to|intend to|am going to|are going to)\b/u.test(rest))return null;
   // Typed copula over an owned noun phrase.
@@ -585,8 +643,10 @@ function regEnglishRelation(L:string,rest:string,right:string,value:string,head:
     const measure=/^(wide|tall|long|deep|high|thick|heavy|old|years old)$/u.exec(R);
     if(measure){
       const field:Record<string,string>={wide:"width",tall:"height",long:"length",deep:"depth",high:"height",thick:"thickness",heavy:"weight",old:"age","years old":"age"};
-      const ok=/old$/u.test(measure[1])?regYears.test(V)||regDuration.test(V):regAmountUnit.test(V);
-      return ok?out([pre+field[measure[1]]],[x[1],measure[1]]):null;
+      // The unit must belong to the relation's own dimension.
+      const ok=/old$/u.test(measure[1])?regYears.test(V)||/^[0-9]{1,3}\s*(?:months?|weeks?|days?)$/iu.test(V):
+        measure[1]==="heavy"?regMassUnit.test(V):regLengthUnit.test(V);
+      return ok?out([pre+field[measure[1]]]):invalid();
     }
     if(R&&!/^in total$/u.test(R))return null;
     const last=head[head.length-1],keys=[H];
@@ -605,15 +665,16 @@ function regEnglishRelation(L:string,rest:string,right:string,value:string,head:
   // Possession of a counted population or thing.
   if((x=m("(has|have)"+adv))&&(first||head.length)){
     const noun=/^([a-z][a-z-]*)(?:\s+in total)?$/u.exec(R);
-    if(!noun||!regInt.test(V))return null;
+    if(!noun)return null;
+    if(!regInt.test(V))return invalid();
+    // The complete owner chain stays in the key; a counted role (guests,
+    // participants, trainees) is never promoted to the size of the party.
     const n=regSing(noun[1]),keys=[pre+n+"_(?:count|number|total)",pre+"number_of_"+n,pre+n];
-    if(regEnPeople.test(n)){
-      // The population noun is itself the customer's own counted role.
-      if(head.length)keys.push(n+"_(?:count|number|total)","number_of_"+n);
-      if(!head.length&&n==="person")keys.push(regSelfGroup);
-      // A customer-owned group and its members: the group's size.
-      if(head.length===1&&/^(?:party|group|team|class|crew|family)$/u.test(head[0]))keys.push(H+"_(?:size|count|headcount)");
-    }
+    if(!head.length&&n==="person")keys.push(regSelfGroup);
+    // The members of a customer-owned group are that group's size; guests,
+    // visitors and customers of a group are not.
+    if(head.length===1&&/^(?:party|group|team|class|crew|family)$/u.test(head[0])&&
+      /^(?:person|member|participant|attendee|student|staff|employee|volunteer|player|trainee)$/u.test(n))keys.push(H+"_(?:size|count|headcount)");
     return out(keys,[x[1],noun[1]]);
   }
   // Verb relations with a server-owned field alias.
@@ -622,8 +683,9 @@ function regEnglishRelation(L:string,rest:string,right:string,value:string,head:
       ["faces?","(?:aspect|orientation|facing|direction)",v=>/^(?:north|south|east|west|north[- ]?east|north[- ]?west|south[- ]?east|south[- ]?west)$/iu.test(v)],
       ["(?:lasts?|runs?)(?:\\s+for)?","duration",v=>regDuration.test(v)],
       ["(?:seats?|holds?|fits?|accommodates?)","(?:capacity|seating|seats?)",v=>regInt.test(v)],
-      ["weighs?","weight",v=>regAmountUnit.test(v)],
-      ["measures?","(?:size|dimension|measurement|length|width|height)",v=>regAmountUnit.test(v)],
+      ["weighs?","weight",v=>regMassUnit.test(v)],
+      // No axis is stated, so no axis is guessed.
+      ["measures?","(?:size|dimension|measurement)",v=>regLengthUnit.test(v)],
     ];
     for(const [verb,field,domain] of verbs)if((x=m("("+verb+")"+adv))&&domain(V))return out([pre+field],[x[1]]);
   }
@@ -635,9 +697,9 @@ function regEnglishRelation(L:string,rest:string,right:string,value:string,head:
   const intent="(?:will|['’]ll|plan to|intend to|am going to|are going to)\\s+(pick up|collect|come by|come|visit|arrive|drop by|stop by)";
   if((first||ownerless)&&(x=new RegExp("^\\s*"+intent+"((?:\\s+(?:on|at)\\s+@)*)(?:\\s+(on|at))?\\s*$","u").exec(rest))&&/^(?:(?:\s*(?:on|at)\s+@)*)$/u.test(R)){
     const noun:Record<string,string>={"pick up":"(?:pickup|pick_up|collection)",collect:"(?:collection|pickup)","come by":"(?:visit|arrival)",come:"(?:visit|arrival)",visit:"visit",arrive:"arrival","drop by":"visit","stop by":"visit"};
-    const role=regTime.test(V)&&V?"time":regDay.test(V)?"(?:day|date)":null;
-    if(!role||(x[3]&&((x[3]==="at")!==(role==="time"))))return null;
-    return out([noun[x[1]]+"_"+role],[]);
+    const role=regTimeLiteral(V)?"time":regDayLiteral(V)?"(?:day|date)":null;
+    if(!role||(x[3]&&((x[3]==="at")!==(role==="time"))))return invalid();
+    return out([noun[x[1]]+"_"+role]);
   }
   return null;
 }
@@ -650,17 +712,18 @@ function regChinese(left:string,right:string,value:string,inherited:boolean):Reg
   if(!owner&&!inherited&&!/^(?:總預算|总预算|預算|预算)/u.test(left))return null;
   const ownerEnd=owner?owner[0].length:0;
   const adv="(?:而家|現在|现在|目前|一共|合共|總共|总共|共)?";
-  const rel=/(係|是|為|为|有|喺|在|位於|位于|向|朝)$/u.exec(rest.replace(new RegExp(adv+"$","u"),""));
-  const relAt=(w:string):Array<[number,number]>=>{const at=left.lastIndexOf(w);return at<0?[]:[[at,at+w.length]]};
+  const stripped=rest.replace(new RegExp(adv+"$","u"),"");
+  const rel=/(係|是|為|为|有|喺|在|位於|位于|向|朝)$/u.exec(stripped);
+  const npEnd=rel?ownerEnd+stripped.length-rel[1].length:ownerEnd;
   // Stated future collection/visit intent: values precede the verb.
   const intentTail=/^(@*)(嚟攞|來拿|来拿|來取|来取|取貨|取货|自取|嚟|到訪|到访)$/u.exec(R.replace(/\s+/gu,""));
   if(intentTail&&(owner||inherited)&&/^(?:(?:預計|预计|打算|會|会|將|将)?@*)$/u.test(rest.replace(/\s+/gu,""))){
     const noun=/攞|拿|取/u.test(intentTail[2])?"(?:pickup|pick_up|collection)":"(?:visit|arrival)";
-    const role=regDay.test(V)?"(?:day|date)":V&&regTime.test(V)?"time":null;
-    return role?{keys:[noun+"_"+role],ownerEnd,relation:[]}:null;
+    const role=regDayLiteral(V)?"(?:day|date)":regTimeLiteral(V)?"time":null;
+    return {keys:role?[noun+"_"+role]:[],ownerEnd,npEnd:ownerEnd};
   }
   if(!rel)return null;
-  const np=rest.slice(0,rest.replace(new RegExp(adv+"$","u"),"").length-rel[1].length)
+  const np=stripped.slice(0,stripped.length-rel[1].length)
     .replace(/^(?:嘅|的)/u,"").replace(/^(?:間|架|隻|只|個|个|部|張|张|條|条|對|对|件|位|台|把|輛|辆|棟|栋|層|层|班)/u,"");
   // np = head(嘅|的)?field — both through the bounded lexicon only.
   const parts=np?np.split(/嘅|的/u).filter(Boolean):[];
@@ -674,7 +737,6 @@ function regChinese(left:string,right:string,value:string,inherited:boolean):Reg
   if(parts.length>2)return null;
   const heads=alts.reduce<string[]>((acc,a)=>acc.length?acc.flatMap(p=>a.map(q=>p+"_"+q)):[...a],[]);
   const H=heads.length?"(?:"+heads.join("|")+")":"",pre=H?H+"_":"";
-  const relation=relAt(rel[1]);
   if(/^(?:係|是|為|为)$/u.test(rel[1])){
     if(!parts.length)return null;
     const tail=/^(材質|材质|物料|質地|质地|款式|款|型號|型号|類型|类型|顏色|颜色|色)?$/u.exec(R);
@@ -688,24 +750,25 @@ function regChinese(left:string,right:string,value:string,inherited:boolean):Reg
       if(regColours.test(V))keys.push(pre+"colour");
       if(regMaterials.test(V))keys.push(pre+"(?:material|fabric)");
     }
-    return keys.length?{keys,ownerEnd,relation}:null;
+    return keys.length?{keys,ownerEnd,npEnd}:null;
   }
   if(/^(?:喺|在|位於|位于)$/u.test(rel[1])){
     if(!parts.length||R)return null;
-    return {keys:[pre+(regFloor.test(V)?"(?:floor|level)":"(?:location|address|area|place|site|district)")],ownerEnd,relation};
+    return {keys:[pre+(regFloor.test(V)?"(?:floor|level)":"(?:location|address|area|place|site|district)")],ownerEnd,npEnd};
   }
   if(/^(?:向|朝)$/u.test(rel[1])){
     if(!parts.length||!/^(?:東|东|南|西|北|東南|东南|東北|东北|西南|西北)?$/u.test(R)&&R)return null;
-    return /^(?:東|东|南|西|北|東南|东南|東北|东北|西南|西北)(?:面|邊|边|方)?$/u.test(V)?{keys:[pre+"(?:aspect|orientation|facing|direction)"],ownerEnd,relation}:null;
+    return /^(?:東|东|南|西|北|東南|东南|東北|东北|西南|西北)(?:面|邊|边|方)?$/u.test(V)?{keys:[pre+"(?:aspect|orientation|facing|direction)"],ownerEnd,npEnd}:null;
   }
   if(rel[1]==="有"){
     const noun=/^(?:個|个|位|名)?(人|位|嘉賓|嘉宾|賓客|宾客|客人|參加者|参加者|出席者|學生|学生|成員|成员|員工|员工|同事|義工|义工|小朋友|大人)?$/u.exec(R);
-    if(!noun||!regInt.test(V)||(!noun[1]&&!/^(?:個|个|位|名)$/u.test(R))||!owner)return null;
+    if(!noun||(!noun[1]&&!/^(?:個|个|位|名)$/u.test(R))||!owner)return null;
+    if(!regInt.test(V))return {keys:[],ownerEnd,npEnd};
     const n=regZhPeople[noun[1]??"人"]??"person";
     const keys=[pre+n+"_(?:count|number|total)",pre+"number_of_"+n,pre+n];
     if(!parts.length&&plural&&n==="person")keys.push(regSelfGroup);
-    if(parts.length===1&&n==="person")keys.push(H+"_(?:size|count|headcount)");
-    return {keys,ownerEnd,relation};
+    if(parts.length===1&&/^(?:person|member|participant|attendee|student|staff|volunteer)$/u.test(n)&&alts[0].some(a=>/^(?:team|group|class|party)$/u.test(a)))keys.push(H+"_(?:size|count|headcount)");
+    return {keys,ownerEnd,npEnd};
   }
   return null;
 }
@@ -713,12 +776,23 @@ function regChinese(left:string,right:string,value:string,inherited:boolean):Reg
 /** Registry proof of ONE fact from its own bound spans. `all` are every valid
  * binding of the same frame; siblings only supply value placeholders and the
  * final clause-coverage check, never a value, owner or relation. */
-export type RegistryFactVerdict="PROVEN"|"MISMATCH"|"UNKNOWN"|"EXCLUDED";
-/** PROVEN: the registry derives exactly this key from this fact's relation.
- * MISMATCH: the relation is understood and contradicts the proposed key/roles.
- * UNKNOWN: affirmative customer-owned text outside the registry, an uncovered
- * conjunct, or a qualifier with no approved value representation.
- * EXCLUDED: protected meaning, non-current scope, non-customer owner, invalid. */
+export type RegistryFactVerdict="PROVEN"|"MISMATCH"|"EXCLUDED"|"INCOMPLETE"|"QUALIFIED"|"DECLINED"|"UNKNOWN";
+/** One authoritative semantic verdict per fact, shared by the evidence and the
+ * no-evidence route.
+ * PROVEN     the registry derives exactly this key, owner chain, typed value.
+ * MISMATCH   the relation is understood and contradicts the key, the roles or
+ *            the typed value domain. Never admitted by any route.
+ * EXCLUDED   protected meaning/key, negated, former, hypothetical or second
+ *            person. Never admitted by any route.
+ * INCOMPLETE a coordinated part of the clause carries no proved fact (a
+ *            possible omitted action). Never admitted, never separated.
+ * QUALIFIED  an operator/scope with no approved value representation. Never
+ *            admitted; may be positively separated.
+ * DECLINED   wording the registry does not model (not first-person-initial,
+ *            question/request/concession). Only an original key-aware proof
+ *            may admit it; never separated.
+ * UNKNOWN    affirmative customer-owned text outside the registry. Only an
+ *            original key-aware proof may admit it; may be positively separated. */
 export function registryFactRelation(
   rawSource:string,key:string,binding:BoundCustomerFactEvidence,all:readonly BoundCustomerFactEvidence[],
 ):RegistryFactVerdict {
@@ -752,9 +826,10 @@ function registryRelationCore(
   if(typeof key!=="string"||!/^[a-z][a-z0-9_]{0,79}$/u.test(key)||self<0)return "EXCLUDED";
   const tokens=key.split("_").filter(Boolean);
   if(tokens.some(t=>CUSTOMER_FACT_PROTECTED_KEY_TOKENS.includes(t)||["__proto__","prototype","constructor"].includes(t)))return "EXCLUDED";
-  if(regProtectedSource.test(clause)||regScopeEn.test(clause)||regScopeZh.test(clause)||
-    !/^\s*(?:(?:my|our|i|we)\b|我哋|我地|我們|我们|我|本方)/iu.test(clause))return "EXCLUDED";
-  if(regQualifier.test(clause))return "UNKNOWN";
+  if(regProtectedSource.test(clause)||regScopeEn.test(clause)||regScopeZh.test(clause))return "EXCLUDED";
+  if(!/^\s*(?:(?:my|our|i|we)\b|我哋|我地|我們|我们|我|本方)/iu.test(clause)||
+    regDeclineEn.test(clause)||regDeclineZh.test(clause))return "DECLINED";
+  if(regQualifier.test(clause))return "QUALIFIED";
   // No two facts may claim overlapping value text; each value is its own slot.
   for(const a of values)for(const b of values)if(a!==b&&a[0]<b[1]&&b[0]<a[1])return "EXCLUDED";
   // Mask values, then split coordination. A value is never split or borrowed.
@@ -771,7 +846,7 @@ function registryRelationCore(
     const text=masked.slice(a,b).replace(/[.!！。\s]+$/u,"");
     if(!text.trim())continue;
     // Final completeness: every conjunct carries at least one bound value.
-    if(!text.includes("\u0001"))return "UNKNOWN";
+    if(!text.includes("\u0001"))return "INCOMPLETE";
     const owned=/^\s*(?:(?:my|our|i|we)\b|我哋|我地|我們|我们|我|本方)/iu.test(text);
     if(vs>=a&&ve<=b){mine=[a,b];inherited=firstOwner&&!owned;}
     if(owned)firstOwner=true;
@@ -786,26 +861,65 @@ function registryRelationCore(
   const value=clause.slice(vs,ve);
   const parsed=zh?regChinese(left,right,value,inherited):regEnglish(left,right,value,inherited);
   if(!parsed)return "UNKNOWN";
+  // Understood relation whose literal is outside the typed domain.
+  if(!parsed.keys.length)return "MISMATCH";
   const canonical=tokens.map(regSing).join("_");
   if(!parsed.keys.some(k=>k&&new RegExp("^(?:"+k+")$","u").test(canonical)))return "MISMATCH";
   if(!roles)return "PROVEN";
-  // The model's own role spans must be this relation's roles: the subject is
-  // the owner side, the predicate lies outside owner-only text and the value.
-  const [ps,pe]=roles.predicate;
-  if(ps<mine[0]||pe>mine[1]||(ps<ve&&vs<pe))return "MISMATCH";
+  // The server has parsed and consumed every token of this conjunct (owner,
+  // owned noun phrase, relation, value, tail), so completeness and qualifiers
+  // are proved by that parse and never by the model's spans. The model's role
+  // quotes must then be exactly roles of this relation: the subject is the
+  // owner side from its first token, the predicate lies wholly inside this
+  // relation's own non-owner, non-value text, and no role overlaps another.
+  // A single contiguous predicate quote is therefore sufficient for
+  // discontinuous relations (has ... guests): either segment identifies it.
+  const boundary=(i:number)=>i<=0||i>=clause.length||/[\s,，.。;；:：!！'’]/u.test(clause[i])||
+    /[\s,，.。;；:：!！]/u.test(clause[i-1])||/[\p{Script=Han}]/u.test(clause[i-1]+clause[i]);
+  const ownerEnd=start+parsed.ownerEnd,npEnd=start+parsed.npEnd;
+  let subjectEnd=ownerEnd;
   if(roles.subject){
     const [ss,se]=roles.subject;
-    if(ss!==start||se>vs)return "MISMATCH";
+    if(ss!==start||se>npEnd||se>vs||(parsed.ownerEnd>0&&se<ownerEnd)||!boundary(se))return "MISMATCH";
+    subjectEnd=se;
   } else if(!inherited)return "MISMATCH";
-  // An owner token alone is never the predicate (the swapped-role witness).
-  if(parsed.ownerEnd&&pe<=start+parsed.ownerEnd)return "MISMATCH";
-  if(parsed.relation.length&&!parsed.relation.some(([a,b])=>ps<start+b&&start+a<pe))return "MISMATCH";
+  const [ps,pe]=roles.predicate;
+  // No role may borrow a sibling fact's value text.
+  if(values.some(([a,b],i)=>i!==self&&((ps<b&&a<pe)||(start<b&&a<subjectEnd))))return "MISMATCH";
+  const leftSide=ps>=subjectEnd&&pe<=vs,rightSide=ps>=ve&&pe<=mine[1];
+  if((!leftSide&&!rightSide)||!boundary(ps)||!boundary(pe))return "MISMATCH";
+  const text=clause.slice(ps,pe).replace(/\b(?:the|a|an|exactly|currently|now|in total)\b/giu," ")
+    .replace(/嘅|的|而家|現在|现在|目前|一共|合共|總共|总共/gu," ").replace(/[\s,，.。;；:：!！]+/gu,"");
+  if(!text)return "MISMATCH";
   return "PROVEN";
 }
 export function proveRegistryFactRelation(
   rawSource:string,key:string,binding:BoundCustomerFactEvidence,all:readonly BoundCustomerFactEvidence[],
 ):boolean {
   return registryFactRelation(rawSource,key,binding,all)==="PROVEN";
+}
+
+/** Key grounding for the original shape catalogue's relations that never read
+ * the proposed key (first-person / owned-noun / value-only shapes). Every key
+ * token must be supported by this clause: literally present (owner noun or
+ * value word; zh through the bounded lexicon), or a relation-neutral
+ * classifier. A key that names something the clause does not say is not
+ * grounded and is never stored. */
+const regNeutralKeyTokens=/^(?:type|kind|category|source|usage|use|supply|preference|preferred|habit|current)$/u;
+const regContextKeyTokens=/^(?:occasion|context|purpose|background)$/u;
+const regZhValueTokens:Record<string,string[]>={"水":["water"],"電":["electric","electricity","power"],"电":["electric","electricity","power"],
+  "氣":["gas"],"气":["gas"],"屋企":["home","house","household"],"家中":["home","house","household"],"家裡":["home","house","household"],"家里":["home","house","household"],"住所":["home","residence"]};
+export function customerFactKeyGrounded(key:string,clause:string):boolean {
+  if(typeof key!=="string"||typeof clause!=="string"||!/^[a-z][a-z0-9_]{0,79}$/u.test(key)||customerFactKeyProtected(key))return false;
+  const text=factEvidenceText(clause).toLowerCase();
+  const literal=new Set<string>((text.match(/[a-z][a-z-]*/gu)??[]).map(regSing));
+  // A closed compound of a substance noun names that substance (rainwater).
+  for(const word of [...literal])if(/^(?:rain|ground|sea|fresh|salt|tap|spring|drinking)water$/u.test(word))literal.add("water");
+  for(const [zh,tokens] of [...Object.entries(regZhNouns),...Object.entries(regZhValueTokens)])
+    if(text.includes(zh))for(const t of tokens)for(const part of t.split("_"))literal.add(regSing(part));
+  const tokens=key.split("_").filter(Boolean).map(regSing);
+  if(tokens.every(t=>regContextKeyTokens.test(t)))return true;
+  return tokens.every(t=>literal.has(t)||regNeutralKeyTokens.test(t))&&tokens.some(t=>literal.has(t));
 }
 
 /** Interpreter-side guidance generated from the same registry (no duplicate table). */

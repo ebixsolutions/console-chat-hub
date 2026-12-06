@@ -8,6 +8,9 @@ import {
   proveRegistryFactRelation,
   registryFactRelation,
   CUSTOMER_FACT_PROTECTED_KEY_TOKENS,
+  customerFactKeyGrounded,
+  customerFactQualifierPresent,
+  registryClauseRelation,
   CUSTOMER_FACT_REGISTRY_VERSION,
   semanticFactEvidencePresence,
   sourceBoundHarmlessRemark,
@@ -294,7 +297,7 @@ const relation = (skeleton: string, keys: string[]) => proveCompositionalFactRel
 for (const [name, skeleton, keys] of [
   ["explicit field", "Theme: @0@", ["theme"]],
   ["customer declaration", "Our theme is @0@.", ["event_theme"]],
-  ["composed customer fields", "Our theme is @0@ and budget is @1@.", ["theme", "budget_limit"]],
+  ["composed customer fields", "Our theme is @0@ and budget is @1@.", ["theme", "budget"]],
   ["Cantonese composed fields", "我哋嘅主題係@0@同埋預算係@1@。", ["event_theme", "budget"]],
 ] as Array<[string, string, string[]]>) {
   Deno.test("fact evidence compositional positive " + name, () => {
@@ -306,6 +309,7 @@ for (const [name, skeleton, keys] of [
   ["wrong owner", "Your theme is @0@.", ["theme"]],
   ["wrong count owner", "Our warehouse has @0@ crates.", ["party_size"]],
   ["wrong field", "Our colour is @0@.", ["theme"]],
+  ["budget amount is not a ceiling", "Our theme is @0@ and budget is @1@.", ["theme", "budget_limit"]],
   ["former", "Our theme was @0@.", ["theme"]],
   ["negated", "Our theme is not @0@.", ["theme"]],
   ["hypothetical", "If our theme is @0@.", ["theme"]],
@@ -571,11 +575,11 @@ Deno.test("G1 registry: qualifiers, scope, non-customer owners and protected mea
 Deno.test("G1 registry: coordination binds each value to its own relation; coverage is only completeness", () => {
   const context = "My theme is coral and our colour is blue.";
   equal(registry(context, [
-    {key: "theme", subject: "My theme", predicate: "My theme is", value: "coral"},
-    {key: "colour", subject: "our colour", predicate: "our colour is", value: "blue"}]), "YY", "own values");
+    {key: "theme", subject: "My", predicate: "theme is", value: "coral"},
+    {key: "colour", subject: "our", predicate: "colour is", value: "blue"}]), "YY", "own values");
   equal(registry(context, [
-    {key: "theme", subject: "My theme", predicate: "My theme is", value: "blue"},
-    {key: "colour", subject: "our colour", predicate: "our colour is", value: "coral"}]), "nn", "no value borrowing");
+    {key: "theme", subject: "My", predicate: "theme is", value: "blue"},
+    {key: "colour", subject: "our", predicate: "colour is", value: "coral"}]), "nn", "no value borrowing");
   equal(one("My garden faces south and throw in a sprinkler too.", "garden_aspect", "My garden", "faces", "south"),
     "n", "an uncovered conjunct defeats the clause");
   equal(registry("I will pick up on Tuesday at 7am and my ceiling is $520.", [
@@ -604,12 +608,13 @@ Deno.test("F4: an unknown relation is distinguished from mismatch, protected and
     return registryFactRelation(text, key, bound.bindings.get(0)!, [...bound.bindings.values()]);
   };
   equal(verdict("My garden slopes steeply.", "garden_gradient", "My garden", "slopes", "steeply"), "UNKNOWN", "registry gap");
-  equal(verdict("Our budget is approximately 5000.", "budget", "Our budget", "is", "5000"), "UNKNOWN", "unrepresentable qualifier");
+  equal(verdict("Our budget is approximately 5000.", "budget", "Our budget", "is", "5000"), "QUALIFIED", "unrepresentable qualifier");
   equal(verdict("My jacket is blue.", "hair_color", "My jacket", "is", "blue"), "MISMATCH", "understood relation, wrong key");
   equal(verdict("My neighbour's theme is coral.", "theme", "My neighbour's theme", "is", "coral"), "MISMATCH", "possessor dropped");
   equal(verdict("Our group has 14 people.", "group_size", "Our group", "Our", "14"), "MISMATCH", "wrong role");
   equal(verdict("My oven was gas.", "oven_type", "My oven", "was", "gas"), "EXCLUDED", "former scope");
-  equal(verdict("The hall has 14 windows.", "hall_window_count", "The hall", "has", "14"), "EXCLUDED", "non-customer owner");
+  equal(verdict("The hall has 14 windows.", "hall_window_count", "The hall", "has", "14"), "DECLINED", "not a first-person owner");
+  equal(verdict("My garden faces south and throw in a sprinkler too.", "garden_aspect", "My garden", "faces", "south"), "INCOMPLETE", "uncovered coordinated part");
   equal(verdict("My invoice balance is zero.", "invoice_balance", "My invoice balance", "is", "zero"), "EXCLUDED", "protected meaning");
   equal(verdict("My jacket is blue.", "jacket_colour", "My jacket", "is", "blue"), "PROVEN", "derived key");
 });
@@ -621,4 +626,107 @@ Deno.test("F5: courtesy is positively typed; unknown text is never harmless", ()
   for (const text of ["Hope you can deliver by Friday", "Have a look at my order", "Thanks, and add 3 more", "Sorry, cancel that",
     "I appreciate a discount", "麻煩你送貨", "辛苦晒，要多兩盒", "祝你快啲覆我", "My studio is on the third floor", "Hope it is in stock?"])
     assert(!sourceBoundHarmlessRemark(text), "not courtesy: " + text);
+});
+
+// ---------------------------------------------------------------------------
+// Canonical proof repair (Director adjudication 2026-12-06): one verdict for
+// the evidence and the no-evidence route; development contracts only.
+// ---------------------------------------------------------------------------
+function both(context: string, key: string, subject: string, predicate: string, value: string): string {
+  const text = "I need 5 packs of wristbands. " + context;
+  const bound = bindCustomerFactEvidence(text, {operation: "ADD_ITEM",
+    demands: [{source_quote: text, source_type: "general", requested_facts: []}],
+    customer_facts: [{evidence: {version: 1, status: "current", source_quote: context,
+      subject_quote: subject, predicate_quote: predicate, value_quote: value}}]});
+  assert(bound.valid, "bound: " + context);
+  const withEvidence = registryFactRelation(text, key, bound.bindings.get(0)!, [...bound.bindings.values()]);
+  const clause = context.replace(/[.。]$/u, ""), at = clause.indexOf(value);
+  const without = registryClauseRelation(clause, key, [[at, at + value.length]], 0);
+  return withEvidence + "/" + without;
+}
+
+Deno.test("canonical proof: the seven confirmed wrong writes are refused identically on both routes", () => {
+  for (const [context, key, subject, predicate, value, expected] of [
+    ["Our budget is only 5000.", "budget", "Our budget", "is", "5000", "QUALIFIED/QUALIFIED"],
+    ["Our budget is just 5000.", "budget", "Our budget", "is", "5000", "QUALIFIED/QUALIFIED"],
+    ["Our budget is 5000.", "budget_limit", "Our budget", "is", "5000", "MISMATCH/MISMATCH"],
+    ["We have 30 guests.", "party_size", "We", "have", "30", "MISMATCH/MISMATCH"],
+    ["My desk is 4 kg wide.", "desk_width", "My desk", "is", "4 kg", "MISMATCH/MISMATCH"],
+    ["My parcel is 30 cm heavy.", "parcel_weight", "My parcel", "is", "30 cm", "MISMATCH/MISMATCH"],
+    ["I will pick up on 2026-99-99.", "pickup_date", "I", "will pick up on", "2026-99-99", "MISMATCH/MISMATCH"],
+    ["I will pick up on 2026-02-30.", "pickup_date", "I", "will pick up on", "2026-02-30", "MISMATCH/MISMATCH"],
+    ["I will pick up at 99:99.", "pickup_time", "I", "will pick up at", "99:99", "MISMATCH/MISMATCH"],
+    ["I will pick up at 24:10.", "pickup_time", "I", "will pick up at", "24:10", "MISMATCH/MISMATCH"],
+    ["Our workshop has 12 trainees.", "trainee_count", "Our workshop", "has", "12", "MISMATCH/MISMATCH"],
+    ["Our group has 12 guests.", "party_size", "Our group", "has", "12", "MISMATCH/MISMATCH"],
+    ["Our group has 12 guests.", "group_size", "Our group", "has", "12", "MISMATCH/MISMATCH"],
+    ["My shelf measures 80 cm.", "shelf_width", "My shelf", "measures", "80 cm", "MISMATCH/MISMATCH"],
+  ] as const) equal(both(context, key, subject, predicate, value), expected, context + " -> " + key);
+});
+
+Deno.test("canonical proof: the corresponding true relations are proved identically on both routes", () => {
+  for (const [context, key, subject, predicate, value] of [
+    ["Our budget is 5000.", "budget", "Our budget", "is", "5000"],
+    ["Our budget is exactly 5000.", "budget", "Our budget", "is", "5000"],
+    ["Our budget limit is 5000.", "budget_limit", "Our budget limit", "is", "5000"],
+    ["We have 30 guests.", "guest_count", "We", "have", "30"],
+    ["Our group has 12 guests.", "group_guest_count", "Our group", "has", "12"],
+    ["Our group has 14 people.", "group_size", "Our group", "has", "14"],
+    ["Our team has 9 members.", "team_size", "Our team", "has", "9"],
+    ["My desk is 120 cm wide.", "desk_width", "My desk", "is", "120 cm"],
+    ["My parcel is 4 kg heavy.", "parcel_weight", "My parcel", "is", "4 kg"],
+    ["My shelf measures 80 cm.", "shelf_size", "My shelf", "measures", "80 cm"],
+    ["I will pick up on 2026-12-09.", "pickup_date", "I", "will pick up on", "2026-12-09"],
+    ["I will pick up on 29 February 2028.", "pickup_date", "I", "will pick up on", "29 February 2028"],
+    ["I will pick up at 16:30.", "pickup_time", "I", "will pick up at", "16:30"],
+    ["Our workshop has 12 trainees.", "workshop_trainee_count", "Our workshop", "has", "12"],
+    ["Our workshop has 12 trainees.", "event_trainee_count", "Our workshop", "has", "12"],
+    ["Our fundraiser theme is coral.", "event_theme", "Our fundraiser", "theme", "coral"],
+  ] as const) equal(both(context, key, subject, predicate, value), "PROVEN/PROVEN", context + " -> " + key);
+});
+
+Deno.test("canonical proof: Chinese day and clock literals are validated, never guessed", () => {
+  const zh = (value: string, key: string) => registry("我" + value + "嚟攞。", [{key, subject: "我", predicate: "嚟攞", value}]);
+  for (const [value, key] of [["星期四", "pickup_day"], ["十二月九號", "pickup_date"], ["下晝四點", "pickup_time"], ["晏晝三點半", "pickup_time"]] as const)
+    equal(zh(value, key), "Y", value);
+  for (const [value, key] of [["十三月九號", "pickup_date"], ["二月三十一號", "pickup_date"], ["下晝十五點", "pickup_time"], ["三點七十分", "pickup_time"]] as const)
+    equal(zh(value, key), "n", value);
+});
+
+Deno.test("F3 equivalence: one predicate quote suffices because the server parses every role itself", () => {
+  // Discontinuous relation: either contiguous segment identifies it.
+  equal(one("Our group has 12 guests.", "group_guest_count", "Our group", "has", "12"), "Y", "left segment");
+  equal(one("Our group has 12 guests.", "group_guest_count", "Our group", "guests", "12"), "Y", "right segment");
+  equal(one("My desk is 120 cm wide.", "desk_width", "My desk", "wide", "120 cm"), "Y", "measure adjective segment");
+  // The owned noun phrase may be split between subject and field predicate.
+  equal(one("Our workshop theme is coral.", "event_theme", "Our workshop", "theme", "coral"), "Y", "field as predicate");
+  equal(one("Our workshop theme is coral.", "event_theme", "Our workshop theme", "is", "coral"), "Y", "copula as predicate");
+  // A qualifier, an unmodelled word or an extra argument cannot hide in or
+  // between the quotes: the server's own parse of the conjunct rejects it.
+  equal(one("Our group has only 12 guests.", "group_guest_count", "Our group", "has", "12"), "n", "operator");
+  equal(one("Our group has 12 invited guests.", "group_guest_count", "Our group", "has", "12"), "n", "unmodelled word");
+  equal(one("Our group has 12 guests per table.", "group_guest_count", "Our group", "guests", "12"), "n", "extra argument");
+  // Roles never overlap each other, a sibling value or the owner alone.
+  equal(one("Our group has 12 guests.", "group_guest_count", "Our group", "Our", "12"), "n", "owner as predicate");
+  equal(one("Our group has 12 guests.", "group_guest_count", "Our group", "group has", "12"), "n", "predicate overlaps subject");
+  equal(one("Our group has 12 guests.", "group_guest_count", "group", "has", "12"), "n", "subject not from the owner");
+  equal(registry("I will pick up on Tuesday at 7am.", [
+    {key: "pickup_day", subject: "I", predicate: "will pick up on", value: "Tuesday"},
+    {key: "pickup_time", subject: "I", predicate: "Tuesday at", value: "7am"}]), "Yn", "a predicate may not borrow a sibling fact's value");
+});
+
+Deno.test("canonical proof: qualifiers are detected on every route and never erased", () => {
+  for (const text of ["Our budget is only 5000", "just 5 people", "about 30 guests", "at most 900", "我哋只有20人", "預算大約係5000蚊", "最多900蚊"])
+    assert(customerFactQualifierPresent(text), "qualifier: " + text);
+  for (const text of ["Our budget is exactly 5000", "We currently have 30 guests", "我哋一共有22個人"])
+    assert(!customerFactQualifierPresent(text), "value-neutral: " + text);
+});
+
+Deno.test("canonical proof: a catalogue relation that never reads the key needs a grounded key", () => {
+  for (const [key, clause] of [["water_source", "I use well water"], ["water_source", "I use rainwater"], ["home_water_type", "我屋企用硬水"],
+    ["water_source", "我們家中使用地下水"], ["occasion", "Woodland workshop"], ["bike_type", "My bike is a tandem"]] as const)
+    assert(customerFactKeyGrounded(key, clause), key + " <- " + clause);
+  for (const [key, clause] of [["hair_color", "I use well water"], ["hair_color", "My jacket is blue"], ["payment_method", "We use gas"],
+    ["favourite_colour", "Our project is for a community exhibition"], ["type", "I use well water"], ["order_status", "Woodland workshop"]] as const)
+    assert(!customerFactKeyGrounded(key, clause), key + " !<- " + clause);
 });

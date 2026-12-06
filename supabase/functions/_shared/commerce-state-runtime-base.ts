@@ -6211,22 +6211,30 @@ export async function runCommerceStateRuntime(
   // Evidence belongs to the complete generic ADD proof plan. It cannot leave
   // that shape through attributes, a specialized fact, missing subjects or an
   // alternate intent and then reach an independent generic writer/Memory path.
-  // F5: a customer-only requirement whose source-valid background evidence
-  // is neither admitted nor positively separated asks for that detail; it is
-  // never sent to an unrelated KB lookup. A real merchant question or a
-  // second-person/merchant-owned subject keeps its original grounded path.
-  const f5Evidence=semanticFactEvidencePresence(input.semantic_frame??{})==="present";
-  const f5Bound=f5Evidence?bindCustomerFactEvidence(recapOriginalText,input.semantic_frame??{}):null;
-  const f5Unresolved=!!f5Bound&&f5Bound.valid&&isF4PureAddBackgroundFrame(input.semantic_frame)&&
-    !sourceBoundInformationSeeking(recapOriginalText)&&
-    !/\b(?:you|your|yours)\b|你|您|貴|贵/iu.test(recapOriginalText.normalize("NFKC"))&&
+  // F5: a customer-only requirement whose stated background is neither
+  // admitted nor positively separated (with or without optional evidence)
+  // gets a truthful request to restate that detail. It is never sent to an
+  // unrelated KB lookup and never asked for a measurement or quantity it did
+  // not give. A real merchant question, or a background clause about the
+  // merchant (second person), keeps its original grounded path.
+  const f5Frame=input.semantic_frame;
+  const f5Evidence=semanticFactEvidencePresence(f5Frame??{})==="present";
+  const f5Bound=f5Evidence?bindCustomerFactEvidence(recapOriginalText,f5Frame??{}):null;
+  const f5Background=(f5Frame?.demands??[]).filter(d=>!d.subject_refs.length);
+  const f5Unresolved=(!f5Bound||f5Bound.valid)&&isF4PureAddBackgroundFrame(f5Frame)&&
+    !!f5Frame?.customer_facts?.length&&!sourceBoundInformationSeeking(recapOriginalText)&&
+    !f5Background.some(d=>/\b(?:you|your|yours)\b|你|您|貴|贵/iu.test(d.source_quote.normalize("NFKC")))&&
     sourceBoundRequirementAddition({...input,text:recapOriginalText},contextualBefore.state,contextualBefore.revision)?.kind!=="handled";
-  if(f5Evidence&&
-      (!isF4AddBackgroundFrame(input.semantic_frame)||!f5Bound!.valid||f5Unresolved)){
-    const reply=language==="en"
-      ?"Which item do you want to update? Please restate the exact measurement or quantity and its unit."
-      :language==="zh-CN"?"你想更改哪一项？请重新说明确切的尺寸或数量，以及单位。"
-      :"你想更改邊一項？請重新講清楚確實嘅尺寸或數量，同埋單位。";
+  if(f5Unresolved||(f5Evidence&&(!isF4AddBackgroundFrame(f5Frame)||!f5Bound!.valid))){
+    const reply=f5Unresolved&&f5Bound?.valid!==false
+      ?(language==="en"
+        ?"I have not recorded this yet because I could not confirm one of the details you mentioned. Could you tell me again what you need and restate that detail?"
+        :language==="zh-CN"?"我暂时未记录这次内容，因为你提到的其中一项资料我未能确认。可以再讲清楚你的需要和该项资料吗？"
+        :"我暫時未記錄今次內容，因為你提到嘅其中一項資料我未能確認。可唔可以再講清楚你嘅需要同嗰項資料？")
+      :(language==="en"
+        ?"Which item do you want to update? Please restate the exact measurement or quantity and its unit."
+        :language==="zh-CN"?"你想更改哪一项？请重新说明确切的尺寸或数量，以及单位。"
+        :"你想更改邊一項？請重新講清楚確實嘅尺寸或數量，同埋單位。");
     return {authority:"CONVERSATION_STATE",reply,revision:contextualBefore.revision,
       persist_result:"read_only",reason:"contextual_targeted_clarification",route:"commerce_state_answer",
       contextual_decision:{route:"targeted_clarification",reason:"UNVERIFIED_CUSTOMER_REQUIREMENT",reply,updates:[]}};

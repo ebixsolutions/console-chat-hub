@@ -231,8 +231,9 @@ function ownershipRepairRow(parts,items,customerFacts=[],language='en'){
 const ownershipRepairRows=[
  ownershipRepairRow([['We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']]),
  ownershipRepairRow([['We need 7 packs of opal swatches',[0]],['I also need 2 sets of linen samples',[1]]],[['opal swatches',7,'packs'],['linen samples',2,'sets']]),
- ownershipRepairRow([['Our workshop has 13 trainees',[]],['We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']],[{key:'trainee_count',value:13}]),
- ownershipRepairRow([['Our workshop has 13 trainees. We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']],[{key:'trainee_count',value:13}]),
+ // Director-ruled semantic correction (2026-12-06): the owned noun chain stays in the key (was trainee_count).
+ ownershipRepairRow([['Our workshop has 13 trainees',[]],['We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']],[{key:'workshop_trainee_count',value:13}]),
+ ownershipRepairRow([['Our workshop has 13 trainees. We need 7 packs of opal swatches',[0]]],[['opal swatches',7,'packs']],[{key:'workshop_trainee_count',value:13}]),
  ownershipRepairRow([['Request opal swatches',[0]],['Need 7 packs',[0]]],[['opal swatches',7,'packs']]),
  ownershipRepairRow([['我需要7包琥珀色布樣',[0]],['另外需要2套素色紙樣',[1]]],[['琥珀色布樣',7,'包'],['素色紙樣',2,'套']],[],'yue-HK'),
  ownershipRepairRow([['我們需要3套壓克力樣片',[0]],['以及需要4包色卡',[1]]],[['壓克力樣片',3,'套'],['色卡',4,'包']],[],'zh-TW')
@@ -251,7 +252,7 @@ for(const [i,row] of ownershipRepairRows.entries())test('P2c repair ownership in
  if(row.frame.customer_facts.length){
   assert(f.commits[0].content.includes('Our workshop has 13 trainees'));
   const memory=f.tables.conversation_memory_state[0].memory;
-  assert(memory.current_customer_facts.some(v=>v.key==='trainee_count'&&v.value===13));
+  assert(memory.current_customer_facts.some(v=>v.key==='workshop_trainee_count'&&v.value===13));
  }
 });
 test('P2c repair ownership mixed read remains scoped to merchant demand',async()=>{

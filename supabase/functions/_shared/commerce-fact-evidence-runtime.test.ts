@@ -235,7 +235,7 @@ for (const withEvidence of [true, false]) {
     (withEvidence ? "with evidence" : "without optional evidence"), async () => {
     const fixture = storage(), source = withEvidence ? "name-count-evidence" : "name-count-legacy";
     const background = "Our group has 12 guests.";
-    const fact: Fact = {key: "party_size", value: 12};
+    const fact: Fact = {key: "group_guest_count", value: 12};
     if (withEvidence) fact.evidence = proof(background, "Our group", "guests", "12");
     const out = await fixture.run(reading({
       background, requirement: "Please add name badges.", name: "name badges",
@@ -246,9 +246,10 @@ for (const withEvidence of [true, false]) {
     equal(fixture.live.writes, 1, "single canonical write");
     equal(fixture.live.revision, 1, "single applied revision");
     assertItem(fixture.live.state, "name badges", null, null, source);
-    assertFact(fixture.live.state, "party_size", 12, source);
-    equal(out.source_owned_add_context_facts, [{key: "party_size", value: 12}], "numeric fact remains correctly owned");
-    assert(out.reply?.includes("12"), "known group count echoed");
+    assertFact(fixture.live.state, "group_guest_count", 12, source);
+    equal(Object.keys(facts(fixture.live.state)).sort(), ["group_guest_count"], "no invented party size or other fact");
+    equal(out.source_owned_add_context_facts, [{key: "group_guest_count", value: 12}], "numeric fact remains correctly owned");
+    assert(out.reply?.includes("12"), "known group guest count echoed");
   });
 }
 
@@ -386,7 +387,7 @@ Deno.test("Reading fact evidence runtime: compound source independently owns two
     name: "sketchbooks", quantity: 4, unit: "packs",
     facts: [
       {key: "event_theme", value: "coral", evidence: proof(first, "Our workshop", "theme", "coral")},
-      {key: "party_size", value: 12, evidence: proof(second, "our group", "guests", "12")},
+      {key: "group_guest_count", value: 12, evidence: proof(second, "our group", "guests", "12")},
     ],
   });
   const out = await fixture.run(turn, source);
@@ -396,17 +397,17 @@ Deno.test("Reading fact evidence runtime: compound source independently owns two
   equal(fixture.live.writes, 1, "one atomic canonical write for both facts and requirement");
   equal(fixture.live.revision, 1, "one applied revision for the full plan");
   const rows = facts(fixture.live.state);
-  equal(Object.keys(rows).sort(), ["event_theme", "party_size"], "exact compound fact keys");
+  equal(Object.keys(rows).sort(), ["event_theme", "group_guest_count"], "exact compound fact keys");
   equal(rows.event_theme?.value, "coral", "theme remains a native string");
-  equal(rows.party_size?.value, 12, "group count remains a native number");
-  for (const key of ["event_theme", "party_size"]) {
+  equal(rows.group_guest_count?.value, 12, "group guest count remains a native number");
+  for (const key of ["event_theme", "group_guest_count"]) {
     equal(rows[key]?.provenance.source_type, "customer", key + " customer provenance");
     equal(rows[key]?.provenance.source_message_id, source, key + " source provenance");
     equal(rows[key]?.provenance.recorded_at, occurredAt, key + " actual occurrence provenance");
   }
   assertItem(fixture.live.state, "sketchbooks", 4, "packs", source);
   equal(out.source_owned_add_context_facts?.slice().sort((a, b) => a.key.localeCompare(b.key)),
-    [{key: "event_theme", value: "coral"}, {key: "party_size", value: 12}],
+    [{key: "event_theme", value: "coral"}, {key: "group_guest_count", value: 12}],
     "complete independent readback projection");
   assert(out.reply?.includes("coral") && out.reply.includes("12"), "both required facts are echoed");
   assert(!out.reply?.includes("not recorded"), "neither proved compound fact is downgraded");
@@ -524,15 +525,15 @@ for (const sample of [
 Deno.test("F2 runtime: two facts cannot exchange values across coordinated relations", async () => {
   const fixture = storage(), background = "My theme is coral and our colour is blue.";
   const out = await fixture.run(registryTurn(background, [
-    {key: "theme", value: "blue", subject: "My theme", predicate: "My theme is", quote: "blue"},
-    {key: "colour", value: "coral", subject: "our colour", predicate: "our colour is", quote: "coral"},
+    {key: "theme", value: "blue", subject: "My", predicate: "theme is", quote: "blue"},
+    {key: "colour", value: "coral", subject: "our", predicate: "colour is", quote: "coral"},
   ]), "swap-source");
   equal(facts(fixture.live.state), {}, "swapped values are never stored");
   assert(!out?.source_owned_add_context_facts?.length, "no admitted-fact projection");
   const straight = storage(), source = "swap-straight-source";
   const ok = await straight.run(registryTurn(background, [
-    {key: "theme", value: "coral", subject: "My theme", predicate: "My theme is", quote: "coral"},
-    {key: "colour", value: "blue", subject: "our colour", predicate: "our colour is", quote: "blue"},
+    {key: "theme", value: "coral", subject: "My", predicate: "theme is", quote: "coral"},
+    {key: "colour", value: "blue", subject: "our", predicate: "colour is", quote: "blue"},
   ]), source);
   equal(ok?.reason, "reading_add_requirements_committed", "each value with its own relation is admitted");
   const stored = facts(straight.live.state);
@@ -572,4 +573,81 @@ Deno.test("F5 runtime: hypothetical customer-only evidence asks for the detail a
   equal(facts(fixture.live.state), {}, "no hypothetical promotion");
   equal(fixture.live.writes, 0, "no write");
   assert(!(out.reply ?? "").includes("Saturday") && !(out.reply ?? "").includes("14"), "no hypothetical echo");
+});
+
+// ---------------------------------------------------------------------------
+// Canonical proof repair: actual runtime, both routes, same final outcome.
+// ---------------------------------------------------------------------------
+for (const sample of [
+  {id: "only loses the operator", background: "Our budget is only 5000.", separated: true,
+    fact: {key: "budget", value: 5000, subject: "Our budget", predicate: "is", quote: "5000"}},
+  {id: "budget is not a ceiling", background: "Our budget is 5000.", separated: false,
+    fact: {key: "budget_limit", value: 5000, subject: "Our budget", predicate: "is", quote: "5000"}},
+  {id: "guests are not the party size", background: "We have 30 guests.", separated: false,
+    fact: {key: "party_size", value: 30, subject: "We", predicate: "have", quote: "30"}},
+  {id: "mass unit is not a width", background: "My desk is 4 kg wide.", separated: false,
+    fact: {key: "desk_width", value: "4 kg", subject: "My desk", predicate: "is", quote: "4 kg"}},
+  {id: "invalid calendar date", background: "I will pick up on 2026-99-99.", separated: false,
+    fact: {key: "pickup_date", value: "2026-99-99", subject: "I", predicate: "will pick up on", quote: "2026-99-99"}},
+  {id: "invalid clock time", background: "I will pick up at 99:99.", separated: false,
+    fact: {key: "pickup_time", value: "99:99", subject: "I", predicate: "will pick up at", quote: "99:99"}},
+  {id: "owned noun chain dropped", background: "Our workshop has 12 trainees.", separated: false,
+    fact: {key: "trainee_count", value: 12, subject: "Our workshop", predicate: "has", quote: "12"}},
+  {id: "ungrounded key over a usage relation", background: "I use well water.", separated: true,
+    fact: {key: "hair_color", value: "well water", subject: "I", predicate: "use", quote: "well water"}},
+]) for (const withEvidence of [true, false])
+  Deno.test("canonical proof runtime: " + sample.id + " is never stored " + (withEvidence ? "with" : "without") + " evidence", async () => {
+    const fixture = storage(), source = "canonical-negative";
+    const out = await fixture.run(registryTurn(sample.background, [sample.fact], withEvidence), source);
+    assert(out, "runtime outcome required");
+    equal(facts(fixture.live.state), {}, "no canonical fact");
+    assert(!out.source_owned_add_context_facts?.length, "no admitted-fact projection");
+    equal(out.route, "commerce_state_answer", "no KB route");
+    assert(!/You also mentioned/i.test(out.reply ?? ""), "nothing echoed as recorded");
+    assert(!/measurement or quantity/i.test(out.reply ?? ""), "no quantity prompt for a background detail");
+    if (sample.separated) assertSeparated(fixture, out, source, [], sample.id);
+    else {
+      equal(fixture.live.writes, 0, "an understood contradiction authorises nothing");
+      assert(/could not confirm one of the details/i.test(out.reply ?? ""), "truthful request to restate that detail");
+    }
+  });
+
+for (const sample of [
+  {background: "Our budget is exactly 5000.", fact: {key: "budget", value: 5000, subject: "Our budget", predicate: "is", quote: "5000"}},
+  {background: "Our budget limit is 5000.", fact: {key: "budget_limit", value: 5000, subject: "Our budget limit", predicate: "is", quote: "5000"}},
+  {background: "We have 30 guests.", fact: {key: "guest_count", value: 30, subject: "We", predicate: "guests", quote: "30"}},
+  {background: "My desk is 120 cm wide.", fact: {key: "desk_width", value: "120 cm", subject: "My desk", predicate: "wide", quote: "120 cm"}},
+  {background: "I will pick up on 2026-12-09.", fact: {key: "pickup_date", value: "2026-12-09", subject: "I", predicate: "will pick up on", quote: "2026-12-09"}},
+  {background: "I will pick up at 16:30.", fact: {key: "pickup_time", value: "16:30", subject: "I", predicate: "will pick up at", quote: "16:30"}},
+  {background: "Our workshop has 12 trainees.", fact: {key: "workshop_trainee_count", value: 12, subject: "Our workshop", predicate: "has", quote: "12"}},
+  {background: "I use well water.", fact: {key: "water_source", value: "well water", subject: "I", predicate: "use", quote: "well water"}},
+]) for (const withEvidence of [true, false])
+  Deno.test("canonical proof runtime: true relation " + sample.fact.key + " is stored identically " + (withEvidence ? "with" : "without") + " evidence", async () => {
+    const fixture = storage(), source = "canonical-positive";
+    const out = await fixture.run(registryTurn(sample.background, [sample.fact], withEvidence), source);
+    assert(out, "runtime outcome required");
+    equal(out.reason, "reading_add_requirements_committed", "complete turn admitted");
+    equal(fixture.live.writes, 1, "single canonical write");
+    assertFact(fixture.live.state, sample.fact.key, sample.fact.value, source);
+    assertItem(fixture.live.state, "wristbands", 5, "packs", source);
+    equal(out.source_owned_add_context_facts, [{key: sample.fact.key, value: sample.fact.value}], "typed readback projection");
+    assert(!/not recorded/i.test(out.reply ?? ""), "no downgrade");
+  });
+
+Deno.test("F4 runtime: separation needs the model's own separate demand, not the absence of a keyword", async () => {
+  const fixture = storage(), background = "My garden slopes steeply.";
+  const turn = registryTurn(background, [{key: "garden_gradient", value: "steeply", subject: "My garden", predicate: "slopes", quote: "steeply"}]);
+  // The same unresolved clause attached to the requested entity is not separable.
+  turn.frame.demands![0].subject_refs = [turn.frame.entities[0].entity_ref];
+  const out = await fixture.run(turn, "not-separate");
+  equal(facts(fixture.live.state), {}, "no fact");
+  equal(fixture.live.writes, 0, "no partial commit without a positively separate demand");
+  for (const reference of ["My garden slopes steeply too.", "My garden needs them shaded."]) {
+    const other = storage();
+    const result = await other.run(registryTurn(reference, [{key: "garden_gradient", value: reference.includes("steeply") ? "steeply" : "shaded",
+      subject: "My garden", predicate: reference.includes("steeply") ? "slopes" : "needs", quote: reference.includes("steeply") ? "steeply" : "shaded"}]), "reference");
+    equal(facts(other.live.state), {}, "no fact");
+    equal(other.live.writes, 0, "a clause that refers into the requirement is never separated: " + reference);
+    assert(!(result?.reply ?? "").startsWith("I've noted your requirements:"), "no acknowledgement");
+  }
 });
