@@ -1,0 +1,414 @@
+import { createEmptyConversationCommerceState, type ConversationCommerceState } from "./commerce-state-contract.ts";
+import { runCommerceStateRuntime, type CommerceRuntimeInput, type CommerceStateDbClient } from "./commerce-state-runtime-base.ts";
+import type { CommerceSemanticFrame, CommerceCustomerFactEvidence } from "./commerce-semantic-frame.ts";
+
+// Independent development regressions. The real canonical runtime/writer/readback
+// execute against an in-memory storage seam. These are not handler, live-model,
+// Hosted, RLS, formal holdout or UAT acceptance.
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+function equal(actual: unknown, expected: unknown, label: string) {
+  assert(JSON.stringify(actual) === JSON.stringify(expected),
+    label + ": " + JSON.stringify({actual, expected}));
+}
+const scope = {company_id: "fact-evidence-company", conversation_id: "fact-evidence-conversation"};
+const occurredAt = "2026-12-06T04:00:00.000Z";
+const ambiguity = {is_ambiguous: false, reasons: [], clarification_question: null};
+const capabilities = {
+  requires_delivery: false, supports_pickup: false, requires_installation: false,
+  requires_booking: false, requires_quote: false, requires_site_check: false,
+  digital_fulfilment: false, recurring_billing: false, rental_return: false, customization: false,
+};
+type Fact = NonNullable<CommerceSemanticFrame["customer_facts"]>[number];
+type Demand = NonNullable<CommerceSemanticFrame["demands"]>[number];
+type Spec = {
+  background?: string;
+  requirement: string;
+  name: string;
+  quantity: number | null;
+  unit: string | null;
+  facts?: Fact[];
+  merchant?: string;
+};
+function demand(quote: string, refs: string[] = [], merchant = false): Demand {
+  return {
+    question: quote, source_quote: quote, subject_refs: refs,
+    source_type: merchant ? "product" : "general",
+    requested_facts: merchant ? ["price"] : [],
+    constraints: {}, customer_correction: false, explicit_negations: [], ambiguity,
+  };
+}
+function reading(spec: Spec): {text: string; frame: CommerceSemanticFrame} {
+  const ref = "development-requested-item";
+  const text = [spec.background, spec.requirement, spec.merchant].filter(Boolean).join(" ");
+  return {text, frame: {
+    version: "commerce-semantic-1.0.0", language: "en", operation: "ADD_ITEM",
+    intent: spec.merchant ? "mixed_customer_and_merchant_facts" : "customer_requirement",
+    topic: null,
+    entities: [{
+      entity_ref: ref, name: spec.name, kind: "physical_product", category_hint: null,
+      sku: null, model: null, quantity: spec.quantity, unit: spec.unit,
+      attributes: {}, constraints: {}, capabilities, confidence: .99,
+    }],
+    referents: [], customer_facts: spec.facts ?? [], requested_facts: [],
+    customer_correction: false, additive: false, explicit_negations: [],
+    transaction_state: "none", payment_state: "none", booking_state: "none", fulfillment_state: "none",
+    ambiguity, confidence: .99,
+    demands: [
+      ...(spec.background ? [demand(spec.background)] : []),
+      demand(spec.requirement, [ref]),
+      ...(spec.merchant ? [demand(spec.merchant, [ref], true)] : []),
+    ],
+  }};
+}
+function proof(source: string, subject: string, predicate: string, value: string): CommerceCustomerFactEvidence {
+  return {version: 1, status: "current", source_quote: source, subject_quote: subject,
+    predicate_quote: predicate, value_quote: value};
+}
+function storage(corruptFactReadback = false) {
+  const live = {
+    state: createEmptyConversationCommerceState(), revision: 0, source: null as string | null,
+    writes: 0, stateReads: 0, corruptReadbacks: 0,
+    rows: new Map<string, {id: string; conversation_id: string; role: string; content: string; is_recalled: boolean}>(),
+  };
+  const db: CommerceStateDbClient = {
+    from: (table: string) => ({select: () => ({eq: (_column: string, id: string) => ({
+      maybeSingle: async () => {
+        if (table === "conversations") return {data: {id: scope.conversation_id, company_id: scope.company_id}, error: null};
+        if (table === "messages") return {data: live.rows.get(id) ?? null, error: null};
+        live.stateReads++;
+        if (!live.revision) return {data: null, error: null};
+        const state = structuredClone(live.state);
+        if (corruptFactReadback) {
+          const rows = state.customer_constraints.customer_reported_facts as Record<string, {value: unknown}> | undefined;
+          if (rows?.event_theme) {
+            rows.event_theme.value = "corrupted-at-readback";
+            live.corruptReadbacks++;
+          }
+        }
+        return {data: {...scope, source_message_id: live.source, revision: live.revision, state}, error: null};
+      },
+    })})}),
+    rpc: async (_name, params) => {
+      live.writes++;
+      if (params.p_company_id !== scope.company_id || params.p_conversation_id !== scope.conversation_id) {
+        return {data: {result: "scope_mismatch"}, error: null};
+      }
+      if (params.p_expected_revision !== live.revision) return {data: {result: "revision_conflict"}, error: null};
+      live.state = structuredClone(params.p_state as ConversationCommerceState);
+      live.revision++;
+      live.source = String(params.p_source_message_id);
+      return {data: {result: "success", applied_revision: live.revision}, error: null};
+    },
+  };
+  async function run(turn: {text: string; frame: CommerceSemanticFrame}, id: string) {
+    const language = turn.frame.language;
+    assert(language === "en" || language === "zh-TW" || language === "zh-CN", "fixture uses a canonical runtime language");
+    const input: CommerceRuntimeInput = {
+      ...scope, source_message_id: id, text: turn.text, language, occurred_at: occurredAt,
+      semantic_frame: turn.frame, history: [...live.rows.values()].map(row => ({...row, role: "visitor"})),
+    };
+    live.rows.set(id, {id, conversation_id: scope.conversation_id, role: "visitor", content: turn.text, is_recalled: false});
+    return await runCommerceStateRuntime(db, input);
+  }
+  return {live, run};
+}
+function facts(state: ConversationCommerceState): Record<string, {value: unknown; provenance: Record<string, unknown>}> {
+  const value = state.customer_constraints.customer_reported_facts;
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, {value: unknown; provenance: Record<string, unknown>}> : {};
+}
+function assertFact(state: ConversationCommerceState, key: string, value: unknown, source: string) {
+  const rows = facts(state);
+  equal(Object.keys(rows).sort(), [key], "exact persisted fact keys");
+  equal(rows[key]?.value, value, "exact typed persisted fact value");
+  equal(rows[key]?.provenance.source_type, "customer", "server customer provenance");
+  equal(rows[key]?.provenance.source_message_id, source, "actual source provenance");
+  equal(rows[key]?.provenance.recorded_at, occurredAt, "actual occurrence provenance");
+}
+function assertItem(state: ConversationCommerceState, name: string, quantity: number | null, unit: string | null, source: string) {
+  equal(state.entities.length, 1, "exact one admitted requirement");
+  const entity = state.entities[0];
+  equal(entity.attributes.product_name, name, "canonical product name attribute");
+  equal(entity.quantity, quantity, "known quantity or explicit null");
+  assert(unit === null ? entity.attributes.unit == null : entity.attributes.unit === unit,
+    "canonical unit must be source-proved: " + JSON.stringify(entity));
+  equal(entity.provenance.source_message_id, source, "entity source provenance");
+  if (quantity === null) assert(!entity.quantity_evidence, "name-only requirement has no invented count evidence");
+}
+const themeSource = "Our fundraiser theme is coral.";
+function themeTurn(withEvidence: boolean, spec: Partial<Spec> = {}) {
+  const fact: Fact = {key: "event_theme", value: "coral"};
+  if (withEvidence) fact.evidence = proof(themeSource, "Our fundraiser", "theme", "coral");
+  return reading({
+    background: themeSource, requirement: "I need 4 packs of sketchbooks.",
+    name: "sketchbooks", quantity: 4, unit: "packs", facts: [fact], ...spec,
+  });
+}
+for (const sample of [
+  {background:"I am left-handed.",key:"handedness",value:"left-handed",subject:"I",predicate:"am"},
+  {background:"I am ambidextrous.",key:"handedness",value:"ambidextrous",subject:"I",predicate:"am"},
+  {background:"My stall opens on 14 March.",key:"stall_opening_date",value:"14 March",subject:"My stall",predicate:"opens on"},
+  {background:"Our studio starts at 18:30.",key:"studio_start_time",value:"18:30",subject:"Our studio",predicate:"starts at"},
+]) for (const annotated of [false,true]) {
+  Deno.test("Reading fact evidence runtime: supported implicit relation retains writer behavior " +
+    sample.key + " " + sample.value + " annotated=" + annotated, async () => {
+    const fixture=storage(),source="implicit-"+sample.key+"-"+annotated;
+    const fact:Fact={key:sample.key,value:sample.value};
+    if(annotated)fact.evidence=proof(sample.background,sample.subject,sample.predicate,sample.value);
+    const turn=reading({background:sample.background,requirement:"I need 2 sets of sketch pads.",
+      name:"sketch pads",quantity:2,unit:"sets",facts:[fact]});
+    const out=await fixture.run(turn,source);
+    equal(out?.reason,"reading_add_requirements_committed","truthful optional metadata preserves a supported fact");
+    equal(fixture.live.writes,1,"one canonical write");equal(fixture.live.revision,1,"one applied revision");
+    assert(fixture.live.stateReads>=2,"actual readback");
+    assertFact(fixture.live.state,sample.key,sample.value,source);assertItem(fixture.live.state,"sketch pads",2,"sets",source);
+    assert(out?.reply?.includes(sample.value),"required implicit fact must be echoed after readback");
+  });
+}
+for (const outside of ["attributes", "no-entity"] as const) {
+  Deno.test("Reading fact evidence runtime: alternate writer cannot accept " + outside, async () => {
+    const fixture=storage(),turn=themeTurn(true);
+    turn.frame.customer_facts![0].value="invented-gold";
+    if(outside==="attributes")turn.frame.entities[0].attributes={description:"sketchbooks"};
+    else turn.frame.entities=[];
+    const out=await fixture.run(turn,"outside-proof-plan-"+outside);
+    equal(fixture.live.writes,0,"evidence outside the shared proof plan cannot reach any writer");
+    equal(fixture.live.revision,0,"no application revision");
+    equal(out?.persist_result,"read_only","unsupported evidence stays read-only");
+    assert(!out?.source_owned_add_context_facts?.length,"no fact export to Memory");
+    assert(!out?.reply?.includes("invented-gold"),"no fabricated value echo");
+  });
+}
+for (const withEvidence of [true, false]) {
+  Deno.test("Reading fact evidence runtime: current owned theme persists and echoes " +
+    (withEvidence ? "with evidence" : "without optional evidence"), async () => {
+    const fixture = storage(), source = withEvidence ? "theme-evidence-source" : "theme-legacy-source";
+    const out = await fixture.run(themeTurn(withEvidence), source);
+    assert(out, "runtime outcome required");
+    equal(out.reason, "reading_add_requirements_committed", "confirmed legal ADD");
+    equal(out.route, "commerce_state_answer", "no merchant KB diversion");
+    equal(out.persist_result, "success", "successful canonical write and readback");
+    equal(fixture.live.writes, 1, "single canonical CAS request");
+    equal(fixture.live.revision, 1, "single applied revision");
+    assert(fixture.live.stateReads >= 2, "independent state readback occurred");
+    assertFact(fixture.live.state, "event_theme", "coral", source);
+    assertItem(fixture.live.state, "sketchbooks", 4, "packs", source);
+    equal(out.source_owned_add_context_facts, [{key: "event_theme", value: "coral"}], "readback fact projection");
+    assert(out.reply?.includes("coral"), "required fact echoed after readback");
+    assert(!out.reply?.includes("not recorded"), "proven required fact cannot be downgraded to neutral partial");
+  });
+}
+
+Deno.test("Reading fact evidence runtime: harmless thanks records requirement without fact or KB", async () => {
+  const fixture = storage(), source = "courtesy-source";
+  const out = await fixture.run(reading({
+    background: "Thank you.", requirement: "I need 2 boxes of ribbons.",
+    name: "ribbons", quantity: 2, unit: "boxes",
+  }), source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "courtesy must not block confirmation");
+  equal(out.route, "commerce_state_answer", "courtesy must not trigger KB");
+  equal(fixture.live.writes, 1, "single canonical write");
+  equal(fixture.live.revision, 1, "single applied revision");
+  equal(facts(fixture.live.state), {}, "no invented courtesy fact");
+  assertItem(fixture.live.state, "ribbons", 2, "boxes", source);
+  assert(out.reply && !/clarify|not recorded/i.test(out.reply), "harmless courtesy needs no clarification");
+});
+
+Deno.test("Reading fact evidence runtime: name-only requirement keeps null count and unit alongside current context", async () => {
+  const fixture = storage(), source = "name-only-theme-source";
+  const out = await fixture.run(themeTurn(true, {
+    requirement: "I need table signs.", name: "table signs", quantity: null, unit: null,
+  }), source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "name-only confirmation");
+  equal(fixture.live.writes, 1, "single canonical write");
+  assertItem(fixture.live.state, "table signs", null, null, source);
+  assertFact(fixture.live.state, "event_theme", "coral", source);
+  assert(out.reply?.includes("coral"), "name-only context fact still required");
+});
+
+for (const withEvidence of [true, false]) {
+  Deno.test("Reading fact evidence runtime: numeric background does not become name-only item quantity " +
+    (withEvidence ? "with evidence" : "without optional evidence"), async () => {
+    const fixture = storage(), source = withEvidence ? "name-count-evidence" : "name-count-legacy";
+    const background = "Our group has 12 guests.";
+    const fact: Fact = {key: "party_size", value: 12};
+    if (withEvidence) fact.evidence = proof(background, "Our group", "guests", "12");
+    const out = await fixture.run(reading({
+      background, requirement: "Please add name badges.", name: "name badges",
+      quantity: null, unit: null, facts: [fact],
+    }), source);
+    assert(out, "runtime outcome required");
+    equal(out.reason, "reading_add_requirements_committed", "separate name-only requirement accepted");
+    equal(fixture.live.writes, 1, "single canonical write");
+    equal(fixture.live.revision, 1, "single applied revision");
+    assertItem(fixture.live.state, "name badges", null, null, source);
+    assertFact(fixture.live.state, "party_size", 12, source);
+    equal(out.source_owned_add_context_facts, [{key: "party_size", value: 12}], "numeric fact remains correctly owned");
+    assert(out.reply?.includes("12"), "known group count echoed");
+  });
+}
+
+Deno.test("Reading fact evidence runtime: absent frame unit uses only actual source count unit", async () => {
+  const fixture = storage(), source = "literal-count-unit-source";
+  const out = await fixture.run(reading({
+    requirement: "I need 6 notebooks.", name: "notebooks", quantity: 6, unit: null,
+  }), source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "actual noun count accepted");
+  equal(fixture.live.writes, 1, "single canonical write");
+  equal(fixture.live.revision, 1, "single applied revision");
+  assertItem(fixture.live.state, "notebooks", 6, "notebooks", source);
+  equal(fixture.live.state.entities[0].quantity_evidence?.unit, "notebooks", "unit has source evidence");
+  const token = fixture.live.state.entities[0].quantity_evidence?.token;
+  // The existing literal quantity contract binds the full number+unit surface.
+  equal(token?.text, "6 notebooks", "complete source quantity and unit token");
+  equal(token?.value, 6, "literal token retains its numeric value");
+  assert(token && "I need 6 notebooks.".slice(token.start, token.end) === token.text,
+    "quantity evidence offsets identify the exact original number+unit span");
+  equal(facts(fixture.live.state), {}, "item count is not an invented customer fact");
+});
+
+function assertNoCurrentPromotion(
+  fixture: ReturnType<typeof storage>,
+  out: Awaited<ReturnType<ReturnType<typeof storage>["run"]>>,
+  label: string,
+) {
+  equal(facts(fixture.live.state), {}, label + ": no canonical fact promotion");
+  assert(out?.reason !== "reading_add_requirements_committed", label + ": no committed-success ACK");
+  assert(!out?.source_owned_add_context_facts?.length, label + ": no downstream admitted-fact projection");
+  assert(!out?.reply?.startsWith("I've noted your requirements:"), label + ": no success template");
+}
+
+Deno.test("Reading fact evidence runtime: adjective cannot be guessed as the missing item unit", async () => {
+  const fixture = storage();
+  const out = await fixture.run(reading({
+    requirement: "I need 6 red notebooks.", name: "notebooks", quantity: 6, unit: null,
+  }), "adjective-unit-source");
+  assertNoCurrentPromotion(fixture, out, "unrepresented adjective");
+  equal(fixture.live.writes, 0, "malformed frame is not admitted through a guessed unit");
+  equal(fixture.live.revision, 0, "no false quantity revision");
+  assert(!fixture.live.state.entities.some(entity => entity.attributes.unit === "red"), "adjective is never a unit");
+});
+
+Deno.test("Reading fact evidence runtime: exact numeric span cannot authorize a wrong semantic owner or key", async () => {
+  const fixture = storage(), background = "The hall has 14 windows.";
+  const out = await fixture.run(reading({
+    background, requirement: "I need 2 boxes of pens.", name: "pens", quantity: 2, unit: "boxes",
+    facts: [{key: "party_size", value: 14, evidence: proof(background, "The hall", "windows", "14")}],
+  }), "wrong-owner-key-source");
+  assertNoCurrentPromotion(fixture, out, "window count is not party size");
+  equal(fixture.live.writes, 0, "wrong-owner evidence does not authorize the combined frame");
+  equal(fixture.live.revision, 0, "no malformed fact revision");
+});
+
+for (const [kind, background] of [
+  ["negated", "Our fundraiser theme is not coral."],
+  ["former", "Our fundraiser theme was coral last season."],
+  ["hypothetical", "Our fundraiser theme could be coral."],
+] as const) {
+  Deno.test("Reading fact evidence runtime: " + kind + " source is not authorized by a model current label", async () => {
+    const fixture = storage();
+    const out = await fixture.run(reading({
+      background, requirement: "I need 4 packs of sketchbooks.",
+      name: "sketchbooks", quantity: 4, unit: "packs",
+      facts: [{key: "event_theme", value: "coral",
+        evidence: proof(background, "Our fundraiser", "theme", "coral")}],
+    }), kind + "-mislabelled-current-source");
+    assertNoCurrentPromotion(fixture, out, kind + " current-label contradiction");
+    equal(fixture.live.writes, 0, "invalid current evidence cannot silently fall back to a wider write path");
+    equal(fixture.live.revision, 0, "contradictory evidence has no new state revision");
+  });
+}
+
+Deno.test("Reading fact evidence runtime: corrupt fact readback prevents success acknowledgement and fact export", async () => {
+  const fixture = storage(true), source = "corrupt-fact-readback-source";
+  const out = await fixture.run(themeTurn(true), source);
+  equal(fixture.live.writes, 1, "one real canonical write occurred before the readback fault");
+  equal(fixture.live.revision, 1, "no compensating or second write");
+  assert(fixture.live.corruptReadbacks > 0, "fault was actually injected into postcommit readback");
+  assertFact(fixture.live.state, "event_theme", "coral", source);
+  assert(out?.reason !== "reading_add_requirements_committed", "corrupt readback cannot return committed-success ACK");
+  assert(!out?.reply?.startsWith("I've noted your requirements:"), "no success reply before exact readback");
+  assert(!out?.source_owned_add_context_facts?.length, "unverified readback cannot feed Memory or Summary");
+});
+
+Deno.test("Reading fact evidence runtime: mixed context preserves exact merchant question and KB route", async () => {
+  const fixture = storage(), source = "mixed-context-merchant-source";
+  const merchant = "What is the current price of sketchbooks?";
+  const out = await fixture.run(themeTurn(true, {merchant}), source);
+  assert(out, "runtime outcome required");
+  equal(fixture.live.writes, 1, "single customer-state application before merchant processing");
+  equal(fixture.live.revision, 1, "single applied revision");
+  assertFact(fixture.live.state, "event_theme", "coral", source);
+  assertItem(fixture.live.state, "sketchbooks", 4, "packs", source);
+  equal(out.reason, "reading_add_context_mixed_committed", "mixed write is explicitly retained");
+  equal(out.route, "commerce_kb_required", "merchant lookup remains required");
+  equal(out.authority, "CURRENT_KB_REQUIRED", "customer fact cannot answer merchant price");
+  equal(out.reply, null, "runtime does not substitute a pure customer ACK for the handler's merchant answer");
+  equal(out.source_owned_add_merchant_quotes, [merchant], "exact merchant demand reaches handler");
+  equal(out.source_owned_add_context_facts, [{key: "event_theme", value: "coral"}], "only readback customer fact exported");
+  // Actual KB request/response, Memory and delivery are separately asserted by
+  // handler suites; this runtime-only test does not claim those effects ran.
+});
+
+Deno.test("Reading fact evidence runtime: natural Cantonese owned theme and Chinese count retain exact source facts", async () => {
+  const fixture = storage(), source = "cantonese-theme-source";
+  const background = "我哋今次義賣活動嘅主題係星空。";
+  const turn = reading({
+    background, requirement: "我想要三盒彩色筆。", name: "彩色筆", quantity: 3, unit: "盒",
+    facts: [{key: "event_theme", value: "星空",
+      evidence: proof(background, "我哋今次義賣活動", "主題", "星空")}],
+  });
+  turn.frame.language = "zh-TW";
+  const out = await fixture.run(turn, source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "clear Cantonese ownership and relation");
+  equal(out.route, "commerce_state_answer", "known customer context requires no merchant lookup");
+  equal(fixture.live.writes, 1, "single canonical write");
+  equal(fixture.live.revision, 1, "single applied revision");
+  assertFact(fixture.live.state, "event_theme", "星空", source);
+  assertItem(fixture.live.state, "彩色筆", 3, "盒", source);
+  equal(out.source_owned_add_context_facts, [{key: "event_theme", value: "星空"}], "readback typed context");
+  assert(out.reply?.includes("星空"), "the required customer fact is echoed in the reply");
+});
+
+Deno.test("Reading fact evidence runtime: compound source independently owns two facts through individual evidence clauses", async () => {
+  const fixture = storage(), source = "compound-two-facts-source";
+  const first = "Our workshop theme is coral";
+  const second = "our group has 12 guests.";
+  const turn = reading({
+    background: first + " and " + second,
+    requirement: "I need 4 packs of sketchbooks.",
+    name: "sketchbooks", quantity: 4, unit: "packs",
+    facts: [
+      {key: "event_theme", value: "coral", evidence: proof(first, "Our workshop", "theme", "coral")},
+      {key: "party_size", value: 12, evidence: proof(second, "our group", "guests", "12")},
+    ],
+  });
+  const out = await fixture.run(turn, source);
+  assert(out, "runtime outcome required");
+  equal(out.reason, "reading_add_requirements_committed", "each current relation is separately proved");
+  equal(out.route, "commerce_state_answer", "compound customer context needs no merchant KB");
+  equal(fixture.live.writes, 1, "one atomic canonical write for both facts and requirement");
+  equal(fixture.live.revision, 1, "one applied revision for the full plan");
+  const rows = facts(fixture.live.state);
+  equal(Object.keys(rows).sort(), ["event_theme", "party_size"], "exact compound fact keys");
+  equal(rows.event_theme?.value, "coral", "theme remains a native string");
+  equal(rows.party_size?.value, 12, "group count remains a native number");
+  for (const key of ["event_theme", "party_size"]) {
+    equal(rows[key]?.provenance.source_type, "customer", key + " customer provenance");
+    equal(rows[key]?.provenance.source_message_id, source, key + " source provenance");
+    equal(rows[key]?.provenance.recorded_at, occurredAt, key + " actual occurrence provenance");
+  }
+  assertItem(fixture.live.state, "sketchbooks", 4, "packs", source);
+  equal(out.source_owned_add_context_facts?.slice().sort((a, b) => a.key.localeCompare(b.key)),
+    [{key: "event_theme", value: "coral"}, {key: "party_size", value: 12}],
+    "complete independent readback projection");
+  assert(out.reply?.includes("coral") && out.reply.includes("12"), "both required facts are echoed");
+  assert(!out.reply?.includes("not recorded"), "neither proved compound fact is downgraded");
+});
+

@@ -1,5 +1,6 @@
 import { mixedScopedAreaReceipt, sourceAreaFrame, hasPairedSiteProposal,verifiedPairedSiteProposal,readPairedSiteReceipt,pairedSiteReply,PAIRED_SITE_KEY,PAIRED_SITE_PATH,PAIRED_SITE_REASON, hasScopedAreaProposal,verifiedScopedAreaProposal,readScopedAreaReceipt,scopedAreaReply,SCOPED_AREA_KEY,SCOPED_AREA_PATH,SCOPED_AREA_REASON } from "./contextual-customer-update.ts";
 import { retainedRecapTargets } from "./conversation-recall.ts";
+import { bindCustomerFactEvidence, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles, semanticFactEvidencePresence } from "./commerce-fact-evidence.ts";
 /**
  * TASK A3 — Commerce state runtime adapter.
  *
@@ -76,7 +77,7 @@ import {
   mergeCommerceEntityHints,
   semanticFrameToEntityHints,
   semanticFrameToStateEvents,
-  bindReadingQuantities, readingFactTokenOwnership, type ReadingQuantityBinding,
+  bindReadingQuantities, bindReadingNameOnlySubjects, readingFactTokenOwnership, type ReadingQuantityBinding,
   readingQuantityStateEvents,
   readingLifecycleTarget,
   sourceBoundMixedCustomerFactEvents,
@@ -1637,7 +1638,7 @@ function extendedSourceBoundRequirementAddition(
   const legacyBinding=legacySourceBoundRequirementAddition(input,before,revision);
   let checked=legacyBinding?.kind==="handled"?legacyBinding:readingQuantityStateEvents(input,before,revision);
   if(checked===null&&frame.entities.length&&frame.entities.every(e=>e.quantity===null&&!Object.keys(e.attributes).length&&!Object.keys(e.constraints).length)){
-    const names=bindReadingQuantities(input,before,revision);
+    const names=bindReadingNameOnlySubjects(input,before,revision);
     if(names.valid&&names.bindings.every(b=>!b.previous))checked={kind:"handled",events:[],bindings:names.bindings};
   }
   if(checked?.kind!=="handled"||!checked.bindings.length||checked.bindings.length!==frame.entities.length)return null;
@@ -1661,6 +1662,9 @@ function extendedSourceBoundRequirementAddition(
   }
 
   const f4Scoped=isF4PureAddBackgroundFrame(frame);
+  const factEvidence=bindCustomerFactEvidence(input.text,frame);
+  if(!factEvidence.valid||[...factEvidence.bindings.entries()].some(([i,b])=>
+    !verifyBoundCustomerFactEvidenceRoles(input.text,frame.customer_facts?.[i]?.key??"",b)))return null;
   const factSpans:Array<Span&{index:number}>=[];
   const entitySpans:Span[]=bindings.flatMap(b=>{
     const label=normal(b.proposed.name),folded=source.toLowerCase(),needle=label.toLowerCase(),out:Span[]=[];
@@ -1699,8 +1703,10 @@ function extendedSourceBoundRequirementAddition(
       return matched.size===1;
     };
     const forbidden=[...tokenSpans.values(),...entitySpans];
-    const options=facts.map(fact=>{
-      const matches=f4FactSurfaceSpans(source,fact.value).filter(s=>exactRaw(s)&&!forbidden.some(t=>overlap(t,s)));
+    const options=facts.map((fact,index)=>{
+      const anchored=factEvidence.bindings.get(index);
+      const matches=f4FactSurfaceSpans(source,fact.value).filter(s=>exactRaw(s)&&!forbidden.some(t=>overlap(t,s))&&
+        (!anchored||within(s,anchored.value)));
       const labels=[normal(fact.key),normal(fact.key.replace(/[_-]+/gu," "))].map(x=>x.toLowerCase());
       const labelled=matches.filter(s=>{
         const left=source.slice(0,s.start).trimEnd();
@@ -1711,7 +1717,7 @@ function extendedSourceBoundRequirementAddition(
       });
       return labelled.length?labelled:matches;
     });
-    const chosen=f4UniqueSpanAllocation(options);
+    const chosen=facts.length?f4UniqueSpanAllocation(options):[];
     if(!chosen)return null;
     chosen.forEach((s,index)=>factSpans.push({...s,index}));
     const allNumbers=literalCommerceNumberTokens(input.text);
@@ -1745,7 +1751,7 @@ function extendedSourceBoundRequirementAddition(
     const ids=new Set(bound.map(b=>b[0].entity_id));
     const text=source.slice(q.start,q.end);
     if(bindings.some(b=>(coveredCount(q,b)||matchesReferenceLabel(text,b.proposed.name))&&!ids.has(b.entity_id)))return null;
-    if(!ids.size&&!context(q))return null;
+    if(!ids.size&&!context(q)&&!(f4Scoped&&sourceBoundHarmlessRemark(text)))return null;
     for(const [b] of bound){
       const named=matchesReferenceLabel(text,b.proposed.name),counted=coveredCount(q,b);
       if(!named&&!counted&&!context(q))return null;
@@ -1763,6 +1769,7 @@ function extendedSourceBoundRequirementAddition(
     .replace(/(?:我哋|我地|我們|我们|本方|我|你哋|你們|你们|麻煩|麻烦|請|请|仲|還|还|亦|也|想|需要|要|要求|希望|記低|記錄|记录|新增|同埋|仲有|另外|以及|並且|并且|和|及|同|就|係|是|做|製作|制作|安排|協助|协助|找|搵|幫|帮)/gu," ")
     .replace(/[\s,，;；:：.!！、。]+/gu,"").trim()==="";
   const backgrounds:string[]=[],unprovenBackgrounds:string[]=[];
+  const actionDemands=new Set<number>();
   const admittedIndices=new Set<number>(),unprovenIndices=new Set<number>();
   const priorLabels=before.entities.flatMap(e=>[e.entity_id,...sourceOwnedSubjectLabels(e)]);
   const clauses=f4Scoped?
@@ -1771,6 +1778,7 @@ function extendedSourceBoundRequirementAddition(
     splitCustomerOperationClauses(source.replace(/\r?\n/gu,"; "));
   if(!clauses.length)return null;
   for(const [index,clause] of clauses.entries()){
+    if(f4Scoped&&sourceBoundHarmlessRemark(clause))continue;
     if(index===0&&(sourceBoundPoliteLead(clause)||/^(?:hi|hello|hey|good (?:morning|afternoon|evening)|你好|您好|哈囉|哈啰|嗨)$/iu.test(normal(clause))))continue;
     const q=locate(clause);if(!q)return null;
     const named=bindings.filter(b=>matchesReferenceLabel(clause,b.proposed.name));
@@ -1802,18 +1810,29 @@ function extendedSourceBoundRequirementAddition(
     // separates independent requirement and background relations. An inseparable
     // combined clause remains unsafe, never accepted by subtracting a value.
     if(f4Scoped&&facts.length)return null;
-    let residue=clause;
+    const covered:Span[]=[];
     for(const b of named){
-      const label=normal(b.proposed.name),at=residue.toLowerCase().indexOf(label.toLowerCase());
-      if(at<0)return null;residue=residue.slice(0,at)+" "+residue.slice(at+label.length);
+      const label=normal(b.proposed.name),at=clause.toLowerCase().indexOf(label.toLowerCase());
+      if(at<0)return null;covered.push({start:at,end:at+label.length});
     }
     for(const span of [...counted.map(b=>tokenSpans.get(b.entity_id)!),...facts]){
-      const value=source.slice(span.start,span.end),at=residue.indexOf(value);
-      if(at<0)return null;residue=residue.slice(0,at)+" "+residue.slice(at+value.length);
+      if(!within(span,q))return null;
+      covered.push({start:span.start-q.start,end:span.end-q.start});
     }
+    // A source noun may be both the explicit unit and the entity label. Mask
+    // verified spans once, rather than remove strings twice or invent a unit.
+    const residue=clause.split("").map((c,i)=>covered.some(s=>i>=s.start&&i<s.end)?" ":c).join("");
     if(!grammar(residue))return null;
+    const action=normal(residue.replace(/\b(?:of|the|a|an)\b/giu," ").replace(/[\s,，;；:：.!！、。]+/gu," "));
+    if(sourceBoundDeclarationIntroducer(action))for(const [di,d] of (frame.demands??[]).entries()){
+      const ds=locate(d.source_quote);if(ds&&within(q,ds))actionDemands.add(di);
+    }
   }
   if(f4Scoped){
+    // Each requirement must belong to an actual requested demand. Leading
+    // customer context/courtesy may precede it, but model ADD alone is not proof.
+    if(bindings.some(b=>!(frame.demands??[]).some((d,di)=>actionDemands.has(di)&&
+        d.subject_refs.some(ref=>ref===b.proposed.entity_ref||ref===b.entity_id))))return null;
     if(admittedIndices.size+unprovenIndices.size!==(frame.customer_facts??[]).length)return null;
     return {...checked,backgrounds,source_ownership_verified:true,f4_context_proof:{
       proof_kind:"relational",admitted_fact_indices:[...admittedIndices].sort((a,b)=>a-b),
@@ -1974,6 +1993,9 @@ function sourceBoundNumericRequirementAddition(input:CommerceRuntimeInput,previo
 export function sourceBoundRequirementAddition(
   input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number,
 ):RequirementAdditionResult {
+  const evidence=bindCustomerFactEvidence(input.text,input.semantic_frame??{});
+  if(!evidence.valid||[...evidence.bindings.entries()].some(([i,b])=>
+    !verifyBoundCustomerFactEvidenceRoles(input.text,input.semantic_frame?.customer_facts?.[i]?.key??"",b)))return null;
   // All legacy, strict and extended ADD ownership paths use the same source veto.
   if(sourceBoundInformationSeeking(input.text))return null;
   // For this affected generic background class, all former strict/legacy
@@ -6179,6 +6201,20 @@ export async function runCommerceStateRuntime(
   if (!text) return { authority: "CONVERSATION_STATE", reply: null,
     revision: contextualBefore.revision, persist_result: "read_only",
     reason: "read_only_handoff_control", route: "commerce_state_answer" };
+  // Evidence belongs to the complete generic ADD proof plan. It cannot leave
+  // that shape through attributes, a specialized fact, missing subjects or an
+  // alternate intent and then reach an independent generic writer/Memory path.
+  if(semanticFactEvidencePresence(input.semantic_frame??{})==="present"&&
+      (!isF4AddBackgroundFrame(input.semantic_frame)||
+       !bindCustomerFactEvidence(recapOriginalText,input.semantic_frame??{}).valid)){
+    const reply=language==="en"
+      ?"Which item do you want to update? Please restate the exact measurement or quantity and its unit."
+      :language==="zh-CN"?"你想更改哪一项？请重新说明确切的尺寸或数量，以及单位。"
+      :"你想更改邊一項？請重新講清楚確實嘅尺寸或數量，同埋單位。";
+    return {authority:"CONVERSATION_STATE",reply,revision:contextualBefore.revision,
+      persist_result:"read_only",reason:"contextual_targeted_clarification",route:"commerce_state_answer",
+      contextual_decision:{route:"targeted_clarification",reason:"UNVERIFIED_CUSTOMER_REQUIREMENT",reply,updates:[]}};
+  }
   input = { ...input, text };
   if (isCurrentRequirementsRecap(recapOriginalText, retainedRecapTargets(contextualBefore.state)) &&
     resolveEntityLifecyclePlan(text,contextualBefore.state).kind === "none") {
@@ -6866,7 +6902,8 @@ export async function runCommerceStateRuntime(
       language === "zh-CN" ? "已记录你的需求：" : "已記錄你的需求：") +
       labels.join(language === "en" ? "; " : "；") + (language === "en" ? "." : "。") +
       (admittedBackgrounds.length ? (language==="en" ? " You also mentioned: " : language==="zh-CN" ? "你还提到：" : "你亦提到：") +
-        admittedBackgrounds.join(language==="en" ? "; " : "；") : "")+
+        admittedBackgrounds.join(language==="en" ? "; " : "；") +
+        (/[.!?。！？]$/u.test(admittedBackgrounds[admittedBackgrounds.length-1]) ? "" : language==="en" ? "." : "。") : "")+
       (hasF4ContextProof(checked)&&checked.f4_context_proof.unproven_backgrounds.length?
         (language==="en"?" I have not recorded the remaining detail. Could you clarify it?":
           language==="zh-CN"?"其余内容暂未记录，请再说明一下。":"其餘內容暫未記錄，請再說明一下。"):"");

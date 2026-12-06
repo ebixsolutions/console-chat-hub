@@ -157,9 +157,11 @@ export function readingFactTokenOwnership(text:string,frame:CommerceSemanticFram
 /** Reading owns the proposed association. Verification binds complete literal
  * occurrences, distinct subjects and actual prior refs, never clause adjacency
  * or the relative position of a label and its count. */
-export function bindReadingQuantities(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):ReadingQuantityResult {
+function bindReadingQuantityProposals(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number,subjectOnly:boolean):ReadingQuantityResult {
   const f=input.semantic_frame;
   const reject=(reason:string):ReadingQuantityResult=>({valid:false,reason});
+  if(subjectOnly&&(!f||f.operation!=="ADD_ITEM"||!f.entities.length||f.entities.some(e=>e.quantity!==null||e.unit!==null||
+      Object.keys(e.attributes).length||Object.keys(e.constraints).length)))return reject("NOT_NAME_ONLY_SUBJECT_PROPOSAL");
   if(!f||f.confidence<.72||f.ambiguity.is_ambiguous||!input.company_id||!input.conversation_id||!input.source_message_id||
     !['ADD_ITEM','SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)||f.explicit_negations.length||
     (f.demands??[]).some(d=>d.ambiguity.is_ambiguous||d.explicit_negations.length||Object.hasOwn(d,'source_quote')&&(!d.source_quote||!input.text.normalize('NFKC').replace(/\s+/gu,' ').includes(d.source_quote.normalize('NFKC').replace(/\s+/gu,' ')))))return reject('INVALID_OR_UNBOUND_READING');
@@ -195,7 +197,23 @@ export function bindReadingQuantities(input:ReadingQuantityInput,state:Conversat
        d.subject_refs[0]===old.entity_id&&!d.requested_facts.length&&!Object.keys(d.constraints).length&&
        [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v));
     const baseUnit=typeof old?.attributes.unit==='string'?old.attributes.unit:null;
-    const unit=item.unit??(inheritedScope&&d?.source_type==='general'&&sourceBoundPureRelativeEnvelope(input.text)&&
+    // A count can use a noun/classifier actually present with this named item.
+    // No generic item unit is synthesized, and no unit is borrowed from facts.
+    const sourceUnitCandidates = item.unit===null && !old && f.operation==='ADD_ITEM' && !f.additive
+      ? literalCommerceNumberTokens(input.text).filter(n=>n.value===quantity).flatMap(n=>ownSpans.flatMap(label=>{
+          if(label.start<n.end)return [];
+          const gap=input.text.slice(n.end,label.start).normalize('NFKC').trim();
+          let unit:string|null=null;
+          if(!gap)unit=input.text.slice(label.start,label.end).normalize('NFKC');
+          else {
+            const marker=gap.match(/^([\p{L}\p{M}]+)(?:\s+of)?$/u)?.[1];
+            if(marker&&/^(?:pcs?|pieces?|units?|sets?|pairs?|boxes|box|packs?|packets?|cases?|cartons?|copies|copy|bottles?|bags?|rolls?|個|个|件|套|對|对|雙|双|箱|盒|包|組|组|份|張|张|本|冊|册|支|瓶|袋|卷|部|台)$/iu.test(marker))unit=marker;
+          }
+          if(!unit||unit.length>80)return [];
+          return literalCommerceQuantityTokens(input.text,unit).some(t=>t.start===n.start&&t.value===quantity&&t.end<=label.end)?[unit]:[];
+        })) : [];
+    const literalCountUnit=sourceUnitCandidates.length===1?sourceUnitCandidates[0]:null;
+    const unit=item.unit??literalCountUnit??(inheritedScope&&d?.source_type==='general'&&sourceBoundPureRelativeEnvelope(input.text)&&
       baseUnit&&literalInheritedUnitDeltaTokens(input.text,baseUnit,quantity).length===1?baseUnit:null);
     if(!Number.isSafeInteger(quantity)||Math.abs(quantity)>100000||!unit||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
     const literalTokens=literalCommerceQuantityTokens(input.text,unit);
@@ -226,7 +244,7 @@ export function bindReadingQuantities(input:ReadingQuantityInput,state:Conversat
     }
     bindings.push({proposed:item,entity_id:id,previous:old,token,quantity:value,unit:token.unit,evidence});
   }
-  if(readingFactTokenOwnership(input.text,f,bindings)===null)return reject('UNPROVEN_OR_OVERLAPPING_CUSTOMER_FACT_TOKEN');
+  if(!subjectOnly&&readingFactTokenOwnership(input.text,f,bindings)===null)return reject('UNPROVEN_OR_OVERLAPPING_CUSTOMER_FACT_TOKEN');
   const selected=new Set(bindings.map(b=>b.entity_id));
   if(f.referents.some(r=>r.source==='persistent_state'&&(r.confidence<.72||!selected.has(r.ref))))return reject('FOREIGN_OR_WEAK_REFERENT');
   // Two distinct current labels and distinct literal occurrences must agree
@@ -235,6 +253,16 @@ export function bindReadingQuantities(input:ReadingQuantityInput,state:Conversat
   const current=bindings.filter(b=>b.token&&quantityLabelSpans(input.text,b.proposed.name).length===1);
   if(current.length>1){const labels=current.slice().sort((a,b)=>quantityLabelSpans(input.text,a.proposed.name)[0].start-quantityLabelSpans(input.text,b.proposed.name)[0].start),tokens=current.slice().sort((a,b)=>a.token!.start-b.token!.start);if(labels.some((b,i)=>b.entity_id!==tokens[i].entity_id))return reject('CROSSED_SUBJECT_TOKEN_BINDING');}
   return{valid:true,bindings};
+}
+
+export function bindReadingQuantities(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):ReadingQuantityResult {
+  return bindReadingQuantityProposals(input,state,revision,false);
+}
+
+/** Identity-only bindings have no quantity evidence and grant no mutation or
+ * fact authority. The caller must finish the one complete source/fact plan. */
+export function bindReadingNameOnlySubjects(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):ReadingQuantityResult {
+  return bindReadingQuantityProposals(input,state,revision,true);
 }
 
 export function readingQuantityStateEvents(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):

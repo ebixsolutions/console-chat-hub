@@ -5,9 +5,10 @@ import { executionFailure, failureFromError, type ExecutionFailure } from "./exe
 import { callModel, type ModelTurnBudget } from "./llm-router.ts";
 import { sha256 } from "./model-attempt-accounting.ts";
 import { getSupabaseAdminKey } from "./supabase-admin-key.ts";
-import { requirementMutationText } from "./commerce-state-authority.ts";
+import { requirementMutationText, isF4AddBackgroundFrame } from "./commerce-state-authority.ts";
 import { sourceOwnedOptionWording } from "./current-factual-request.ts";
 import { projectContextualSemanticReferences } from "./contextual-semantic-reference.ts";
+import { bindCustomerFactEvidence, semanticFactEvidencePresence } from "./commerce-fact-evidence.ts";
 import {
   COMMERCE_SEMANTIC_FRAME_VERSION,
   COMMERCE_SEMANTIC_SYSTEM_PROMPT,
@@ -604,8 +605,30 @@ export async function interpretCommerceSemantics(
       request_id:result.request_id,
     };
     frame = restored;
+    // Optional evidence binds to the original visitor source before projections.
+    // A failed binding never disappears into a read-only/legacy recovery path.
+    const boundFactEvidence=bindCustomerFactEvidence(input.source_content ?? input.latest,frame);
+    if (!boundFactEvidence.valid ||
+        (boundFactEvidence.bindings.size>0&&!isF4AddBackgroundFrame(frame))) return {
+      input_receipt, frame:null, source:"none", failure_code:"LLM_INVALID_OUTPUT",
+      failure_stage:"semantic_source_binding", failure_evidence:await captureFailure(),
+      contract_rejection:"canonical_fact_evidence",
+      failure:executionFailure("LLM_INVALID_OUTPUT", {stage:"canonical_validation",
+        request_id:result.request_id, source_message_id:input.source_message_id}),
+      request_id:result.request_id,
+    };
   }
   if (!frame) {
+    // Inspect the original wire, not the first error or a recovered projection.
+    // A malformed entity must not mask/discard another malformed fact evidence.
+    if (semanticFactEvidencePresence(parsed) !== "absent") return {
+      input_receipt, frame:null, source:"none", failure_code:"LLM_INVALID_OUTPUT",
+      failure_stage:"semantic_source_binding", failure_evidence:await captureFailure(),
+      contract_rejection:contractRejection ?? "canonical_fact_evidence",
+      failure:executionFailure("LLM_INVALID_OUTPUT", {stage:"canonical_validation",
+        request_id:result.request_id, source_message_id:input.source_message_id}),
+      request_id:result.request_id,
+    };
     // A malformed optional entity must not suppress a complete independent
     // merchant-fact question. Only the exact full current customer quote and
     // separately well-typed, non-mutating demand may locate a fresh KB read.

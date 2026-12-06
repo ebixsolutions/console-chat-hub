@@ -1,4 +1,5 @@
 import { factualSubject, literalFactualSubject } from "./conversation-semantic-contract.ts";
+import { bindCustomerFactEvidence, proveCompositionalFactRelation, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles } from "./commerce-fact-evidence.ts";
 import { matchesReferenceLabel } from "./industry-agent-registry.ts";
 import { sourceOwnedSubjectLabels } from "./commerce-subject-resolution.ts";
 import { classifyHandoffIntent, splitHandoffClauses } from "./handoff-intent.ts";
@@ -1427,8 +1428,9 @@ export function countObservationQueryMatches(text:string,subject:string,unit:str
  * and require the remaining complete-chain audit before candidate acceptance. */
 export function isF4AddBackgroundFrame(f:CommerceSemanticFrame|null|undefined):boolean {
   return !!f&&f.operation==="ADD_ITEM"&&["customer_requirement","mixed_customer_and_merchant_facts"].includes(f.intent)&&
-    !!f.customer_facts?.length&&
-    f.customer_facts.every(x=>!["paired_site_observation","scoped_area_observations"].includes(x.key))&&
+    Array.isArray(f.customer_facts??[])&&
+    (!!f.customer_facts?.length || !!f.demands?.some(d=>d.source_quote.split(/[。；;，,!！]|\.(?=\s|$)/u).some(sourceBoundHarmlessRemark)))&&
+    (f.customer_facts??[]).every(x=>!["paired_site_observation","scoped_area_observations"].includes(x.key))&&
     !!f.entities.length&&f.entities.every(x=>!Object.keys(x.attributes).length&&!Object.keys(x.constraints).length)&&
     !!f.demands?.length;
 }
@@ -1822,6 +1824,8 @@ const p2RequirementScope = (() => {
   function sourceBoundF4ContextClauseProof(question:string,clause:string,proposed:CommerceSemanticFrame,
     assigned:ReadonlyArray<{index:number;start:number;end:number}>,priorLabels:readonly string[]):"PROVEN"|"UNPROVEN_SAFE"|"UNSAFE" {
     const q=norm(clause),source=norm(question),at=source.indexOf(q);
+    const evidence=bindCustomerFactEvidence(question,proposed);
+    if(!evidence.valid)return "UNSAFE";
     if(!isF4PureAddBackgroundFrame(proposed)||!sourceBoundPureRequirementEnvelope(question,proposed,"f4")||
       !q||q.includes("@")||at<0||source.indexOf(q,at+1)>=0||
       read.test(q)||control.test(q)||sourceBoundInformationSeeking(q)||
@@ -1837,6 +1841,21 @@ const p2RequirementScope = (() => {
       const fact=facts[span.index];
       if(!fact||span.start<cursor||span.end<=span.start||span.end>q.length||
         !/^[a-z][a-z0-9_]{0,79}$/iu.test(fact.key)||["__proto__","prototype","constructor"].includes(fact.key))return "UNSAFE";
+      const anchored=evidence.bindings.get(span.index);
+      if(anchored){
+        // The supplied complete clause may include its terminal separator;
+        // the shared clause splitter excludes it. Only punctuation/space may
+        // differ at the boundaries, never a qualifier or another sentence.
+        const quoted=source.slice(anchored.clause.start,anchored.clause.end);
+        const core=quoted.replace(/^[,，;；.!！。\s]+|[,，;；.!！。\s]+$/gu,"");
+        const coreStart=anchored.clause.start+quoted.indexOf(core);
+        // Each fact may anchor its own complete relationship inside a
+        // conjunction. The entire enclosing clause is still proved below;
+        // an omitted qualifier, other fact or action cannot disappear here.
+        if(!core||!verifyBoundCustomerFactEvidenceRoles(question,fact.key,anchored)||
+            coreStart<at||coreStart+core.length>at+q.length||
+            at+span.start<anchored.value.start||at+span.end>anchored.value.end)return "UNSAFE";
+      }
       const value=q.slice(span.start,span.end);
       const typed=!!fact.value&&typeof fact.value==="object"&&!Array.isArray(fact.value)&&
         Object.keys(fact.value).length===2&&Object.hasOwn(fact.value,"amount")&&Object.hasOwn(fact.value,"unit");
@@ -1849,7 +1868,9 @@ const p2RequirementScope = (() => {
     }
     skeleton+=q.slice(cursor);
     if(literalCommerceNumberTokens(q).some(n=>!ordered.some(s=>n.start>=s.start&&n.end<=s.end)))return "UNSAFE";
-    return classifyF4ContextRelation({skeleton,slots});
+    const original=classifyF4ContextRelation({skeleton,slots});
+    if(original!=="UNSAFE")return original;
+    return proveCompositionalFactRelation({skeleton,slots})?"PROVEN":"UNSAFE";
   }
 
   function sourceBoundCustomerRequirementScope(question:string,proposed:unknown):Scope {
@@ -1925,14 +1946,17 @@ const p2RequirementScope = (() => {
     for(const span of spans.sort((a,b)=>a.start-b.start)){
       if(span.start<at)return false;
       const gap=source.slice(at,span.start);
-      if(separators(gap)&&!(at===0&&greeting(gap))){
+      if(separators(gap)&&!(at===0&&greeting(gap))&&!(proofMode==="f4"&&sourceBoundHarmlessRemark(gap))){
         const g=gap.replace(new RegExp(clauseConnector.source,'giu'),' ').replace(/^[\s,，;；:：.!！、。]+|[\s,，;；:：.!！、。]+$/gu,'');
         if(!sourceBoundDeclarationIntroducer(g))return false;
         declared=true;
       }
       at=span.end;
     }
-    if(separators(source.slice(at))||(!declared&&proofMode!=="numeric"))return false;
+    if(separators(source.slice(at))&&!(proofMode==="f4"&&sourceBoundHarmlessRemark(source.slice(at))))return false;
+    // In F4 the complete per-demand requirement plan proves the actual request
+    // after context/courtesy partitioning; a leading background is not a veto.
+    if(!declared&&proofMode!=="numeric"&&proofMode!=="f4")return false;
     // A non-possessive recipient within the introductory customer action
     // is not by itself a merchant fact. Keep every other original read veto.
     // This scoped exception is additionally constrained by the runtime's

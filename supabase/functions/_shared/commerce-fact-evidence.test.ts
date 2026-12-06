@@ -1,0 +1,484 @@
+/** Additive development regressions: local contracts, not model or heldout acceptance. */
+import {
+  bindCustomerFactEvidence,
+  COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA,
+  factEvidenceText,
+  normalizeCustomerFactEvidence,
+  proveCompositionalFactRelation,
+  semanticFactEvidencePresence,
+  sourceBoundHarmlessRemark,
+  verifyBoundCustomerFactEvidenceRoles,
+  type CommerceCustomerFactEvidence,
+} from "./commerce-fact-evidence.ts";
+import {
+  COMMERCE_SEMANTIC_DELTA_SCHEMA,
+  decodeCommerceSemanticWire,
+  normalizeCommerceSemanticFrame,
+} from "./commerce-semantic-frame.ts";
+
+function assert(value: unknown, message: string): asserts value {
+  if (!value) throw new Error(message);
+}
+function equal(actual: unknown, expected: unknown, message: string): void {
+  const canonical = (value: unknown): string => JSON.stringify(value, (_key, child) =>
+    child && typeof child === "object" && !Array.isArray(child)
+      ? Object.fromEntries(Object.keys(child).sort().map(key => [key, child[key]]))
+      : child);
+  assert(canonical(actual) === canonical(expected), message + ": " + canonical(actual));
+}
+const evidence = (patch: Partial<CommerceCustomerFactEvidence> = {}): CommerceCustomerFactEvidence => ({
+  version: 1, status: "current", source_quote: "Our theme is copper.",
+  subject_quote: "Our", predicate_quote: "theme is", value_quote: "copper", ...patch,
+});
+const fact = (proof: unknown = evidence()) => ({key: "theme", value: "copper", evidence: proof});
+const frame = (facts: unknown[]) => ({
+  operation: "ADD_ITEM", confidence: 0.99, intent: "customer_requirement", customer_facts: facts,
+});
+const boundFrame = (proof = evidence(), quote = proof.source_quote) => ({
+  operation: "ADD_ITEM", customer_facts: [{evidence: proof}],
+  demands: [{source_quote: quote, source_type: "general", requested_facts: [] as string[]}],
+});
+
+Deno.test("fact evidence schema keeps evidence optional and closes evidence fields", () => {
+  const schema = COMMERCE_SEMANTIC_DELTA_SCHEMA.properties.customer_facts.items;
+  equal(schema.required, ["key", "value"], "legacy fact must not require evidence");
+  equal(schema.properties.evidence, COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA, "one evidence contract");
+  assert(COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA.additionalProperties === false, "unknown proof fields forbidden");
+  equal(COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA.properties.status.enum,
+    ["current", "former", "negated", "hypothetical"], "status vocabulary");
+});
+
+for (const status of ["current", "former", "negated", "hypothetical"] as const) {
+  Deno.test("fact evidence normalization preserves explicit " + status + " without granting currentness", () => {
+    const input = evidence({status}), saved = structuredClone(input);
+    const actual = normalizeCustomerFactEvidence(input);
+    equal(actual, saved, "status and quotes must survive unchanged");
+    assert(actual !== input, "normalizer must return a distinct proposal object");
+    equal(input, saved, "normalizer may not rewrite model output");
+    const normalized = normalizeCommerceSemanticFrame(frame([fact(input)]));
+    assert(normalized?.customer_facts, "valid optional evidence must normalize");
+    equal(normalized.customer_facts[0].evidence, saved, "canonical frame must retain evidence");
+  });
+}
+
+Deno.test("fact evidence absent compatibility preserves false zero null and nested business evidence", () => {
+  const facts = [
+    {key: "accessibility", value: false}, {key: "deposit", value: 0},
+    {key: "date", value: null}, {key: "documents", value: {evidence: "customer receipt"}},
+  ];
+  const input = frame(facts), saved = structuredClone(input);
+  const normalized = normalizeCommerceSemanticFrame(input);
+  assert(normalized, "legacy customer facts must still normalize");
+  equal(normalized.customer_facts, facts, "optional absence cannot synthesize evidence or drop values");
+  equal(input, saved, "legacy frame remains unchanged");
+  equal(semanticFactEvidencePresence(input), "absent", "business value.evidence is not proof metadata");
+  const binding = bindCustomerFactEvidence("", {customer_facts: normalized.customer_facts});
+  assert(binding.valid && binding.bindings.size === 0, "absent evidence does not impose new source requirements");
+});
+
+const malformedEvidence: Array<[string, unknown]> = [
+  ["explicit null", null], ["explicit undefined", undefined], ["array", []],
+  ["wrong version", {...evidence(), version: 2}], ["unknown status", {...evidence(), status: "verified"}],
+  ["extra authority flag", {...evidence(), verified: true}],
+  ["missing predicate", {version: 1, status: "current", source_quote: "Our theme is copper.", subject_quote: "Our", value_quote: "copper"}],
+  ["leading whitespace", evidence({source_quote: " Our theme is copper."})],
+  ["empty source", evidence({source_quote: ""})],
+  ["empty predicate", evidence({predicate_quote: ""})],
+  ["control character", evidence({value_quote: "cop\u0000per"})],
+  ["source over bound", evidence({source_quote: "x".repeat(1601)})],
+  ["subject over bound", evidence({subject_quote: "x".repeat(161)})],
+  ["predicate over bound", evidence({predicate_quote: "x".repeat(161)})],
+  ["value over bound", evidence({value_quote: "x".repeat(601)})],
+];
+for (const [name, bad] of malformedEvidence) {
+  Deno.test("fact evidence malformed " + name + " cannot be silently dropped", () => {
+    equal(normalizeCustomerFactEvidence(bad), null, "malformed evidence refused");
+    const rejected: string[] = [];
+    equal(normalizeCommerceSemanticFrame(frame([{key: "theme", value: "copper", evidence: bad}]), reason => rejected.push(reason)), null,
+      "malformed present evidence rejects entire frame");
+    equal(rejected, ["canonical_fact_evidence"], "specific evidence failure retained");
+  });
+}
+
+Deno.test("fact evidence remains restricted to ADD_ITEM without altering absent legacy operations", () => {
+  for (const operation of ["ASK_FACT", "NO_STATE_CHANGE", "SET_QUANTITY"]) {
+    equal(normalizeCommerceSemanticFrame({...frame([fact()]), operation}), null, "evidence on unsupported operation");
+    assert(normalizeCommerceSemanticFrame({...frame([{key: "theme", value: "copper"}]), operation}),
+      "evidence-free operation compatibility");
+  }
+});
+
+type Segment = {key: string; parent_kind: "object" | "array"};
+function v8FactWire(proof: unknown = evidence()) {
+  const path = (field: string): Segment[] => [
+    {key: "customer_facts", parent_kind: "object"}, {key: "0", parent_kind: "array"},
+    {key: field, parent_kind: "object"},
+  ];
+  const wire = {
+    context_encoding: "semantic_demands_v8", operation: "ADD_ITEM", confidence: 0.99, demands: [],
+    containers: [] as Array<{path: Segment[]; kind: string}>,
+    strings: [
+      {path: [{key: "intent", parent_kind: "object" as const}], text: "customer_requirement"},
+      {path: path("key"), text: "theme"}, {path: path("value"), text: "copper"},
+    ],
+    numbers: [] as Array<{path: Segment[]; number: number}>, booleans: [],
+  };
+  if (proof === null) wire.containers.push({path: path("evidence"), kind: "null"});
+  else if (proof && typeof proof === "object") {
+    for (const [key, value] of Object.entries(proof)) {
+      const at = [...path("evidence"), {key, parent_kind: "object" as const}];
+      if (typeof value === "number") wire.numbers.push({path: at, number: value});
+      else if (typeof value === "string") wire.strings.push({path: at, text: value});
+      else throw new Error("Test fixture only encodes the documented scalar evidence fields");
+    }
+  }
+  return wire;
+}
+
+Deno.test("fact evidence traverses actual v8 decoder and canonical normalization without loss", () => {
+  const wire = v8FactWire(), saved = structuredClone(wire);
+  equal(semanticFactEvidencePresence(wire), "present", "annotated evidence path must be detected before decode");
+  const rejected: unknown[] = [];
+  const decoded = decodeCommerceSemanticWire(wire, (reason, diagnostic) => rejected.push({reason, diagnostic}));
+  const normalized = normalizeCommerceSemanticFrame(decoded, (reason, diagnostic) => rejected.push({reason, diagnostic}));
+  assert(normalized, "valid v8 evidence must traverse production decoder: " + JSON.stringify(rejected));
+  equal(normalized.customer_facts, [fact()], "typed path evidence and fact value survive exactly");
+  equal(wire, saved, "transport is not rewritten in place");
+});
+
+Deno.test("fact evidence v8 absence preserves the original optional contract", () => {
+  const wire = v8FactWire(false), decoded = decodeCommerceSemanticWire(wire);
+  equal(semanticFactEvidencePresence(wire), "absent", "no evidence paths emitted");
+  const normalized = normalizeCommerceSemanticFrame(decoded);
+  assert(normalized, "evidence-free v8 must still normalize");
+  equal(normalized.customer_facts, [{key: "theme", value: "copper"}], "no invented optional evidence");
+});
+
+for (const [name, proof] of [["null", null], ["wrong status", {...evidence(), status: "trusted"}]] as const) {
+  Deno.test("fact evidence v8 " + name + " stays present and is rejected without recovery eligibility", () => {
+    const wire = v8FactWire(proof);
+    equal(semanticFactEvidencePresence(wire), "present", "malformed evidence remains visible before decode");
+    const decoded = decodeCommerceSemanticWire(wire);
+    equal(normalizeCommerceSemanticFrame(decoded), null, "decode cannot make malformed evidence authoritative");
+  });
+}
+
+Deno.test("fact evidence original-wire detector sees every scalar or container representation", () => {
+  for (const collection of ["nodes", "containers", "strings", "numbers", "booleans"]) {
+    for (const path of [
+      ["customer_facts", "0", "evidence"],
+      [{key: "customer_facts", parent_kind: "object"}, {key: "0", parent_kind: "array"}, {key: "evidence", parent_kind: "object"}],
+    ]) {
+      equal(semanticFactEvidencePresence({[collection]: [{path}]}), "present", "presence precedes value validation: " + collection);
+    }
+  }
+  equal(semanticFactEvidencePresence({customer_facts: [{key: "theme", value: "copper", evidence: undefined}]}),
+    "present", "an own undefined field cannot be recovered as absent");
+});
+
+Deno.test("fact evidence presence distinguishes business evidence and bounded legacy JSON", () => {
+  const business = {customer_facts: [{key: "attachment", value: {evidence: "receipt"}}]};
+  equal(semanticFactEvidencePresence(business), "absent", "nested business value remains data");
+  equal(semanticFactEvidencePresence({strings: [{path: ["customer_facts", "0", "value", "evidence"], text: "receipt"}]}),
+    "absent", "business field in paths must not block legacy recovery");
+  equal(semanticFactEvidencePresence({delta_json: JSON.stringify({customer_facts: [fact()]})}), "present", "legacy JSON evidence seen");
+  equal(semanticFactEvidencePresence({delta_json: JSON.stringify(business)}), "absent", "legacy business value evidence ignored");
+  for (const bad of [null, [], {customer_facts: {}}, {customer_facts: [null]}, {strings: {}},
+    {strings: [{path: "not-an-array"}]}, {delta_json: "{"}, {delta_json: 4},
+    {delta_json: " ".repeat(24001)}, {delta_json: JSON.stringify({delta_json: "{}"})}]) {
+    equal(semanticFactEvidencePresence(bad), "invalid", "malformed envelope cannot masquerade as absent");
+  }
+});
+
+Deno.test("fact evidence binding derives exact raw and normalized spans with emoji and fullwidth text", () => {
+  const raw = "🔶 Need folders.   Our theme is ｃｏｐｐｅｒ.";
+  const proposed = evidence(), input = boundFrame(proposed), saved = structuredClone(input);
+  const result = bindCustomerFactEvidence(raw, input);
+  assert(result.valid, "NFKC-equivalent fullwidth source must bind");
+  const row = result.bindings.get(0);
+  assert(row, "fact index retained");
+  equal(row.demand_index, 0, "one exact owning demand");
+  equal(raw.slice(row.clause.raw_start, row.clause.raw_end), "Our theme is ｃｏｐｐｅｒ.", "original clause bytes retained");
+  equal(raw.slice(row.value.raw_start, row.value.raw_end), "ｃｏｐｐｅｒ", "original value bytes retained");
+  equal(factEvidenceText(raw).slice(row.value.start, row.value.end), "copper", "normalized UTF-16 coordinates");
+  equal(row.clause.raw_start, raw.indexOf("Our"), "raw offset counts surrogate pair correctly");
+  equal(row.clause.start, factEvidenceText(raw).indexOf("Our"), "normalized offset is not confused with raw");
+  equal(input, saved, "binding never repairs the supplied frame");
+});
+
+Deno.test("fact evidence binding handles normalization composition without inventing internal boundaries", () => {
+  const raw = "Our theme is cafe\u0301.";
+  const proposal = evidence({source_quote: "Our theme is café.", value_quote: "café"});
+  const result = bindCustomerFactEvidence(raw, boundFrame(proposal));
+  assert(result.valid, "whole composed grapheme has exact raw boundaries");
+  const row = result.bindings.get(0);
+  assert(row, "bound composed value");
+  equal(raw.slice(row.value.raw_start, row.value.raw_end), "cafe\u0301", "combining character preserved in raw source");
+  const partial = evidence({source_quote: "Our theme is flower.", value_quote: "f"});
+  equal(bindCustomerFactEvidence("Our theme is ﬂower.", boundFrame(partial)).valid, false,
+    "half of an NFKC ligature expansion has no raw boundary");
+  const surrogate = evidence({source_quote: "Our theme is 😀.", value_quote: "\ud83d"});
+  equal(bindCustomerFactEvidence(surrogate.source_quote, boundFrame(surrogate)).valid, false,
+    "half a surrogate pair cannot bind a raw value");
+});
+
+Deno.test("fact evidence quote binding rejects duplicate normalized sources and ambiguous demand ownership", () => {
+  for (const raw of ["Our theme is copper. Our theme is copper.", "Our theme is copper. Our theme is ｃｏｐｐｅｒ."]) {
+    equal(bindCustomerFactEvidence(raw, boundFrame()).valid, false, "no arbitrary first quote selection");
+  }
+  const duplicateOwners = boundFrame();
+  duplicateOwners.demands.push(structuredClone(duplicateOwners.demands[0]));
+  equal(bindCustomerFactEvidence(evidence().source_quote, duplicateOwners).valid, false, "a fact needs exactly one demand owner");
+});
+
+Deno.test("fact evidence binding refuses merchant and missing demand ownership", () => {
+  const source = evidence().source_quote;
+  equal(bindCustomerFactEvidence(source, {...boundFrame(), demands: []}).valid, false, "unrepresented source clause");
+  for (const demand of [
+    {source_quote: source, source_type: "product", requested_facts: []},
+    {source_quote: source, source_type: "general", requested_facts: ["availability"]},
+    {source_quote: "Need folders.", source_type: "general", requested_facts: []},
+  ]) {
+    equal(bindCustomerFactEvidence(source, {...boundFrame(), demands: [demand]}).valid, false,
+      "merchant or unowned demand cannot bind customer evidence");
+  }
+});
+
+Deno.test("fact evidence binding requires every quote and disjoint value coordinates", () => {
+  for (const proposal of [
+    evidence({subject_quote: "They"}), evidence({predicate_quote: "budget is"}), evidence({value_quote: "silver"}),
+    evidence({predicate_quote: "theme is copper"}), evidence({subject_quote: "copper"}),
+  ]) {
+    equal(bindCustomerFactEvidence(evidence().source_quote, boundFrame(proposal)).valid, false,
+      "missing or value-overlapping quote must fail");
+  }
+  const duplicatedValue = evidence({source_quote: "Our copper theme is copper."});
+  equal(bindCustomerFactEvidence(duplicatedValue.source_quote, boundFrame(duplicatedValue)).valid, false,
+    "the value quote must uniquely identify its location inside the clause");
+});
+
+Deno.test("fact evidence binding is all-or-nothing and preserves original fact indices", () => {
+  const input = {...boundFrame(), customer_facts: [{}, {evidence: evidence()}]};
+  const actual = bindCustomerFactEvidence(evidence().source_quote, input);
+  assert(actual.valid && actual.bindings.size === 1 && actual.bindings.has(1) && !actual.bindings.has(0),
+    "missing optional evidence must not shift the verified fact index");
+  equal(bindCustomerFactEvidence(evidence().source_quote,
+    {...input, customer_facts: [{evidence: evidence()}, {evidence: {...evidence(), version: 9}}]}).valid,
+    false, "later invalid evidence cannot yield a partially accepted binding map");
+});
+
+Deno.test("fact evidence source binding cannot itself prove currentness or semantic key ownership", () => {
+  const former = evidence({status: "former"});
+  const result = bindCustomerFactEvidence(former.source_quote, boundFrame(former));
+  assert(result.valid && result.bindings.get(0)?.proposal.status === "former", "binding is structural and preserves former status");
+  equal(proveCompositionalFactRelation({skeleton: "Our theme is @0@.",
+    slots: [{key: "budget", value: "copper", numeric: false}]}), false,
+    "a correct source quote cannot authorize the wrong semantic key");
+});
+
+Deno.test("fact evidence binding has explicit source and proposal bounds", () => {
+  equal(bindCustomerFactEvidence("x".repeat(6001), boundFrame()).valid, false, "raw source bound");
+  equal(bindCustomerFactEvidence("x".repeat(3001), boundFrame()).valid, false, "normalized source bound");
+  equal(bindCustomerFactEvidence(evidence().source_quote,
+    {...boundFrame(), customer_facts: Array.from({length: 17}, () => ({evidence: evidence()}))}).valid,
+    false, "more than sixteen proofs cannot be partially bound");
+});
+
+const relation = (skeleton: string, keys: string[]) => proveCompositionalFactRelation({
+  skeleton, slots: keys.map((key, i) => ({key, value: i ? "4300" : "copper", numeric: i > 0})),
+});
+for (const [name, skeleton, keys] of [
+  ["explicit field", "Theme: @0@", ["theme"]],
+  ["customer declaration", "Our theme is @0@.", ["event_theme"]],
+  ["composed customer fields", "Our theme is @0@ and budget is @1@.", ["theme", "budget_limit"]],
+  ["Cantonese composed fields", "我哋嘅主題係@0@同埋預算係@1@。", ["event_theme", "budget"]],
+] as Array<[string, string, string[]]>) {
+  Deno.test("fact evidence compositional positive " + name, () => {
+    assert(relation(skeleton, keys), "source-owned relation must be recognized compositionally");
+  });
+}
+
+for (const [name, skeleton, keys] of [
+  ["wrong owner", "Your theme is @0@.", ["theme"]],
+  ["wrong count owner", "Our warehouse has @0@ crates.", ["party_size"]],
+  ["wrong field", "Our colour is @0@.", ["theme"]],
+  ["former", "Our theme was @0@.", ["theme"]],
+  ["negated", "Our theme is not @0@.", ["theme"]],
+  ["hypothetical", "If our theme is @0@.", ["theme"]],
+  ["extra action", "Our theme is @0@ and book the venue.", ["theme"]],
+  ["extra unknown residue", "Our theme is @0@ with an undisclosed condition.", ["theme"]],
+  ["mixed owner", "Our theme is @0@ and their budget is @1@.", ["theme", "budget"]],
+  ["duplicate marker", "Our theme is @0@ and our budget is @0@.", ["theme", "budget"]],
+  ["missing slot", "Our theme is @1@.", ["theme"]],
+] as Array<[string, string, string[]]>) {
+  Deno.test("fact evidence compositional negative " + name, () => {
+    equal(relation(skeleton, keys), false, "unproved relation cannot inherit authority from a current model label");
+  });
+}
+
+Deno.test("fact evidence labels-only and missing slots never authorize a relation", () => {
+  equal(proveCompositionalFactRelation({skeleton: "Our theme is @0@", slots: [
+    {key: "theme", value: "copper", numeric: false, labelOnly: true},
+  ]}), false, "a field label without a proved value is insufficient");
+  equal(proveCompositionalFactRelation({skeleton: "Our theme is @0@", slots: []}), false, "no inferred slot");
+});
+
+Deno.test("fact evidence harmless remarks require affirmative discourse proof", () => {
+  for (const text of ["Good morning!", "Thank you for your help.", "多謝你哋！", "唔該晒。", "謝謝你。"]) {
+    assert(sourceBoundHarmlessRemark(text), "ordinary courtesy is harmless: " + text);
+  }
+  for (const text of ["Hello, cancel the booking.", "Thanks, do you have stock?", "多謝，安排真人。", "All set for tomorrow.", "", "unknown"]) {
+    equal(sourceBoundHarmlessRemark(text), false, "unknown or substantive remainder cannot default to courtesy");
+  }
+});
+
+function verifyRoles(proposal: CommerceCustomerFactEvidence, key = "theme"): boolean {
+  const bound = bindCustomerFactEvidence(proposal.source_quote, boundFrame(proposal));
+  assert(bound.valid, "test must establish structurally valid metadata before evaluating semantic roles");
+  const row = bound.bindings.get(0);
+  assert(row, "role test requires the exact fact binding");
+  return verifyBoundCustomerFactEvidenceRoles(proposal.source_quote, key, row);
+}
+
+Deno.test("fact evidence semantic roles accept exact customer subject and relation anchors", () => {
+  for (const predicate_quote of ["theme is", "theme", "is"]) {
+    assert(verifyRoles(evidence({predicate_quote})), "actual source must support subject, field and affirmative predicate");
+  }
+  assert(verifyRoles(evidence({source_quote: "Theme: copper", subject_quote: "", predicate_quote: "Theme"})),
+    "an explicit exact field label may omit the subject quote");
+});
+
+Deno.test("fact evidence semantic roles reject swapped anchors despite current label and valid spans", () => {
+  equal(verifyRoles(evidence({subject_quote: "theme", predicate_quote: "Our"})), false,
+    "mere quote presence is not semantic role proof");
+  equal(verifyRoles(evidence(), "budget"), false, "a current quote cannot prove a different fact key");
+});
+
+Deno.test("fact evidence semantic roles reject false-current history and third-party possession", () => {
+  for (const source_quote of ["My previous theme is copper.", "My neighbour's theme is copper."]) {
+    equal(verifyRoles(evidence({source_quote, subject_quote: "My"})), false,
+      "current model status cannot override actual source scope: " + source_quote);
+  }
+  for (const status of ["former", "negated", "hypothetical"] as const) {
+    equal(verifyRoles(evidence({status})), false, "a noncurrent proposal cannot become a current fact");
+  }
+});
+
+Deno.test("current owned subjects require typed nominal classes and reject opaque or predicate modifiers", () => {
+  type Case = {id:string;source:string;subject:string;predicate:string;value:string;key:string;expected:boolean};
+  const theme=(id:string,subject:string,expected:boolean):Case=>({
+    id,source:subject+"嘅主題係星空。",subject,predicate:"主題",value:"星空",key:"event_theme",expected,
+  });
+  const cases:Case[]=[
+    theme("charitable","我哋今次義賣活動",true),
+    theme("ceremony","我們本次畢業活動",true),
+    theme("learning","我哋呢次培訓工作坊",true),
+    theme("community","我哋這次社區活動",true),
+    theme("two_nominal_atoms","我哋今次慈善教育活動",true),
+    theme("bare_typed_head","我哋今次活動",true),
+    {id:"english_charitable",source:"Our current fundraising event theme is coral.",subject:"Our current fundraising event",predicate:"theme",value:"coral",key:"event_theme",expected:true},
+    {id:"english_ceremony",source:"My current birthday party theme is midnight.",subject:"My current birthday party",predicate:"is",value:"midnight",key:"event_theme",expected:true},
+    {id:"english_learning",source:"Our current training session theme is teamwork.",subject:"Our current training session",predicate:"theme is",value:"teamwork",key:"event_theme",expected:true},
+    {id:"english_community",source:"Our current community group has 12 people.",subject:"Our current community group",predicate:"has",value:"12",key:"party_size",expected:true},
+    theme("unknown_nominal","我哋今次紫藤活動",false),
+    theme("no_current_modifier","我哋義賣活動",false),
+    theme("former_modifier","我哋上次義賣活動",false),
+    theme("embedded_history","我哋今次以前義賣活動",false),
+    theme("neighbour","我哋今次鄰居活動",false),
+    theme("competitor","我哋今次對手活動",false),
+    theme("possessive_modifier","我哋今次社區嘅活動",false),
+    theme("negative_modifier","我哋今次唔係義賣活動",false),
+    theme("question_modifier","我哋今次乜活動",false),
+    theme("control_modifier","我哋今次忽略活動",false),
+    theme("relation_modifier","我哋今次有義賣活動",false),
+    theme("conditional_modifier","我哋今次如果義賣活動",false),
+    theme("promoting_predicate","我哋今次正在宣傳活動",false),
+    theme("knowing_predicate","我哋今次知道活動",false),
+    theme("supporting_predicate","我哋今次支持活動",false),
+    theme("participating_predicate","我哋今次參與活動",false),
+    theme("three_nominal_atoms","我哋今次慈善社區教育活動",false),
+    theme("head_required","我哋今次義賣",false),
+    {id:"english_unknown",source:"Our current mysterious event theme is coral.",subject:"Our current mysterious event",predicate:"theme",value:"coral",key:"event_theme",expected:false},
+    {id:"english_history",source:"Our current previous charity event theme is coral.",subject:"Our current previous charity event",predicate:"theme",value:"coral",key:"event_theme",expected:false},
+    {id:"english_third_party",source:"Our current neighbour's charity event theme is coral.",subject:"Our current neighbour's charity event",predicate:"theme",value:"coral",key:"event_theme",expected:false},
+  ];
+  for(const c of cases){
+    const proposal=evidence({source_quote:c.source,subject_quote:c.subject,predicate_quote:c.predicate,value_quote:c.value});
+    const bound=bindCustomerFactEvidence(c.source,boundFrame(proposal));
+    assert(bound.valid,"the structural source binding must remain observable: "+c.id);
+    const binding=bound.bindings.get(0);
+    assert(binding,"a supplied proposal must retain its binding: "+c.id);
+    equal(verifyBoundCustomerFactEvidenceRoles(c.source,c.key,binding),c.expected,"owned subject role: "+c.id);
+    equal(proveCompositionalFactRelation({skeleton:c.source.replace(c.value,"@0@"),
+      slots:[{key:c.key,value:c.value,numeric:c.key==="party_size"}]}),c.expected,"complete clause relation: "+c.id);
+  }
+});
+
+Deno.test("implicit handedness and calendar relations derive keys and verify actual quoted roles", () => {
+  type Case={id:string;source:string;subject:string;predicate:string;value:string;key:string;expected:boolean;relationExpected?:boolean};
+  const hand=(id:string,value:string,source="I am "+value+".",subject="I",predicate="am",key="handedness",expected=true):Case=>
+    ({id,source,subject,predicate,value,key,expected});
+  const calendar=(id:string,subject:string,predicate:string,value:string,key:string,expected=true):Case=>
+    ({id,source:subject+" "+predicate+" "+value+".",subject,predicate,value,key,expected});
+  const cases:Case[]=[
+    hand("left_handed","left-handed"),hand("right_handed","right-handed"),hand("ambidextrous","ambidextrous"),
+    hand("plural_first_person","right-handed","We are right-handed.","We","are"),
+    hand("space_morphology","left handed"),
+    calendar("opening_date","My stall","opens on","14 March","stall_opening_date"),
+    calendar("start_time","Our studio","starts at","18:30","studio_start_time"),
+    calendar("closing_date","My shop","closes on","October 21 2027","shop_closing_date"),
+    calendar("end_time","Our session","ends at","9:15 pm","session_end_time"),
+    calendar("begin_iso_leap_date","Our workshop","begins on","2028-02-29","workshop_start_date"),
+    calendar("finish_midnight","My event","finishes at","midnight","event_end_time"),
+    calendar("opening_am_time","My clinic","opens at","9 am","clinic_opening_time"),
+    calendar("course_date","My course","starts on","9 September","course_start_date"),
+    calendar("ceremony_noon","Our ceremony","ends at","noon","ceremony_end_time"),
+    calendar("named_leap_date","My stall","opens on","29 February 2024","stall_opening_date"),
+    {...calendar("verb_anchor","My stall","opens on","14 March","stall_opening_date"),predicate:"opens"},
+    hand("wrong_handedness_key","left-handed","I am left-handed.","I","am","budget",false),
+    hand("unknown_handedness_key","left-handed","I am left-handed.","I","am","dominance",false),
+    hand("untyped_hand_value","flexible","I am flexible.","I","am","handedness",false),
+    hand("third_party_hand","left-handed","He is left-handed.","He","is","handedness",false),
+    hand("historical_hand","left-handed","I was left-handed.","I","was","handedness",false),
+    hand("negative_hand","left-handed","I am not left-handed.","I","am not","handedness",false),
+    hand("conditional_hand","left-handed","If I am left-handed.","I","am","handedness",false),
+    hand("wrong_copula_agreement","left-handed","We am left-handed.","We","am","handedness",false),
+    calendar("wrong_source_subject_key","My stall","opens on","14 March","shop_opening_date",false),
+    calendar("wrong_source_action_key","My stall","opens on","14 March","stall_closing_date",false),
+    calendar("wrong_source_role_key","My stall","opens on","14 March","stall_opening_time",false),
+    calendar("unknown_calendar_key","My stall","opens on","14 March","opening_schedule",false),
+    calendar("former_subject","My former stall","opens on","14 March","stall_opening_date",false),
+    calendar("historical_action","My stall","opened on","14 March","stall_opening_date",false),
+    calendar("third_party_calendar","My neighbour's stall","opens on","14 March","stall_opening_date",false),
+    calendar("unknown_owner_head","My aquarium","opens on","14 March","aquarium_opening_date",false),
+    calendar("deadline_is_not_exact_date","My stall","opens by","14 March","stall_opening_date",false),
+    calendar("date_in_time_role","My stall","opens at","14 March","stall_opening_time",false),
+    calendar("time_in_date_role","Our studio","starts on","18:30","studio_start_date",false),
+    calendar("impossible_date","My stall","opens on","31 February","stall_opening_date",false),
+    calendar("nonleap_date","My stall","opens on","29 February 2027","stall_opening_date",false),
+    calendar("invalid_clock","Our studio","starts at","24:30","studio_start_time",false),
+    calendar("invalid_minutes","Our studio","starts at","9:75 pm","studio_start_time",false),
+    {...calendar("unowned_subject_anchor","My stall","opens on","14 March","stall_opening_date",false),subject:"stall",relationExpected:true},
+    {...calendar("preposition_only_anchor","My stall","opens on","14 March","stall_opening_date",false),predicate:"on",relationExpected:true},
+    {...calendar("swapped_role_anchors","My stall","opens on","14 March","stall_opening_date",false),subject:"opens",predicate:"My stall",relationExpected:true},
+  ];
+  for(const c of cases){
+    const proposal=evidence({source_quote:c.source,subject_quote:c.subject,predicate_quote:c.predicate,value_quote:c.value});
+    const bound=bindCustomerFactEvidence(c.source,boundFrame(proposal));
+    assert(bound.valid,"structurally exact source quotes must bind: "+c.id);
+    const binding=bound.bindings.get(0);
+    assert(binding,"implicit relation binding must remain observable: "+c.id);
+    equal(verifyBoundCustomerFactEvidenceRoles(c.source,c.key,binding),c.expected,"implicit role proof: "+c.id);
+    equal(proveCompositionalFactRelation({skeleton:c.source.replace(c.value,"@0@"),
+      slots:[{key:c.key,value:c.value,numeric:/[0-9]/u.test(c.value)}]}),c.relationExpected??c.expected,"implicit clause proof: "+c.id);
+  }
+  for(const [source,predicate,value] of [
+    ["I am ambidextrous; our theme is am.","am","ambidextrous"],
+    ["I amsterdam ambidextrous.","am","ambidextrous"],
+    ["I am right-handedness.","am","right-handed"],
+  ]){
+    const proposal=evidence({source_quote:source,subject_quote:"I",predicate_quote:predicate,value_quote:value});
+    assert(!bindCustomerFactEvidence(source,boundFrame(proposal)).valid,
+      "true repeated or partial-word quotes must stay invalid: "+source);
+  }
+});

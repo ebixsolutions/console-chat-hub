@@ -6,6 +6,12 @@ import {
   normalizeDecisionContext,
   type DecisionValue,
 } from "./bounded-decision-context.ts";
+import {
+  COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA,
+  normalizeCustomerFactEvidence,
+  type CommerceCustomerFactEvidence,
+} from "./commerce-fact-evidence.ts";
+export type { CommerceCustomerFactEvidence } from "./commerce-fact-evidence.ts";
 export const COMMERCE_SEMANTIC_FRAME_VERSION = "commerce-semantic-1.0.0" as const;
 
 export type CommerceSemanticOperation =
@@ -113,12 +119,18 @@ export interface CommerceSemanticDemand {
   ambiguity: CommerceSemanticAmbiguity;
 }
 
+export interface CommerceSemanticCustomerFact {
+  key: string;
+  value: DecisionValue;
+  evidence?: CommerceCustomerFactEvidence;
+}
+
 export interface CommerceSemanticFrame {
   version: typeof COMMERCE_SEMANTIC_FRAME_VERSION;
   language: string;
   operation: CommerceSemanticOperation;
   intent: string;
-  customer_facts?: { key: string; value: DecisionValue }[];
+  customer_facts?: CommerceSemanticCustomerFact[];
   topic: string | null;
   entities: CommerceSemanticEntity[];
   referents: CommerceSemanticReferent[];
@@ -477,7 +489,7 @@ export const COMMERCE_SEMANTIC_DELTA_SCHEMA = {
     ...compactDeltaProperties,
     customer_facts: { type: "array", maxItems: 16, items: {
       type: "object", required: ["key", "value"],
-      properties: { key: { type: "string",minLength:1,maxLength:120 }, value: decisionContextSchema() },
+      properties: { key: { type: "string",minLength:1,maxLength:120 }, value: decisionContextSchema(), evidence: COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA },
     } },
     entities: { type: "array", maxItems: 12, items: compactEntity },
     demands: {type:"array",maxItems:12,items:semanticDemandSchema},
@@ -1072,7 +1084,7 @@ function decodeProviderSemanticTree(value: Record<string, unknown>): Record<stri
     if(!closed(entity,Object.keys(compactEntity.properties)))return fail("entity_fields");
     if(isRecord(entity)&&entity.capabilities!==undefined&&!closed(entity.capabilities,Object.keys(typedProperties.entities.items.properties.capabilities.properties)))return fail("capability_fields");
   }
-  if(Array.isArray(delta.customer_facts)&&delta.customer_facts.some(f=>!closed(f,["key","value"])))return fail("fact_fields");
+  if(Array.isArray(delta.customer_facts)&&delta.customer_facts.some(f=>!closed(f,["key","value","evidence"])))return fail("fact_fields");
   if(Array.isArray(delta.referents)&&delta.referents.some(r=>!closed(r,["ref","source","confidence"])))return fail("referent_fields");
   if(delta.ambiguity!==undefined&&!closed(delta.ambiguity,["is_ambiguous","reasons","clarification_question"]))return fail("ambiguity_fields");
   // The small provider grammar types nodes, not Commerce fields. Reapply the
@@ -1392,7 +1404,7 @@ export type SemanticContractRejection =
   | "wire_delta_json" | "wire_delta_fields" | "wire_value_json"
   | "wire_entity_object" | "canonical_object" | "canonical_operation"
   | "wire_context_nodes"
-  | "canonical_confidence" | "canonical_array_bounds" | "canonical_fact"
+  | "canonical_confidence" | "canonical_array_bounds" | "canonical_fact" | "canonical_fact_evidence"
   | "canonical_fact_bounds" | "canonical_entity" | "canonical_entity_kind"
   | "canonical_entity_name" | "canonical_entity_bounds" | "canonical_demand"
   | "canonical_demand_bounds" | "canonical_demand_source_quote";
@@ -1744,7 +1756,7 @@ export function normalizeCommerceSemanticFrame(value: unknown, onReject?: Reject
     )
       return reject("canonical_array_bounds");
   }
-  const customerFacts: { key: string; value: DecisionValue }[] = [];
+  const customerFacts: CommerceSemanticCustomerFact[] = [];
   for (const raw of Array.isArray(value.customer_facts) ? value.customer_facts : []) {
     if (
       !isRecord(raw) ||
@@ -1755,10 +1767,14 @@ export function normalizeCommerceSemanticFrame(value: unknown, onReject?: Reject
       raw.value === undefined
     )
       return reject("canonical_fact");
+    const hasEvidence = Object.hasOwn(raw, "evidence");
+    const evidence = hasEvidence ? normalizeCustomerFactEvidence(raw.evidence) : null;
+    if (hasEvidence && (!evidence || value.operation !== "ADD_ITEM")) return reject("canonical_fact_evidence");
     try {
       customerFacts.push({
         key: raw.key,
         value: normalizeDecisionContext({ fact: raw.value }).fact,
+        ...(evidence ? {evidence} : {}),
       });
     } catch (error) {
       if (error instanceof DecisionContextLimitError) return reject("canonical_fact_bounds", error.diagnostic ? {container:"customer_fact",violation:error.diagnostic} : undefined);
@@ -1914,6 +1930,19 @@ A first-person report that the customer only requested a quote/fee enquiry and e
 22. A customer asks to speak with a real person NOW when the current utterance requests human support, even in polite/modal, colloquial or unfamiliar language: use the existing free-text intent value "request_human_now" for a current explicit request or indirect human-support wish. Do not treat mere mention, quotation, negation, information about support hours, or genuinely future/conditional talk as this intent. Never claim a transfer, infer permissions or omit unrelated factual demands. Never create a new field or invoke another model call.\n22. Classify knowledge ownership, not industry. A question about the merchant's company, service, software feature, named integration, setup, usage procedure or plan requires that merchant's published knowledge: retain its subject and procedural/factual need in requested_facts, use product/policy when applicable or unknown when taxonomy is uncertain. Unknown is a lookup scope, not permission to guess. Do not use general/customer_guidance for merchant biography or feature instructions just because no price/model is mentioned. general is only evidence-independent decision criteria/trade-offs or customer-owned context. A question may be understood and ASK_FACT while still requiring KB; canonical validity alone is not a grounding verdict. Preserve the exact source_quote in its original language; do not resolve unfamiliar terms or typos into an unrelated industry. Do not invent company identity, capabilities, policies or instructions.
 Output budget: 4096 tokens. Return compact JSON without prose, markdown or reasoning. Do not repeat the transcript or persistent state. Include only entities changed or referenced by THIS turn; never reproduce an entire historical portfolio. Keep intent/topic/reasons concise. Demand ambiguity.reasons: at most 12 strings, each 200 normalized characters; clarification_question: at most 400. The 300-character context bound does not apply to reasons. Do not copy already retained attributes merely to acknowledge or recap them. Empty entities/referents/requested_facts arrays are valid for a customer-only acknowledgement or read-only recap; omitted customer facts are NOT deletion events. Preserve every newly supplied decision-relevant value, unit, correction and explicit negation. If this turn itself cannot fit completely, return NO_STATE_CHANGE with ambiguity.is_ambiguous=true and a concise context-limit reason; do not silently truncate or invent a KB-insufficient reason.
 Return JSON only.`;
-export const COMMERCE_SEMANTIC_SYSTEM_PROMPT = SEMANTIC_INTERPRETER_SYSTEM +
+const CUSTOMER_FACT_EVIDENCE_INSTRUCTION = "For ADD_ITEM customer_facts only, the optional evidence field may carry " +
+  "{version:1,status:current|former|negated|hypothetical,source_quote,subject_quote,predicate_quote,value_quote}. " +
+  "Supply it only for customer_requirement or mixed_customer_and_merchant_facts with at least one named entity, " +
+  "empty entity attributes/constraints, represented demands, and generic facts (not paired_site_observation or scoped_area_observations). " +
+  "Other existing semantic paths must retain their original fields without this optional extension. " +
+  "When supplied, include all six fields with exact quotes from this current visitor message. source_quote is the complete " +
+  "customer context clause inside one demand, not a merchant clause or the entire combined request. subject_quote names its " +
+  "actual subject, predicate_quote names the relation/field, and value_quote is the exact literal value surface. " +
+  "An empty subject_quote is allowed only for explicit field-label syntax. Quotes must be uniquely located within their scope. " +
+  "Use the native fact value unchanged. Do not invent a quote, subject, unit, current status, model authority, or numeric offset; " +
+  "the server derives positions and independently verifies meaning. If evidence cannot be supplied faithfully, omit this optional " +
+  "field rather than fabricating it; retain the required semantic facts/demands and report ambiguity honestly. " +
+  "This extension does not grant state mutation or replace transaction/handoff rules. Keep the existing output and call bounds. ";
+export const COMMERCE_SEMANTIC_SYSTEM_PROMPT = CUSTOMER_FACT_EVIDENCE_INSTRUCTION + SEMANTIC_INTERPRETER_SYSTEM +
   COMMERCE_SEMANTIC_PROVIDER_INSTRUCTIONS_V8 +
   "\nFor corrections to a requirement, cancel only the superseded field value, never the item: use UPDATE_ITEM with the new constraint values encoded in constraints and customer_correction=true. Output budget 4096 tokens; emit only current-turn facts/entities, never placeholder customer facts or copied state. Do not include reasoning.";
