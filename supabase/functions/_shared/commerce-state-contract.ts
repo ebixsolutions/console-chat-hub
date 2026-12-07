@@ -178,7 +178,11 @@ const FRACTIONAL_REQUIREMENT_UNITS = new Set([
   "g","kg","mg","lb","lbs","pound","pounds","oz","克","公斤","千克","磅","安士",
   "ml","l","litre","litres","liter","liters","毫升","升","公升",
   "sq ft","sq m","平方米","平方公尺","平方呎",
-]);
+  "millimetre","millimetres","millimeter","millimeters","centimetre","centimetres","centimeter","centimeters","metre","metres","meter","meters","kilometre","kilometres","kilometer","kilometers","公厘","公釐","公尺","英尺","英吋","英寸",
+  "milligram","milligrams","gram","grams","kilogram","kilograms","ounce","ounces","tonne","tonnes","公克","毫克","公噸","盎司","斤",
+  "millilitre","millilitres","milliliter","milliliters","gallon","gallons","加侖","cc",
+  "square metre","square metres","square meter","square meters","square foot","square feet","平方英尺","坪","m²","㎡","平方公分","sqft",
+].map(unit=>unit.normalize("NFKC").toLowerCase()));
 export function isLiteralCommerceQuantityValue(value:number,unit:string):boolean {
   return Number.isFinite(value) && Math.abs(value)<=100000 &&
     (Number.isSafeInteger(value)||FRACTIONAL_REQUIREMENT_UNITS.has(unit.normalize("NFKC").toLowerCase()));
@@ -187,13 +191,18 @@ export function literalCommerceQuantityTokens(source:string,unit:string):Commerc
   if(!unit||unit.trim()!==unit||unit.length>64||!/^\p{L}[\p{L}\p{M}\p{N} '/-]*$/u.test(unit.normalize("NFKC")))return[];
   if(/^(?:USD|HKD|TWD|NTD|CNY|RMB|EUR|GBP|JPY|CAD|AUD|SGD|dollars?|元|蚊)$/iu.test(unit.normalize("NFKC")))return[];
   if(/^(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)$/iu.test(unit.normalize("NFKC")))return[];
-  const escaped=unit.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+  // The approved V2 area aliases m² and ㎡ normalize to the same string.
+  // Match only their literal approved spellings, never an unapproved m2
+  // source. Keep the raw token and offsets in the evidence receipt.
+  const areaCollision=unit.normalize("NFKC").toLowerCase()==="m2";
+  const escaped=areaCollision ? "(?:m²|㎡)" : unit.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
   const number=COMMERCE_LITERAL_NUMBER_PATTERN;
   const pattern=new RegExp("("+number+")(\\s*)("+escaped+")(?![A-Za-z0-9])","giu"),out:CommerceQuantityToken[]=[];
   for(const m of source.matchAll(pattern)){
     const start=m.index!,end=start+m[0].length,before=source.slice(0,start),after=source.slice(end);
     if(/[0-9０-９][,，]$/u.test(before)||/[\p{N}.．零〇一二兩两三四五六七八九十百千萬万點点]$/u.test(before.normalize("NFKC"))||/[+\-−負负正]\s*$/u.test(before.normalize("NFKC"))||/[A-Za-z_]$/u.test(before)||
        /(?:[$€£¥￥]|\b(?:USD|HKD|TWD|CNY))\s*$/iu.test(before.normalize("NFKC"))||/^[/:：]/u.test(after))continue;
+    if(areaCollision&&/^[\p{N}A-Za-z]/u.test(after.normalize("NFKC")))continue;
     const value=quantityTokenValue(m[1]);if(value===null||!isLiteralCommerceQuantityValue(value,m[3]))continue;
     // Calendar/time syntax cannot become an item counter, including a unit
     // echo supplied by an incorrect Reading. No business noun list is used.
@@ -258,7 +267,8 @@ export function verifyCommerceQuantityEvidence(entity:CommerceEntity,scope:{comp
   const tokens=inherited?literalInheritedUnitDeltaTokens(sources[0].content,proof.unit,proof.delta!):
     literalCommerceQuantityTokens(sources[0].content,proof.unit);
   if(sources[0].content.slice(token.start,token.end)!==token.text||
-     !tokens.some(t=>t.start===token.start&&t.end===token.end&&t.value===token.value))return false;
+     !tokens.some(t=>t.start===token.start&&t.end===token.end&&t.value===token.value&&
+       (proof.unit.normalize("NFKC").toLowerCase()!=="m2"||t.unit===proof.unit)))return false;
   if(proof.kind==="literal")return !proof.base&&proof.delta===undefined&&token.value===proof.value&&!commerceQuantityHasExplicitSign(token.text);
   if(proof.kind!=="derived"||!proof.base||!Number.isSafeInteger(proof.delta)||proof.delta===0||
      Math.abs(proof.delta!)!==Math.abs(token.value)||(commerceQuantityHasExplicitSign(token.text)&&proof.delta!==token.value)||proof.base.state_revision>=proof.state_revision||

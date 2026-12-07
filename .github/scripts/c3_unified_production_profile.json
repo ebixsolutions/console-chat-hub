@@ -1911,7 +1911,7 @@
   "authorized_task3c_p2_reading_first_sha256": {
     ".github/scripts/c3_unified_production_source_gate.test.mjs": "accba90bdb956f0202f071db5bba6021956bb4e20ef65f27bf43cd19706f5b8b",
     "src/components/console/handoff-summary.ts": "e1ba148d80ab3b908ce13a8ad7acf90fced5de8b978a0695f7252e330fad9107",
-    "supabase/functions/_shared/commerce-state-contract.ts": "ab7732ca0295410802262081cf821bc3066071f50f0ef446e1b90763a05c6259",
+    "supabase/functions/_shared/commerce-state-contract.ts": "b33764f9106c32a4e00e8b28662b37b5ed7926dfc04121b8e50f09a2bac9fecc",
     "supabase/functions/_shared/commerce-state-reducer.ts": "733aebb2221e5ca4c5210aed954df796ad3924fa218ac522d18103b1ac197313",
     "supabase/functions/_shared/customer-journey-orchestration.ts": "e86aca18ea22da9b9419538cf73708753a7ca8499af4b25890e628e47b777c5a",
     "supabase/functions/_shared/transaction-closure-handoff.ts": "416369f1111c8fbc44683d0903b43475370a42465c0ff74f5da20870953d2197",
