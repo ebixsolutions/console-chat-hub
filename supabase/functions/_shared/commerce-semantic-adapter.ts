@@ -237,6 +237,15 @@ function bindReadingQuantityProposals(input:ReadingQuantityInput,state:Conversat
     // conditional into a write, even when Reading has a valid literal/ref.
     if(old?.quantity===null&&!f.additive&&!sourceBoundInitialQuantityCompletionScope(input.text,f,token.text,old.entity_id,item.name))
       return reject('UNPROVEN_INITIAL_QUANTITY_MUTATION_SCOPE');
+    // Fractional physical measures need the same source-level safety proof
+    // on every quantity admission, not only initial persisted completion.
+    // The approved V2 ambiguity boundary also keeps 尺/寸 out of the generic
+    // fractional quantity lane: a typed measurement must be proven separately.
+    if(!Number.isSafeInteger(quantity)){
+      if(['尺','寸'].includes(token.unit.normalize('NFKC')))return reject('AMBIGUOUS_FRACTIONAL_UNIT_REQUIRES_TYPED_PROOF');
+      if(!sourceBoundInitialQuantityCompletionScope(input.text,f,token.text,old?.entity_id??item.entity_ref,item.name))
+        return reject('UNPROVEN_FRACTIONAL_QUANTITY_MUTATION_SCOPE');
+    }
     if(bindings.some(b=>b.token&&token.start<b.token.end&&token.end>b.token.start))return reject('LITERAL_TOKEN_ALREADY_CLAIMED');
     let value=quantity,evidence:CommerceQuantityEvidence={version:1,kind:'literal',company_id:input.company_id,conversation_id:input.conversation_id,entity_id:id,source_message_id:input.source_message_id,state_revision:revision+1,value,unit:token.unit,token:{text:token.text,start:token.start,end:token.end,value:token.value}};
     if(f.additive){

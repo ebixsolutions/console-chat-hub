@@ -1741,7 +1741,7 @@
     "supabase/functions/_shared/commerce-state-runtime-base.ts": "bb83482920e52b9ed10cc0c4134ec7af4635f39b6d158c34958b480c11d6767a",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
-    "supabase/functions/_shared/commerce-semantic-adapter.ts": "dbf9d830823d6e4fd5afa7584bc1f7c475526a397775296f8f1c902c30ca78a1",
+    "supabase/functions/_shared/commerce-semantic-adapter.ts": "a2ed554a5f5e6819d55facd65052f9e878c98bae5f4e564ee5020dbda6b758f2",
     "supabase/functions/_shared/commerce-subject-resolution.ts": "4df2883890cb1ea73dd0b97529b283f1ebefd5ed8b4698e74d6bdf224ff8aa67",
     "supabase/functions/_shared/conversation-recall.ts": "346cd11e6ab0f15dc25416ea8e52f9e143fa5afca4197b2b0c048646acaf8985",
     "supabase/functions/generate-reply/index.ts": "a1c1abda258b6f84ac558f2a8c32539028b13a8d550651023175d3539dd3141b",
