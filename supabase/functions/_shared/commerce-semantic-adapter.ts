@@ -1,4 +1,4 @@
-import { sourceBoundPoliteQuote, sourceBoundPureRelativeEnvelope } from "./commerce-state-authority.ts";
+import { sourceBoundPoliteQuote, sourceBoundPureRelativeEnvelope, sourceBoundInitialQuantityCompletionScope } from "./commerce-state-authority.ts";
 import {resolveSourceOwnedSubject} from "./commerce-subject-resolution.ts";
 import type {
   CommerceEntity,
@@ -233,6 +233,10 @@ function bindReadingQuantityProposals(input:ReadingQuantityInput,state:Conversat
       token=tokens[claims.indexOf(item)];
     }
     if(!token)return reject('MISSING_OR_AMBIGUOUS_LITERAL_TOKEN');if(!f.additive&&(commerceQuantityHasExplicitSign(token.text)||token.value!==quantity)||f.additive&&(commerceQuantityHasExplicitSign(token.text)?token.value!==quantity:token.value<0&&quantity>=0))return reject('SIGNED_TOKEN_CONTRADICTION');
+    // First completion of an unknown quantity must not turn a source read or
+    // conditional into a write, even when Reading has a valid literal/ref.
+    if(old?.quantity===null&&!f.additive&&!sourceBoundInitialQuantityCompletionScope(input.text,f,token.text,old.entity_id,item.name))
+      return reject('UNPROVEN_INITIAL_QUANTITY_MUTATION_SCOPE');
     if(bindings.some(b=>b.token&&token.start<b.token.end&&token.end>b.token.start))return reject('LITERAL_TOKEN_ALREADY_CLAIMED');
     let value=quantity,evidence:CommerceQuantityEvidence={version:1,kind:'literal',company_id:input.company_id,conversation_id:input.conversation_id,entity_id:id,source_message_id:input.source_message_id,state_revision:revision+1,value,unit:token.unit,token:{text:token.text,start:token.start,end:token.end,value:token.value}};
     if(f.additive){

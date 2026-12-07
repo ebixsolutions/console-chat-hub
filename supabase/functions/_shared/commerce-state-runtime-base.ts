@@ -52,7 +52,7 @@ import {
   customerBusinessText,
   acceptsInitialAdviceGoalReading,
   sourceBoundCustomerRequirementScope, sourceBoundRequirementBackgroundClause, sourceBoundPureRequirementEnvelope,
-  sourceBoundPureRelativeEnvelope, sourceBoundPureContextDeclaration,
+  sourceBoundPureRelativeEnvelope, sourceBoundPureContextDeclaration, sourceBoundInitialQuantityCompletionScope,
   sourceBoundInformationSeeking, sourceBoundDeclarationIntroducer, sourceBoundPoliteLead,
   sourceBoundLiteralCustomerContextClause, sourceBoundPoliteQuote,
   isF4PureAddBackgroundFrame, isF4AddBackgroundFrame, sourceBoundF4ContextClauseProof, sourceBoundF4MixedProjection,
@@ -3119,6 +3119,9 @@ export function sourceBoundQuantityUnit(
   });
   if (literals.length !== 1 || countTokenValue(literals[0][1]) !== proposed.quantity) return null;
   const literal = literals[0], at = literal.index ?? 0;
+  // The legacy explicit-unit verifier must share the same source boundary.
+  // Otherwise it can re-admit a rejected initial completion via the old path.
+  if(target.quantity===null&&!sourceBoundInitialQuantityCompletionScope(input.text,frame,literal[0],target.entity_id,proposed.name))return null;
   const clauses = input.text.split(/[，,。；;!?！？\n]+/u);
   let offset = 0;
   for (const clause of clauses) {

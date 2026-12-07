@@ -2045,9 +2045,48 @@ const p2RequirementScope = (() => {
     return !read.test(q)&&!sourceBoundInformationSeeking(q)&&!control.test(q)&&
       (declaration(q)||/^(?:(?:i|we)\s+)?(?:plan|intend|expect|budget)\b|^(?:我哋|我地|我們|我们|我)?(?:打算|計劃|计划|預計|预计|預算|预算|總預算|总预算)/iu.test(q));
   }
-  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause,sourceBoundF4ContextClauseProof,sourceBoundF4MixedProjection};
+  /** Source-level safety boundary for completing an unknown persisted quantity.
+   * Reuse the existing speech/control vetoes; never interpret a provider's
+   * SET_QUANTITY as authority to turn a read or conditional into a write.
+   * Preserve a genuine disjoint merchant read only when its own quoted facet
+   * and the quantity's exact source token have independent coverage. */
+  function sourceBoundInitialQuantityCompletionScope(question:string,proposed:unknown,
+    tokenText:string,targetRef:string,subjectName:string):boolean {
+    const source=norm(question),token=norm(tokenText);
+    if(!source||!token||source.length>1600||control.test(source))return false;
+    if(!read.test(source)&&!sourceBoundInformationSeeking(source))return true;
+    const f=proposed as Frame|null;
+    if(!f?.demands?.length||!f.requested_facts.length||f.ambiguity.is_ambiguous||f.explicit_negations.length)return false;
+    const tokenAt=source.indexOf(token);
+    if(tokenAt<0||source.indexOf(token,tokenAt+1)>=0)return false;
+    const spans:{start:number;end:number}[]=[];
+    let mutations=0,merchantReads=0;
+    for(const d of f.demands){
+      const q=typeof d.source_quote==="string"?norm(d.source_quote):"",start=source.indexOf(q),end=start+q.length;
+      if(!q||start<0||source.indexOf(q,start+1)>=0||d.ambiguity.is_ambiguous||d.explicit_negations.length)return false;
+      spans.push({start,end});
+      const reads=read.test(q)||sourceBoundInformationSeeking(q);
+      const ownsToken=tokenAt>=start&&tokenAt+token.length<=end;
+      if(reads){
+        if(ownsToken||!d.requested_facts.length||!d.requested_facts.every(key=>f.requested_facts.includes(key)))return false;
+        merchantReads++;continue;
+      }
+      if(ownsToken){
+        if(!["general","unknown"].includes(d.source_type)||d.requested_facts.length||
+          !d.subject_refs.length||d.subject_refs.some(ref=>ref!==targetRef&&fold(ref)!==fold(subjectName)))return false;
+        mutations++;
+      }
+    }
+    let at=0;
+    for(const span of spans.sort((p,q)=>p.start-q.start)){
+      if(span.start<at||separators(source.slice(at,span.start)))return false;
+      at=span.end;
+    }
+    return !separators(source.slice(at))&&mutations===1&&merchantReads>0;
+  }
+  return {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause,sourceBoundF4ContextClauseProof,sourceBoundF4MixedProjection,sourceBoundInitialQuantityCompletionScope};
 })();
-export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause,sourceBoundF4ContextClauseProof,sourceBoundF4MixedProjection}=p2RequirementScope;
+export const {sourceBoundCustomerRequirementScope,sourceBoundRequirementBackgroundClause,sourceBoundPureRequirementEnvelope,sourceBoundPureRelativeEnvelope,sourceBoundPureContextDeclaration,sourceBoundInformationSeeking,sourceBoundDeclarationIntroducer,sourceBoundPoliteLead,sourceBoundLiteralCustomerContextClause,sourceBoundF4ContextClauseProof,sourceBoundF4MixedProjection,sourceBoundInitialQuantityCompletionScope}=p2RequirementScope;
 
 /** A quote may omit only the existing polite lead and punctuation. This is
  * shared by relative-delta admission, unit inheritance and committed reply;
