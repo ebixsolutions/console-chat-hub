@@ -245,3 +245,49 @@ test('P1 evidence ambiguous predicate retains source rejection and asks for a tr
  assert(!repairAcknowledged(f));
  const after=await f.run();assert.equal(after.status,200);assert.equal(f.commits.length,1);
 });
+
+// Public engineering recurrence of the pre-seal recap/receipt defect. The
+// original public ADD fixture owns the prior fact; no formal set is read.
+for(const [label,question,intent,lang] of [
+ ['explicit summary','Please summarize my latest requirements without looking up products.','requirements_recap','en'],
+ ['ordinary portfolio inquiry','What are my current requirements?','other','en'],
+ ['written Chinese portfolio inquiry','請總結我目前的需求。','other','zh-TW'],
+ ['Cantonese portfolio inquiry','可唔可以講返我而家嘅要求？','other','yue-HK'],
+])test('P1 evidence source-bound fenced portfolio recap '+label,async()=>{
+ const seed=repairRow('Many thanks. Please add 5 packs of wristbands.',[['wristbands',5,'packs']],['Many thanks','Please add 5 packs of wristbands']);
+ const first=p1Fixture(seed);const sr=await first.run();assert.equal(sr.status,200);assert.equal(first.commits.length,1);
+ const before=structuredClone(first.tables);
+ const frame=repairWire.reading(question,{operation:'ASK_FACT',intent,language:lang,entities:[],demands:[repairWire.demand(question,{type:'general',subjects:[]})]});
+ const f=repairFixture(question,frame,{source:uuid(++p1Source),previous:first.tables,history:first.tables.messages});
+ const r=await f.run();assert.equal(r.status,200,JSON.stringify({status:r.status,error:r.body?.error}));assert.equal(f.commits.length,1);
+ assert.equal(f.commits[0].metadata.response_route,'canonical_memory_recall');assert.equal(f.commits[0].metadata.recall_fact_type,'summary');assert.equal(f.commits[0].metadata.recap_read_only,true);
+ assert.match(f.commits[0].content,/wristbands/iu);assert.match(f.commits[0].content,/5/u);
+ assert.deepEqual(f.tables.conversation_commerce_state,before.conversation_commerce_state);assert.deepEqual(f.tables.conversation_memory_state,before.conversation_memory_state);
+ assert.equal(f.requests.filter(r=>r.url.includes('/rag/context-search')||/\/rpc\/(upsert_conversation_commerce_state_v1|c3_commit_conversation_memory_tx|c3_finalize_memory_reply_tx)$/.test(new URL(r.url).pathname)).length,0);
+ const again=await f.run();assert.equal(again.status,200);assert.equal(f.commits.length,1);
+});
+test('P1 evidence fenced portfolio recap rejects missing original source before reply commit',async()=>{
+ const seed=repairRow('Many thanks. Please add 5 packs of wristbands.',[['wristbands',5,'packs']],['Many thanks','Please add 5 packs of wristbands']);
+ const first=p1Fixture(seed);assert.equal((await first.run()).status,200);
+ const q='Please summarize my latest requirements without looking up products.';
+ const frame=repairWire.reading(q,{operation:'ASK_FACT',intent:'requirements_recap',entities:[],demands:[repairWire.demand(q,{type:'general'})]});
+ const previous=structuredClone(first.tables),history=first.tables.messages.filter(m=>m.role!=='visitor');
+ const f=repairFixture(q,frame,{source:uuid(++p1Source),previous,history});
+ const r=await f.run();assert.equal(r.status,409,JSON.stringify(r));assert.equal(r.body.error,'canonical_recap_source_unverified');assert.equal(f.commits.length,0);
+ assert.deepEqual(f.tables.conversation_commerce_state,previous.conversation_commerce_state);assert.deepEqual(f.tables.conversation_memory_state,previous.conversation_memory_state);
+ assert.equal(f.requests.filter(r=>r.url.includes('/rag/context-search')).length,0);
+});
+
+test('P1 evidence fenced recap sources obey scoped five-missing-ID limit',async()=>{
+ const seed=repairRow('Many thanks. Please add 5 packs of wristbands.',[['wristbands',5,'packs']],['Many thanks','Please add 5 packs of wristbands']);
+ const first=p1Fixture(seed);assert.equal((await first.run()).status,200);
+ const c=first.tables.conversation_commerce_state[0],m=first.tables.conversation_memory_state[0].memory;
+ const mod=first.load(path.join(root,'supabase/functions/_shared/conversation-recall.ts'));
+ const q='What are my current requirements?',sourceRow=first.tables.messages.find(x=>x.role==='visitor');
+ const input={company_id:c.company_id,conversation_id:c.conversation_id,source_message_id:uuid(++p1Source),question:q,memory:m,commerce:c,enabled:true,recent_rows:[sourceRow],fetch_missing:async()=>{throw Error('no missing read expected')}};
+ const present=await mod.loadScopedRecallVisitorSources(input);assert.equal(present.status,'verified');assert.equal(present.targeted_count,0);assert(present.rows.some(r=>r.id===sourceRow.id));
+ const missing=await mod.loadScopedRecallVisitorSources({...input,recent_rows:[],fetch_missing:async ids=>({rows:[]})});assert.equal(missing.status,'missing');assert.equal(missing.targeted_count,1);
+ const foreign=await mod.loadScopedRecallVisitorSources({...input,recent_rows:[],fetch_missing:async ids=>({rows:[{...sourceRow,conversation_id:uuid(777)}]})});assert.equal(foreign.status,'failed');
+ const overflow=structuredClone(m);const extra=Array.from({length:6},(_,i)=>uuid(998400+i));overflow.handoff_relevant_state.source_owned_add_context_fence.ids=extra;overflow.current_customer_facts=extra.map((id,i)=>({key:'public_'+i,value:i,authority:'customer',source_message_id:id}));
+ const capped=await mod.loadScopedRecallVisitorSources({...input,memory:overflow,recent_rows:[]});assert.equal(capped.status,'over_cap');assert.equal(capped.targeted_count,6);
+});

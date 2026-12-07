@@ -17,6 +17,7 @@ import {
   isSourceBoundPartitionReadRequest,
   type ConversationRecallInput,
   hasProvenCurrentRequirementsRecap,
+  retainedRecapTargets,
   hasAttestedUnlabelledCustomerRecall,
   renderCanonicalCustomerFactRecap,
   hasCustomerObservationRecap, CUSTOMER_OBSERVATION_RECAP_CONTRACT,
@@ -195,7 +196,7 @@ import {
   sourceBoundDimensionComparison,
   runCommerceStateRuntime,
 } from "../_shared/commerce-state-runtime.ts";
-import { isF4AddBackgroundFrame } from "../_shared/commerce-state-authority.ts";
+import { isF4AddBackgroundFrame, isCurrentRequirementsRecap } from "../_shared/commerce-state-authority.ts";
 import { prepareSemanticRequest, type PreparedSemanticRequest } from "../_shared/prepare-semantic-request.ts";
 import type { CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
 import {
@@ -5129,7 +5130,14 @@ async function orchestrationGenerateReply(
   // corrected lookup subject must not create an unresolved commerce correction.
   // Mixed facts/constraints, quantity, lifecycle and option-research turns still
   // use the unchanged state writer. Memory and B2 remain on their original path.
-  const _pureFactualSubjectRead = Boolean(!_c3TypedCustomerRecall && _kbSemanticFrame &&
+  // Whole-turn customer recap is an admission to the existing scoped read,
+  // not merchant evidence or mutation authority. Do not let the provisional
+  // knowledge-ownership projection prevent the canonical recap resolver.
+  const _sourceRecapCandidate = !_explicitHandoffRequested && !_mixedRequest &&
+    !_criticalE2ThreatSignal && classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" &&
+    isCurrentRequirementsRecap(_h1LastMsg, _semanticPrepared?.commerce
+      ? retainedRecapTargets(_semanticPrepared.commerce) : []);
+  const _pureFactualSubjectRead = Boolean(!_sourceRecapCandidate && !_c3TypedCustomerRecall && _kbSemanticFrame &&
     _kbSemanticFrame.operation === "ASK_FACT" && _kbSemanticFrame.confidence >= 0.62 &&
     !_kbSemanticFrame.ambiguity.is_ambiguous && !_kbSemanticFrame.additive &&
     (_kbSemanticFrame.requested_facts.length > 0 ||
@@ -5707,6 +5715,16 @@ async function orchestrationGenerateReply(
     trusted_visitor_source_status: _c3RecallSources.status,
   };
   const _c3Recall = prepareConversationRecall(_c3RecallInput,_visitorLang);
+  // A read-only recap deliberately kept the previous Memory receipt. If
+  // its actual original-source proof fails, do not commit an unrelated
+  // generated answer and then fail current-source Memory reconciliation.
+  // Keep the existing F4 fence and fail before any reply persistence.
+  if (_sourceRecapCandidate && _a3Commerce?.reason === "read_only_current_requirements_recap" &&
+    !_c3Recall.decision.handled && _c3Recall.decision.detail === "F4_EXCLUDED_SOURCE_NOT_COMMITTED") {
+    await cleanupThinking(supabaseAdmin, conversation_id, source_message_id);
+    return new Response(JSON.stringify({success:false,error:"canonical_recap_source_unverified",retryable:false}),
+      {status:409,headers:{...corsHeaders,"Content-Type":"application/json"}});
+  }
   // A report about a quotation and a subsequent status comparison are not a
   // request for a current merchant price or a private live transaction read.
   // This exact source-bound customer projection precedes generic product and
@@ -5886,7 +5904,17 @@ async function orchestrationGenerateReply(
       (["reading_field_quantity_evidence","verified_history_quantity_absence"].includes(e.source_kind) ||
         e.source_kind==="verified_current_record_quantity_unknown" && e.value===null &&
         _c3Recall.decision.handled && _c3Recall.decision.fact_type==="reading_record_quantity_unknown")));
-  const _c3CustomerRecallRoute = _c3ReadingFieldRecall || _c3VerifiedPartitionRecall ||
+  // The scoped resolver, including F4 original-source admission, has now
+  // proved the recap. This is independent of the model's provisional route.
+  const _c3VerifiedRecapRoute = Boolean(_sourceRecapCandidate &&
+    _a3Commerce?.reason === "read_only_current_requirements_recap" &&
+    _a3Commerce.persist_result === "read_only" && _c3Recall.decision.handled &&
+    _c3Recall.decision.fact_type === "summary" && !_currentFactualRequest?.transaction_required &&
+    _c3Recall.decision.provenance.company_id === _criticalE2ExpectedTenantId &&
+    _c3Recall.decision.provenance.conversation_id === conversation_id &&
+    _c3Recall.decision.provenance.source_message_id === _h1SourceMessageId &&
+    (_c3TrustedPersistedMemoryReadback || _c3EmptyStateVerified));
+  const _c3CustomerRecallRoute = _c3VerifiedRecapRoute || _c3ReadingFieldRecall || _c3VerifiedPartitionRecall ||
     _c3SourceAttestedCustomerRecall || _c3CurrentEffectiveRecall || _c3R1Verified || Boolean(
     _c3SemanticCustomerRecall && !_mixedRequest && !_explicitHandoffRequested &&
     !_c3Recall.decision.handled && _c3Recall.decision.reason === "AMBIGUOUS" &&
@@ -5932,7 +5960,7 @@ async function orchestrationGenerateReply(
   });
   const _c3ServicePlan: ServiceDialoguePlan = planConversationService(
     applyServiceRuntimeDerivation({
-      question: _productFactualRequest,
+      question: _c3VerifiedRecapRoute ? _h1LastMsg : _productFactualRequest,
       request_decision: _c3AttestedRequestDecision,
       factual_request: _c3CustomerRecallRoute ? undefined : (_currentFactualRequest ?? undefined),
       semantic_frame: _c3CustomerRecallRoute ? _a3SemanticFrame : _kbSemanticFrame,

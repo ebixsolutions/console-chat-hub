@@ -1734,6 +1734,11 @@ export async function loadScopedRecallVisitorSources(input: {
   if (!scope.enabled && !area) return { status: "not_requested", rows: recent, targeted_count: 0 };
 
   const originalFacts = parseQuery(scope.question, [], [], false, scope).facts;
+  // A portfolio read must attest the same source-owned facts that the F4
+  // summary fence checks. A summary slot is not a scalar quantity slot, so
+  // the ordinary interested-field filter alone cannot collect those sources.
+  const summaryRead = originalFacts.includes("summary") || isCurrentRequirementsRecap(
+    scope.question, scope.commerce ? retainedRecapTargets(scope.commerce.state) : []);
   const names = new Set([...(scope.requested_facts ?? []).map(keyNorm),
     ...originalFacts.map(keyNorm)]);
   const interested = (key: string) => !names.size ||
@@ -1748,6 +1753,8 @@ export async function loadScopedRecallVisitorSources(input: {
     for(const row of [...area.current,...area.superseded])add(row.prior_literal_source_id);
   }
   for (const fact of scope.memory?.current_customer_facts ?? []) {
+    if (summaryRead && f4MemorySourceDisposition(scope.memory, fact.source_message_id ?? null) === "fenced")
+      add(fact.source_message_id);
     if (fact.authority === "customer" &&
         (interested(fact.key)||quoteStatusRead&&fact.key==="customer_reported_quote_request"&&quotationReportText(fact.value)))
       add(fact.source_message_id);
@@ -1756,7 +1763,11 @@ export async function loadScopedRecallVisitorSources(input: {
   const readingCount=typedRecordRead || scope.quantity_reading?.frame.requested_facts.length===1&&scope.quantity_reading.frame.requested_facts[0]==="quantity";
   const quantitySources=(p:CommerceEntity["quantity_evidence"]):void=>{if(!p)return;add(p.source_message_id);if(p.base)quantitySources(p.base.evidence);};
   for (const entity of scope.commerce?.state.entities ?? []) {
-    if(readingCount)quantitySources(entity.quantity_evidence);
+    if(readingCount || summaryRead && isCurrentEntity(entity) &&
+      (scope.memory?.current_customer_facts ?? []).some(fact=>fact.entity_id===entity.entity_id &&
+        fact.authority==="canonical_commerce" && fact.key==="entity:"+entity.entity_id+":quantity" &&
+        f4MemorySourceDisposition(scope.memory, fact.source_message_id ?? null)==="fenced"))
+      quantitySources(entity.quantity_evidence);
     if (isCurrentEntity(entity) && (typedRecordRead || originalFacts.some(f =>
       ["quantity", "room_size", "horsepower", "brand_constraint",
        "constraints", "preferences"].includes(f)))) {
