@@ -5619,6 +5619,20 @@ export async function persistCommerceTurn(
       };
     }
     if(reduction.f4_plan_receipt&&!readingMutation)return {previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};
+    // A previously source-proven quantity must not be overwritten by a
+    // legacy fallback lacking its replacement proof (or silently lose its
+    // evidence). Run this before every CAS attempt, including a reloaded state.
+    const lostQuantityProof=previous.entities.some(old=>{
+      if(!old.quantity_evidence)return false;
+      const entity=next.entities.find(e=>e.entity_id===old.entity_id);
+      if(!entity)return true;
+      if(entity.quantity===old.quantity&&entity.attributes.unit===old.attributes.unit&&
+        canonicalF4State(entity.quantity_evidence)===canonicalF4State(old.quantity_evidence))return false;
+      return !readingMutation||!entity.quantity_evidence||
+        entity.quantity_evidence.source_message_id!==input.source_message_id||
+        entity.quantity_evidence.state_revision!==expected+1;
+    });
+    if(lostQuantityProof)return{previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};
     const newProofs=next.entities.filter(e=>e.quantity_evidence?.source_message_id===input.source_message_id);
     if(newProofs.length){
       const rows=(input.history??[]).filter(r=>r.id&&r.role==="visitor").map(r=>({id:r.id!,content:r.content}));
