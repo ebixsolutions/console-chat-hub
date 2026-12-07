@@ -3034,13 +3034,39 @@ function sourceBoundAffirmativeAggregateGoal(
   return claims.length === 1 ? quantity : null;
 }
 
+function quantityMutationUnitKind(value:string):string {
+    const normalized = clean(value).toLowerCase();
+    for (const [kind, pattern] of [
+      ["generic", /^(?:部|台|件|個|个|units?|items?|pieces?|pcs?)$/iu],
+      ["seat", /^(?:位|席|seats?|people|persons?)$/iu],
+      ["session", /^(?:堂|課|课|次|sessions?|lessons?)$/iu],
+      ["night", /^(?:晚|nights?)$/iu],
+      ["box", /^(?:盒|箱|box(?:es)?)$/iu],
+      ["pack", /^(?:包|packs?)$/iu],
+      ["set", /^(?:套|sets?)$/iu],
+      ["bottle", /^(?:樽|瓶|bottles?)$/iu],
+      ["pair", /^(?:對|对|雙|双|pairs?)$/iu],
+    ] as const) if (pattern.test(normalized)) return kind;
+    return normalized;
+}
+
+function quantityMutationResidue(residue:string):string {
+  return residue
+      .replace(/^(?:(?:可唔可以|可不可以|可以|能不能|能否|可否|麻煩|麻烦|請|请|幫我|帮我|替我|協助我|协助我)\s*)+/u, "")
+      .replace(/^(?:can|could|would|will)\s+you(?:\s+please)?\s+/iu, "")
+      .replace(/(?:好嗎|好吗|得唔得|嗎|吗|呢)[?？.!！。]*$/u, "")
+      .replace(/(?:請|请|麻煩|麻烦|再加|加多|另外加|增加|加|再|更正|數量|数量|改(?:做|成|為|为|返)?|變成|变成|要|只(?:要|係|是)?|合共|總共|总共|一共|先|就好|便可|即可)/gu, "")
+      .replace(/\b(?:please|actually|correction|change|set|make|it|that|the|quantity|count|to|now|only|need|want|add|another|more|in|total|of)\b/giu, "")
+      .replace(/[\s:：,，.。;；!！?？]+/gu, "");
+}
+
 /** A reading may propose a replacement count/unit; only the current Visitor
  * literal bound to one existing customer subject supplies the value. No unit
  * equivalence, translation, industry vocabulary or historical text is used. */
 export function sourceBoundQuantityUnit(
   input: CommerceRuntimeInput,
   previous: ConversationCommerceState,
-): { entity_id: string; name: string; quantity: number; unit: string; source_text: string; source_binding?: "reading_quantity" } | null {
+): { entity_id: string; name: string; quantity: number; unit: string; source_text: string; source_binding?: "reading_quantity"; initial_completion?: true } | null {
   const frame = input.semantic_frame;
   if (!frame || frame.confidence < 0.72 || frame.ambiguity.is_ambiguous ||
       frame.explicit_negations.length ||
@@ -3063,6 +3089,46 @@ export function sourceBoundQuantityUnit(
   // subject, but never a missing or guessed numeric value or unit. Retain the
   // whole-source speech/control boundary and the actual writer's CAS checks.
   const demand=frame.demands?.[0];
+  // Initial completion is not replacement. The already accepted Reading selects
+  // the target; the persisted single active customer row and exact token/unit
+  // prove the operation. Reuse the original quantity-only residue verifier,
+  // not a new sentence list or a guess from the number of unknown fields.
+  if (target.quantity===null && !target.quantity_evidence &&
+      ["tentative","researching"].includes(target.status) &&
+      frame.operation==="SET_QUANTITY" && frame.intent==="customer_requirement" &&
+      proposed.entity_ref===target.entity_id && !frame.requested_facts.length &&
+      !frame.customer_facts?.length && frame.demands?.length===1 && demand?.source_type==="general" &&
+      !demand.ambiguity.is_ambiguous && !demand.requested_facts.length &&
+      !Object.keys(demand.constraints).length && demand.subject_refs.length===1 &&
+      demand.subject_refs[0]===target.entity_id && frame.referents.length===1 &&
+      frame.referents[0].source==="persistent_state" && frame.referents[0].ref===target.entity_id &&
+      frame.referents[0].confidence>=.72 &&
+      typeof demand.source_quote==="string" &&
+      demand.source_quote.normalize("NFKC").trim()===input.text.normalize("NFKC").trim() &&
+      !detectAdditiveEntityCreationSignal(input.text) &&
+      !hasProtectedTransactionLifecycle(previous.conversion) &&
+      [frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state].every(v=>v==="none"||v==="unknown") &&
+      !Object.keys(proposed.attributes).length && !Object.keys(proposed.constraints).length &&
+      !isReadOnlyCommerceQuestion(input.text,frame) &&
+      previous.entities.filter(e=>!["cancelled","deferred","superseded"].includes(e.status)).length===1 &&
+      literalCommerceNumberTokens(input.text).length===1) {
+    const proof=bindReadingQuantities(input,previous,0);
+    const bound=proof.valid&&proof.bindings.length===1?proof.bindings[0]:null;
+    if (bound?.previous?.entity_id===target.entity_id && bound.token && bound.unit &&
+        bound.quantity===proposed.quantity &&
+        (target.attributes.unit==null||target.attributes.unit===bound.unit) &&
+        sourceBoundInitialQuantityCompletionScope(input.text,frame,bound.token.text,target.entity_id,proposed.name)) {
+      const named=matchesReferenceLabel(input.text,name);
+      const residue=input.text.slice(0,bound.token.start)+input.text.slice(bound.token.end);
+      // A quantity-only answer may use a proved literal generic count unit;
+      // no physical dimension or another subject can be inferred from silence.
+      const implicit=!named && quantityMutationUnitKind(bound.unit)==="generic" &&
+        !quantityMutationResidue(residue);
+      if ((named && sourceBoundPureContextDeclaration(input.text)) || implicit)
+        return {entity_id:target.entity_id,name:proposed.name,quantity:bound.quantity,unit:bound.unit,
+          source_text:bound.token.text,source_binding:"reading_quantity",initial_completion:true};
+    }
+  }
   if(frame.customer_correction && !frame.requested_facts.length && !frame.customer_facts?.length &&
     frame.demands?.length===1 && demand?.source_type==="general" && demand.customer_correction &&
     !demand.requested_facts.length && !Object.keys(demand.constraints).length &&
@@ -3317,21 +3383,7 @@ function hasSourceBoundQuantityMutation(
   const countPattern = new RegExp(`(${COUNT_TOKEN})\\s*(${units})`, "giu");
   const clauses = splitCustomerOperationClauses(input.text);
   const fullTargets = namedTargets(input.text);
-  const unitKind = (value: string): string => {
-    const normalized = clean(value).toLowerCase();
-    for (const [kind, pattern] of [
-      ["generic", /^(?:部|台|件|個|个|units?|items?|pieces?|pcs?)$/iu],
-      ["seat", /^(?:位|席|seats?|people|persons?)$/iu],
-      ["session", /^(?:堂|課|课|次|sessions?|lessons?)$/iu],
-      ["night", /^(?:晚|nights?)$/iu],
-      ["box", /^(?:盒|箱|box(?:es)?)$/iu],
-      ["pack", /^(?:包|packs?)$/iu],
-      ["set", /^(?:套|sets?)$/iu],
-      ["bottle", /^(?:樽|瓶|bottles?)$/iu],
-      ["pair", /^(?:對|对|雙|双|pairs?)$/iu],
-    ] as const) if (pattern.test(normalized)) return kind;
-    return normalized;
-  };
+
   for (const clause of clauses) {
     if (isReadOnlyCommerceQuestion(clause) ||
       /(?:數量|数量|quantity|count).{0,12}(?:不變|不变|唔變|unchanged|same)|(?:keep|leave).{0,50}(?:unchanged|the same)/iu.test(clause)) continue;
@@ -3360,20 +3412,14 @@ function hasSourceBoundQuantityMutation(
       /^(?:即|所以|that is\b|in total\b|total(?:\s+of)?\b|合共|總共|总共|一共|總數|总数|共計|共计)/iu.test(normalized) &&
       !tail) return true;
     if (ids.length > 0 || !target || active.length !== 1 || !topicalContinuation) continue;
-    const observedUnit = unitKind(literal[2]);
+    const observedUnit = quantityMutationUnitKind(literal[2]);
     if (observedUnit !== "generic" &&
-      (typeof unit !== "string" || observedUnit !== unitKind(unit))) continue;
+      (typeof unit !== "string" || observedUnit !== quantityMutationUnitKind(unit))) continue;
     if (frame && (!acceptedFrame || semanticTargets.length !== 1 ||
       !(frame.customer_correction || frame.additive || ["SET_QUANTITY", "UPDATE_ITEM"].includes(frame.operation)))) continue;
     // Removing the one count may leave only operation grammar and pronouns.
     // "now only 6 tabs" and "change browser tabs to 6" cannot satisfy this.
-    const residue = (normalized.slice(0, literal.index) + tail)
-      .replace(/^(?:(?:可唔可以|可不可以|可以|能不能|能否|可否|麻煩|麻烦|請|请|幫我|帮我|替我|協助我|协助我)\s*)+/u, "")
-      .replace(/^(?:can|could|would|will)\s+you(?:\s+please)?\s+/iu, "")
-      .replace(/(?:好嗎|好吗|得唔得|嗎|吗|呢)[?？.!！。]*$/u, "")
-      .replace(/(?:請|请|麻煩|麻烦|再加|加多|另外加|增加|加|再|更正|數量|数量|改(?:做|成|為|为|返)?|變成|变成|要|只(?:要|係|是)?|合共|總共|总共|一共|先|就好|便可|即可)/gu, "")
-      .replace(/\b(?:please|actually|correction|change|set|make|it|that|the|quantity|count|to|now|only|need|want|add|another|more|in|total|of)\b/giu, "")
-      .replace(/[\s:：,，.。;；!！?？]+/gu, "");
+    const residue = quantityMutationResidue(normalized.slice(0, literal.index) + tail);
     if (!residue) return true;
   }
   // A per-scope allocation is admitted by the typed contextual reducer.
@@ -5422,12 +5468,13 @@ function rpcResult(data: unknown): { result: string; applied_revision: number | 
   return { result, applied_revision: typeof applied === "number" ? applied : null };
 }
 
-async function verifiedQuantitySources(db:CommerceStateDbClient,input:Pick<CommerceRuntimeInput,"company_id"|"conversation_id">,state:ConversationCommerceState,requiredSourceId?:string):Promise<Array<{id:string;content:string}>|null>{
+async function verifiedQuantitySources(db:CommerceStateDbClient,input:Pick<CommerceRuntimeInput,"company_id"|"conversation_id">,state:ConversationCommerceState,requiredSourceId?:string,requiredPriorSourceId?:string):Promise<Array<{id:string;content:string}>|null>{
   try{
     const ticket=await db.from("conversations").select("id,company_id").eq("id",input.conversation_id).maybeSingle();
     if(ticket.error||!isRecord(ticket.data)||ticket.data.id!==input.conversation_id||ticket.data.company_id!==input.company_id)return null;
     const ids=new Set<string>();
     if(requiredSourceId)ids.add(requiredSourceId);
+    if(requiredPriorSourceId)ids.add(requiredPriorSourceId);
     const collect=(p:CommerceQuantityEvidence|null|undefined,depth=0):void=>{if(!p||depth>16)return;ids.add(p.source_message_id);if(p.base)collect(p.base.evidence,depth+1);};
     state.entities.forEach(e=>collect(e.quantity_evidence));
     if(!ids.size||ids.size>128)return null;
@@ -5460,7 +5507,9 @@ export async function persistCommerceTurn(
   const prewritePlan=f4BackgroundAddition(input,previous,expected);
   // Scope is a conservative source-read fence, never positive write authority.
   // A selected plan is re-derived from the actual same-ticket Visitor below.
-  const readingMutation=!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
+  const initialCompletion=sourceBoundQuantityUnit(input,previous);
+  const initialSubject=initialCompletion?.initial_completion?previous.entities.find(e=>e.entity_id===initialCompletion.entity_id):null;
+  const readingMutation=!!initialSubject||!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
     readingLifecycleTarget(input,previous)?.kind==="one";
   if(readingMutation){
     try {
@@ -5472,6 +5521,7 @@ export async function persistCommerceTurn(
         row.is_recalled!==false||!["visitor","customer","user"].includes(String(row.role))||typeof row.content!=="string"||
         (row.content!==input.text && customerBusinessText(requirementMutationText(clean(row.content)))!==input.text))throw Error("source");
       const ids=new Set<string>([input.source_message_id]);
+      if(initialSubject)ids.add(initialSubject.provenance.source_message_id!);
       const collect=(p:CommerceQuantityEvidence|null|undefined):void=>{if(!p)return;ids.add(p.source_message_id);if(p.base)collect(p.base.evidence);};
       previous.entities.forEach(e=>collect(e.quantity_evidence));
       const readRows=await Promise.all([...ids].map(id=>db.from("messages").select("id,conversation_id,role,content,is_recalled").eq("id",id).maybeSingle()));
@@ -5480,6 +5530,11 @@ export async function persistCommerceTurn(
         new Set(originals.data.map(r=>r.id)).size!==ids.size||originals.data.some(r=>
           r.conversation_id!==input.conversation_id||r.is_recalled!==false||
           !["visitor","customer","user"].includes(String(r.role))||typeof r.content!=="string"))throw Error("lineage");
+      if(initialSubject){
+        const prior=originals.data.find(r=>r.id===initialSubject.provenance.source_message_id);
+        if(!prior||prior.role!=="visitor"||typeof prior.content!=="string"||prior.id===input.source_message_id||
+          !sourceOwnedSubjectLabels(initialSubject).some(label=>matchesReferenceLabel(prior.content as string,label)))throw Error("initial subject lineage");
+      }
       input={...input,text:row.content,history:originals.data.map((r:Record<string,unknown>)=>({id:String(r.id),role:String(r.role),content:String(r.content)}))};
     }catch{return{previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};}
   }
@@ -7025,12 +7080,16 @@ export async function runCommerceStateRuntime(
     const entity = readback?.state.entities.find(value => value.entity_id === quantityUnit.entity_id);
     let sourceBindingVerified=true;
     if(quantityUnit.source_binding==="reading_quantity"){
-      const rows=readback?await verifiedQuantitySources(db,input,readback.state,input.source_message_id):null;
+      const priorSubject=quantityUnit.initial_completion?persisted.previous_state.entities.find(e=>e.entity_id===quantityUnit.entity_id):null;
+      const priorSourceId=priorSubject?.provenance.source_message_id??undefined;
+      const rows=readback?await verifiedQuantitySources(db,input,readback.state,input.source_message_id,priorSourceId):null;
+      const priorSource=rows?.find(row=>row.id===priorSourceId);
+      const priorVerified=!quantityUnit.initial_completion||!!(priorSubject&&priorSource&&priorSource.id!==input.source_message_id&&sourceOwnedSubjectLabels(priorSubject).some(label=>matchesReferenceLabel(priorSource.content,label)));
       const source=rows?.find(row=>row.id===input.source_message_id);
       const checked=source&&source.content===recapOriginalText
         ?bindReadingQuantities({...runtimeInput,text:source.content,history:rows!.map(row=>({...row,role:"visitor"}))},persisted.previous_state,persisted.previous_revision):null;
       const b=checked?.valid&&checked.bindings.length===1?checked.bindings[0]:null;
-      sourceBindingVerified=!!(b?.evidence&&entity&&readback&&b.entity_id===entity.entity_id&&
+      sourceBindingVerified=!!(priorVerified&&b?.evidence&&entity&&readback&&b.entity_id===entity.entity_id&&
         JSON.stringify(b.evidence)===JSON.stringify(entity.quantity_evidence)&&
         verifyCommerceQuantityEvidence(entity,{...input,revision:readback.revision},rows!)&&
         JSON.stringify(readback.state.entities.filter(e=>e.entity_id!==entity.entity_id))===

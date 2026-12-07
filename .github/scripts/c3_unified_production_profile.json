@@ -1738,7 +1738,7 @@
   "authorized_task3c_d4_no_industry_sha256": {
     "supabase/functions/_shared/conversation-long-memory.test.ts": "2bb9024d4c592cb0ec230c21eca5dd8c629b2449a12b0c931e92878edc07795d",
     "supabase/functions/_shared/commerce-state-authority.ts": "e601c3599004e0288e3efb6845e8c4753124e974ef151c9bfefc32314355206b",
-    "supabase/functions/_shared/commerce-state-runtime-base.ts": "a178d4af843021ef4cc547d63f5d1758a34ae12010b00818e4bea415c1a1f16b",
+    "supabase/functions/_shared/commerce-state-runtime-base.ts": "340853c5d24a62256a9e868baad2a00ededa434aa839b7e5fdaa37c8f5038eca",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
     "supabase/functions/_shared/commerce-semantic-adapter.ts": "dbf9d830823d6e4fd5afa7584bc1f7c475526a397775296f8f1c902c30ca78a1",
