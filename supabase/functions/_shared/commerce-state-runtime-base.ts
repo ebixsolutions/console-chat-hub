@@ -3040,7 +3040,7 @@ function sourceBoundAffirmativeAggregateGoal(
 export function sourceBoundQuantityUnit(
   input: CommerceRuntimeInput,
   previous: ConversationCommerceState,
-): { entity_id: string; name: string; quantity: number; unit: string; source_text: string } | null {
+): { entity_id: string; name: string; quantity: number; unit: string; source_text: string; source_binding?: "reading_quantity" } | null {
   const frame = input.semantic_frame;
   if (!frame || frame.confidence < 0.72 || frame.ambiguity.is_ambiguous ||
       frame.explicit_negations.length ||
@@ -3051,16 +3051,40 @@ export function sourceBoundQuantityUnit(
       !input.company_id || !input.conversation_id || !input.source_message_id) return null;
   const proposed = frame.entities[0];
   if (proposed.confidence < 0.72 || proposed.quantity === null ||
-      !Number.isSafeInteger(proposed.quantity) || proposed.quantity < 0 || proposed.quantity > 100000 ||
-      typeof proposed.unit !== "string" || proposed.unit !== proposed.unit.trim() ||
-      !/^[\p{L}\p{M}][\p{L}\p{M}\p{N} '\/-]{0,63}$/u.test(proposed.unit)) return null;
+      !Number.isFinite(proposed.quantity) || proposed.quantity < 0 || proposed.quantity > 100000) return null;
   const target = previous.entities.find(entity => entity.entity_id === proposed.entity_ref);
   if (!target || target.provenance.source_type !== "customer" ||
       !target.provenance.source_message_id ||
       ["cancelled", "deferred", "superseded"].includes(target.status)) return null;
   const name = proposed.name.normalize("NFKC").trim().toLowerCase();
-  if (!name || !sourceOwnedSubjectLabels(target).includes(name) ||
-      !matchesReferenceLabel(input.text, name)) return null;
+  if (!name || !sourceOwnedSubjectLabels(target).includes(name)) return null;
+  // For an exact structured absolute correction, use the same subject/token
+  // proof as the writer. An unambiguous persisted reference can supply the
+  // subject, but never a missing or guessed numeric value or unit. Retain the
+  // whole-source speech/control boundary and the actual writer's CAS checks.
+  const demand=frame.demands?.[0];
+  if(frame.customer_correction && !frame.requested_facts.length && !frame.customer_facts?.length &&
+    frame.demands?.length===1 && demand?.source_type==="general" && demand.customer_correction &&
+    !demand.requested_facts.length && !Object.keys(demand.constraints).length &&
+    demand.subject_refs.length===1 && demand.subject_refs[0]===target.entity_id &&
+    frame.referents.length===1 && frame.referents[0].source==="persistent_state" &&
+    frame.referents[0].ref===target.entity_id && frame.referents[0].confidence>=.72 &&
+    !isReadOnlyCommerceQuestion(input.text,frame) && sourceBoundPureContextDeclaration(input.text) &&
+    sourceBoundPoliteQuote(input.text,demand.source_quote) &&
+    [frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state].every(v=>v==="none"||v==="unknown") &&
+    !Object.keys(proposed.attributes).length && !Object.keys(proposed.constraints).length &&
+    matchesReferenceLabel(input.text,name) &&
+    literalCommerceNumberTokens(input.text).length===1){
+    const proof=bindReadingQuantities(input,previous,0);
+    const bound=proof.valid&&proof.bindings.length===1?proof.bindings[0]:null;
+    if(bound?.previous?.entity_id===target.entity_id&&bound.token&&bound.quantity===proposed.quantity&&bound.unit)
+      return {entity_id:target.entity_id,name:proposed.name,quantity:bound.quantity,unit:bound.unit,source_text:bound.token.text,source_binding:"reading_quantity"};
+  }
+  // Legacy explicit named replacement proof remains intact. It never gets
+  // authority from a missing reference or an unproved fractional count.
+  if (typeof proposed.unit!=="string" || proposed.unit!==proposed.unit.trim() ||
+      !/^[\p{L}\p{M}][\p{L}\p{M}\p{N} '\/-]{0,63}$/u.test(proposed.unit) ||
+      !Number.isSafeInteger(proposed.quantity) || !matchesReferenceLabel(input.text,name)) return null;
   const owners = previous.entities.filter(entity =>
     !["cancelled", "deferred", "superseded"].includes(entity.status) &&
     sourceOwnedSubjectLabels(entity).includes(name));
@@ -6996,7 +7020,20 @@ export async function runCommerceStateRuntime(
     let readback: LoadedCommerceState | null = null;
     try { readback = await loadCommerceState(db, input.conversation_id, input.company_id); } catch { /* fail closed */ }
     const entity = readback?.state.entities.find(value => value.entity_id === quantityUnit.entity_id);
-    const verified = persisted.revision === persisted.previous_revision + 1 &&
+    let sourceBindingVerified=true;
+    if(quantityUnit.source_binding==="reading_quantity"){
+      const rows=readback?await verifiedQuantitySources(db,input,readback.state,input.source_message_id):null;
+      const source=rows?.find(row=>row.id===input.source_message_id);
+      const checked=source&&source.content===recapOriginalText
+        ?bindReadingQuantities({...runtimeInput,text:source.content,history:rows!.map(row=>({...row,role:"visitor"}))},persisted.previous_state,persisted.previous_revision):null;
+      const b=checked?.valid&&checked.bindings.length===1?checked.bindings[0]:null;
+      sourceBindingVerified=!!(b?.evidence&&entity&&readback&&b.entity_id===entity.entity_id&&
+        JSON.stringify(b.evidence)===JSON.stringify(entity.quantity_evidence)&&
+        verifyCommerceQuantityEvidence(entity,{...input,revision:readback.revision},rows!)&&
+        JSON.stringify(readback.state.entities.filter(e=>e.entity_id!==entity.entity_id))===
+        JSON.stringify(persisted.previous_state.entities.filter(e=>e.entity_id!==entity.entity_id)));
+    }
+    const verified = sourceBindingVerified && persisted.revision === persisted.previous_revision + 1 &&
       readback?.revision === persisted.revision &&
       JSON.stringify(readback.state) === JSON.stringify(persisted.state) &&
       entity?.provenance.source_type === "customer" && entity.provenance.source_message_id === input.source_message_id &&
@@ -7006,11 +7043,13 @@ export async function runCommerceStateRuntime(
         JSON.stringify(b2JourneyTransactionBoundary(readback.state));
     if (!verified || !readback || !entity) return { authority: "CONVERSATION_STATE", reply: null, revision: persisted.revision,
       persist_result: "quantity_unit_readback_unverified", reason: "quantity_unit_commit_unverified", route: "commerce_state_answer" };
+    const unitText=String(entity.attributes.unit);
+    const value=String(entity.quantity)+(unitText.normalize("NFKC").toLowerCase()===quantityUnit.name.normalize("NFKC").toLowerCase()?"":" "+unitText);
     const reply = language === "en"
-      ? `Updated ${quantityUnit.name} to ${entity.quantity} ${entity.attributes.unit}.`
+      ? `Updated ${quantityUnit.name} to ${value}.`
       : language === "zh-CN"
-      ? `已将${quantityUnit.name}数量更新为 ${entity.quantity} ${entity.attributes.unit}。`
-      : `已將${quantityUnit.name}數量更新為 ${entity.quantity} ${entity.attributes.unit}。`;
+      ? `已将${quantityUnit.name}数量更新为 ${value}。`
+      : `已將${quantityUnit.name}數量更新為 ${value}。`;
     return { authority: "CONVERSATION_STATE", reply, revision: readback.revision,
       persist_result: "success", reason: "source_bound_quantity_unit_committed",
       state_path: `entities.${readback.state.entities.indexOf(entity)}.quantity`, route: "commerce_state_answer" };
