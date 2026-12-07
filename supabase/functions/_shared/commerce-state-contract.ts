@@ -169,6 +169,20 @@ export function literalCommerceNumberTokens(source:string):Array<{value:number;t
   }return out;
 }
 
+// A fractional value has meaning only with an explicit physical-measure unit.
+// This is a unit-dimension contract, not an utterance or product vocabulary.
+// Preserve literal unit spelling; never infer a missing unit or convert it.
+const FRACTIONAL_REQUIREMENT_UNITS = new Set([
+  "mm","cm","m","km","in","inch","inches","ft","foot","feet","yd","yard","yards",
+  "毫米","厘米","公分","米","公里","吋","寸","呎","尺",
+  "g","kg","mg","lb","lbs","pound","pounds","oz","克","公斤","千克","磅","安士",
+  "ml","l","litre","litres","liter","liters","毫升","升","公升",
+  "sq ft","sq m","平方米","平方公尺","平方呎",
+]);
+export function isLiteralCommerceQuantityValue(value:number,unit:string):boolean {
+  return Number.isFinite(value) && Math.abs(value)<=100000 &&
+    (Number.isSafeInteger(value)||FRACTIONAL_REQUIREMENT_UNITS.has(unit.normalize("NFKC").toLowerCase()));
+}
 export function literalCommerceQuantityTokens(source:string,unit:string):CommerceQuantityToken[] {
   if(!unit||unit.trim()!==unit||unit.length>64||!/^\p{L}[\p{L}\p{M}\p{N} '/-]*$/u.test(unit.normalize("NFKC")))return[];
   if(/^(?:USD|HKD|TWD|NTD|CNY|RMB|EUR|GBP|JPY|CAD|AUD|SGD|dollars?|元|蚊)$/iu.test(unit.normalize("NFKC")))return[];
@@ -180,7 +194,7 @@ export function literalCommerceQuantityTokens(source:string,unit:string):Commerc
     const start=m.index!,end=start+m[0].length,before=source.slice(0,start),after=source.slice(end);
     if(/[0-9０-９][,，]$/u.test(before)||/[\p{N}.．零〇一二兩两三四五六七八九十百千萬万點点]$/u.test(before.normalize("NFKC"))||/[+\-−負负正]\s*$/u.test(before.normalize("NFKC"))||/[A-Za-z_]$/u.test(before)||
        /(?:[$€£¥￥]|\b(?:USD|HKD|TWD|CNY))\s*$/iu.test(before.normalize("NFKC"))||/^[/:：]/u.test(after))continue;
-    const value=quantityTokenValue(m[1]);if(value===null||!Number.isSafeInteger(value)||Math.abs(value)>100000)continue;
+    const value=quantityTokenValue(m[1]);if(value===null||!isLiteralCommerceQuantityValue(value,m[3]))continue;
     // Calendar/time syntax cannot become an item counter, including a unit
     // echo supplied by an incorrect Reading. No business noun list is used.
     const dateSpans=[...source.matchAll(/[0-9０-９]{1,4}\s*(?:[-/]\s*[0-9０-９]{1,2}\s*[-/]\s*[0-9０-９]{1,4}|月\s*[0-9０-９]{1,2}\s*[日號号]|[:：]\s*[0-9０-９]{2})/gu)];
@@ -232,7 +246,8 @@ export function verifyCommerceQuantityEvidence(entity:CommerceEntity,scope:{comp
   if(!proof||depth>16||typeof proof.unit!=="string"||!proof.token||!Number.isSafeInteger(proof.token.start)||!Number.isSafeInteger(proof.token.end)||proof.token.start<0||proof.token.end<=proof.token.start||proof.version!==1||proof.company_id!==scope.company_id||proof.conversation_id!==scope.conversation_id||
      proof.entity_id!==entity.entity_id||proof.value!==entity.quantity||proof.unit!==entity.attributes.unit||
      !Number.isSafeInteger(proof.state_revision)||proof.state_revision<1||proof.state_revision>scope.revision||
-     !Number.isSafeInteger(proof.value)||proof.value<0||proof.value>100000)return false;
+     !isLiteralCommerceQuantityValue(proof.value,proof.unit)||proof.value<0||
+     (proof.kind==="derived"&&!Number.isSafeInteger(proof.value)))return false;
   const sources=rows.filter(row=>row.id===proof.source_message_id);if(sources.length!==1)return false;
   const token=proof.token;
   if(proof.unit_source!==undefined&&proof.unit_source!=="attested_base")return false;

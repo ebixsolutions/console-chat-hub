@@ -7,7 +7,7 @@ import type {
   CommerceProvenance,
   ConversationCommerceState,
 } from "./commerce-state-contract.ts";
-import {knownCommerceQuantity,literalCommerceQuantityTokens,verifyCommerceQuantityEvidence,commerceQuantityHasExplicitSign,literalCommerceNumberTokens,literalInheritedUnitDeltaTokens} from "./commerce-state-contract.ts";
+import {knownCommerceQuantity,literalCommerceQuantityTokens,verifyCommerceQuantityEvidence,commerceQuantityHasExplicitSign,literalCommerceNumberTokens,literalInheritedUnitDeltaTokens,isLiteralCommerceQuantityValue} from "./commerce-state-contract.ts";
 import type {
   CommerceStateEvent,
   CommerceTurnEntityHint,
@@ -215,7 +215,7 @@ function bindReadingQuantityProposals(input:ReadingQuantityInput,state:Conversat
     const literalCountUnit=sourceUnitCandidates.length===1?sourceUnitCandidates[0]:null;
     const unit=item.unit??literalCountUnit??(inheritedScope&&d?.source_type==='general'&&sourceBoundPureRelativeEnvelope(input.text)&&
       baseUnit&&literalInheritedUnitDeltaTokens(input.text,baseUnit,quantity).length===1?baseUnit:null);
-    if(!Number.isSafeInteger(quantity)||Math.abs(quantity)>100000||!unit||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
+    if(!unit||!isLiteralCommerceQuantityValue(quantity,unit)||(f.additive&&!Number.isSafeInteger(quantity))||(!f.additive&&quantity<0))return reject('INVALID_QUANTITY_OR_UNIT');
     const literalTokens=literalCommerceQuantityTokens(input.text,unit);
     let tokens=literalTokens.filter(t=>Math.abs(t.value)===Math.abs(quantity));
     let inheritedUnit=false;

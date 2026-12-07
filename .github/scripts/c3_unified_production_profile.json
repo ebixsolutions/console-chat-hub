@@ -1741,7 +1741,7 @@
     "supabase/functions/_shared/commerce-state-runtime-base.ts": "b8599756ec336c1e641f3d93ac027b6e78b71ca30a4c8ae4bb771dec72318cca",
     "tests/task1-director/source-chain.test.mjs": "89829e14d1f855eb9d5f6f884ae8f48da787e4c25685ff651db5372e49a789d8",
     "supabase/functions/_shared/b2-journey-progress-contract.ts": "9296018c2c7b0f6e290cf833cc0765896f05d9e0abb0d69a5f8817116f453d72",
-    "supabase/functions/_shared/commerce-semantic-adapter.ts": "e9ce35b467c46d135b3992ffe8454e375ac4aefc86fc89c22873a861e99d4329",
+    "supabase/functions/_shared/commerce-semantic-adapter.ts": "d4289007f252e3433ad1d52dcf828f5083d060811e5b074199b2ac8bcc89b131",
     "supabase/functions/_shared/commerce-subject-resolution.ts": "4df2883890cb1ea73dd0b97529b283f1ebefd5ed8b4698e74d6bdf224ff8aa67",
     "supabase/functions/_shared/conversation-recall.ts": "346cd11e6ab0f15dc25416ea8e52f9e143fa5afca4197b2b0c048646acaf8985",
     "supabase/functions/generate-reply/index.ts": "3d3a957a1100730213fb9954ff29237bb27a813ab3ea3f20bd087c688ce9e37e",
@@ -1911,7 +1911,7 @@
   "authorized_task3c_p2_reading_first_sha256": {
     ".github/scripts/c3_unified_production_source_gate.test.mjs": "accba90bdb956f0202f071db5bba6021956bb4e20ef65f27bf43cd19706f5b8b",
     "src/components/console/handoff-summary.ts": "e1ba148d80ab3b908ce13a8ad7acf90fced5de8b978a0695f7252e330fad9107",
-    "supabase/functions/_shared/commerce-state-contract.ts": "2a561e7b677f24cd703adf5f753419d97b7211c16ddbf129801a5d9a1fc67237",
+    "supabase/functions/_shared/commerce-state-contract.ts": "ab7732ca0295410802262081cf821bc3066071f50f0ef446e1b90763a05c6259",
     "supabase/functions/_shared/commerce-state-reducer.ts": "733aebb2221e5ca4c5210aed954df796ad3924fa218ac522d18103b1ac197313",
     "supabase/functions/_shared/customer-journey-orchestration.ts": "e86aca18ea22da9b9419538cf73708753a7ca8499af4b25890e628e47b777c5a",
     "supabase/functions/_shared/transaction-closure-handoff.ts": "416369f1111c8fbc44683d0903b43475370a42465c0ff74f5da20870953d2197",
