@@ -1,6 +1,7 @@
 import type { CommerceSemanticFrame } from "./commerce-semantic-frame.ts";
 import type { CommerceRuntimeOutcome } from "./commerce-state-runtime-base.ts";
 import type { RecallCommerceSnapshot } from "./conversation-recall.ts";
+import { isEvidenceOnlyCustomerFactUpdate } from "./commerce-fact-evidence.ts";
 import { sourceBoundInformationSeeking } from "./commerce-state-authority.ts";
 import { verifyEntityLifecycleTransition } from "./b2-journey-progress-contract.ts";
 import { classifyNaturalCustomerIntent, requiresCurrentMerchantEvidence } from "./natural-customer-response.ts";
@@ -44,6 +45,16 @@ export function isCommittedCustomerOwnedMutation(input: {
       s.company_id !== input.company_id || s.conversation_id !== input.conversation_id ||
       s.source_message_id !== input.source_message_id || s.revision !== o.revision) return false;
 
+  if (o.reason === "reading_customer_facts_committed") {
+    if(!isEvidenceOnlyCustomerFactUpdate(f)||!o.source_owned_add_context_facts?.length||
+      o.source_owned_add_context_facts.length!==f.customer_facts?.length)return false;
+    const facts=s.state.customer_constraints.customer_reported_facts;
+    if(!facts||typeof facts!=="object"||Array.isArray(facts))return false;
+    const rows=facts as Record<string,{value:unknown;provenance?:{source_type?:string;source_message_id?:string}}>;
+    return o.source_owned_add_context_facts.every(fact=>rows[fact.key]?.provenance?.source_type==="customer"&&
+      rows[fact.key].provenance?.source_message_id===input.source_message_id&&
+      canonical(rows[fact.key].value)===canonical(fact.value));
+  }
   if (o.reason === "reading_add_requirements_committed") {
     return f.operation === "ADD_ITEM" && f.intent === "customer_requirement" && !f.additive;
   }

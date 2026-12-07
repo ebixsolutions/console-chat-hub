@@ -8,7 +8,7 @@ import { getSupabaseAdminKey } from "./supabase-admin-key.ts";
 import { requirementMutationText, isF4AddBackgroundFrame } from "./commerce-state-authority.ts";
 import { sourceOwnedOptionWording } from "./current-factual-request.ts";
 import { projectContextualSemanticReferences } from "./contextual-semantic-reference.ts";
-import { bindCustomerFactEvidence, semanticFactEvidencePresence } from "./commerce-fact-evidence.ts";
+import { bindCustomerFactEvidence, semanticFactEvidencePresence, isEvidenceOnlyCustomerFactUpdate } from "./commerce-fact-evidence.ts";
 import {
   COMMERCE_SEMANTIC_FRAME_VERSION,
   COMMERCE_SEMANTIC_SYSTEM_PROMPT,
@@ -609,7 +609,7 @@ export async function interpretCommerceSemantics(
     // A failed binding never disappears into a read-only/legacy recovery path.
     const boundFactEvidence=bindCustomerFactEvidence(input.source_content ?? input.latest,frame);
     if (!boundFactEvidence.valid ||
-        (boundFactEvidence.bindings.size>0&&!isF4AddBackgroundFrame(frame))) return {
+        (boundFactEvidence.bindings.size>0&&!isF4AddBackgroundFrame(frame)&&!isEvidenceOnlyCustomerFactUpdate(frame))) return {
       input_receipt, frame:null, source:"none", failure_code:"LLM_INVALID_OUTPUT",
       failure_stage:"semantic_source_binding", failure_evidence:await captureFailure(),
       contract_rejection:"canonical_fact_evidence",

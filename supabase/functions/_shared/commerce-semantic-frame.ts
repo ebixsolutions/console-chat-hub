@@ -8,7 +8,7 @@ import {
 } from "./bounded-decision-context.ts";
 import {
   COMMERCE_CUSTOMER_FACT_EVIDENCE_SCHEMA,
-  normalizeCustomerFactEvidence,
+  normalizeCustomerFactEvidence, isEvidenceOnlyCustomerFactUpdate,
   type CommerceCustomerFactEvidence, CUSTOMER_FACT_REGISTRY_KEY_GUIDANCE } from "./commerce-fact-evidence.ts";
 export type { CommerceCustomerFactEvidence } from "./commerce-fact-evidence.ts";
 export const COMMERCE_SEMANTIC_FRAME_VERSION = "commerce-semantic-1.0.0" as const;
@@ -1768,7 +1768,7 @@ export function normalizeCommerceSemanticFrame(value: unknown, onReject?: Reject
       return reject("canonical_fact");
     const hasEvidence = Object.hasOwn(raw, "evidence");
     const evidence = hasEvidence ? normalizeCustomerFactEvidence(raw.evidence) : null;
-    if (hasEvidence && (!evidence || value.operation !== "ADD_ITEM")) return reject("canonical_fact_evidence");
+    if (hasEvidence && (!evidence || (value.operation !== "ADD_ITEM" && !isEvidenceOnlyCustomerFactUpdate(value)))) return reject("canonical_fact_evidence");
     try {
       customerFacts.push({
         key: raw.key,

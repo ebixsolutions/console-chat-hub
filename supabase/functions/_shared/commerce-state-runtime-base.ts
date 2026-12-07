@@ -1,6 +1,6 @@
 import { mixedScopedAreaReceipt, sourceAreaFrame, hasPairedSiteProposal,verifiedPairedSiteProposal,readPairedSiteReceipt,pairedSiteReply,PAIRED_SITE_KEY,PAIRED_SITE_PATH,PAIRED_SITE_REASON, hasScopedAreaProposal,verifiedScopedAreaProposal,readScopedAreaReceipt,scopedAreaReply,SCOPED_AREA_KEY,SCOPED_AREA_PATH,SCOPED_AREA_REASON } from "./contextual-customer-update.ts";
 import { retainedRecapTargets } from "./conversation-recall.ts";
-import { bindCustomerFactEvidence, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles, semanticFactEvidencePresence } from "./commerce-fact-evidence.ts";
+import { bindCustomerFactEvidence, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles, semanticFactEvidencePresence, isEvidenceOnlyCustomerFactUpdate, factEvidenceText, customerFactKeyProtected } from "./commerce-fact-evidence.ts";
 /**
  * TASK A3 — Commerce state runtime adapter.
  *
@@ -2022,8 +2022,44 @@ export function sourceBoundRequirementAddition(
 }
 
 
+/** Standalone facts use the same F4 admitted-index, CAS and readback plan as
+ * ADD background. No fake entity, unsupported merchant facet or raw inference. */
+function sourceBoundEvidenceOnlyFactAddition(input:CommerceRuntimeInput):F4ContextAddition|null {
+  const f=input.semantic_frame;
+  if(!f||!isEvidenceOnlyCustomerFactUpdate(f)||sourceBoundInformationSeeking(input.text)||
+     isReadOnlyCommerceQuestion(input.text,f)||isHistoricalOrConditionalCustomerCalculationRequest(input.text))return null;
+  const facts=f.customer_facts??[],bound=bindCustomerFactEvidence(input.text,f);
+  if(!bound.valid||bound.bindings.size!==facts.length||new Set(facts.map(x=>x.key)).size!==facts.length)return null;
+  const source=factEvidenceText(input.text),bindings=[...bound.bindings.values()];
+  if(bindings.some(b=>b.proposal.status!=="current"))return null;
+  for(const [idx,b] of bound.bindings){
+    const fact=facts[idx];
+    if(customerFactKeyProtected(fact.key)||
+      !f4FactSurfaceSpans(source,fact.value).some(s=>s.start===b.value.start&&s.end===b.value.end)||
+      !verifyBoundCustomerFactEvidenceRoles(input.text,fact.key,b,bindings))return null;
+  }
+  // Every source clause and demand is covered; no hidden request or number
+  // may disappear in the projection. Separators alone are not facts.
+  const spans=[...new Map(bindings.map(b=>[b.clause.start+":"+b.clause.end,b.clause])).values()].sort((a,b)=>a.start-b.start);
+  let cursor=0;
+  for(const span of spans){
+    if(span.start<cursor||source.slice(cursor,span.start).replace(/[\s,，;；.!！。]+/gu,""))return null;
+    cursor=span.end;
+  }
+  if(source.slice(cursor).replace(/[\s,，;；.!！。]+/gu,"")||
+    literalCommerceNumberTokens(source).some(n=>!bindings.some(b=>n.start>=b.value.start&&n.end<=b.value.end))||
+    new Set(bindings.map(b=>b.demand_index)).size!==(f.demands??[]).length)return null;
+  return {kind:"handled",events:[],bindings:[],source_ownership_verified:true,
+    backgrounds:spans.map(s=>source.slice(s.start,s.end)),f4_context_proof:{proof_kind:"relational",
+      admitted_fact_indices:facts.map((_,i)=>i),unproven_fact_indices:[],unproven_backgrounds:[]}};
+}
+
 function f4BackgroundAddition(input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number):
   {input:CommerceRuntimeInput;addition:F4ContextAddition;merchant_quotes:string[]}|null {
+  if(isEvidenceOnlyCustomerFactUpdate(input.semantic_frame)){
+    const addition=sourceBoundEvidenceOnlyFactAddition(input);
+    return addition?{input,addition,merchant_quotes:[]}:null;
+  }
   if(!isF4AddBackgroundFrame(input.semantic_frame))return null;
   if(isF4PureAddBackgroundFrame(input.semantic_frame)){
     const addition=sourceBoundRequirementAddition(input,previous,revision);
@@ -5047,7 +5083,7 @@ function mixedDimensionCandidate(previous: ConversationCommerceState,
 function f4ContextCandidateState(previous:ConversationCommerceState,input:CommerceRuntimeInput,
   addition:F4ContextAddition):ConversationCommerceState|null {
   const frame=input.semantic_frame;
-  if(!frame||!isF4PureAddBackgroundFrame(frame)||addition.bindings.length!==frame.entities.length)return null;
+  if(!frame||(!isF4PureAddBackgroundFrame(frame)&&!isEvidenceOnlyCustomerFactUpdate(frame))||addition.bindings.length!==frame.entities.length)return null;
   if(addition.bindings.some(b=>b.previous&&b.previous.attributes.unit!==b.unit)&&
     sourceBoundQuantityUnit(input,previous)===null)return null;
   const allFacts=frame.customer_facts??[],proof=addition.f4_context_proof;
@@ -5143,13 +5179,14 @@ function sourceBoundTurnReduction(previous: ConversationCommerceState, input: Co
   // purchase/hint parser and materialize default or duplicate entities.
   // All proposed dimensions are still independently checked below, and an
   // invalid proposal rejects these context/fact events together as one turn.
-  const f4Scoped=isF4AddBackgroundFrame(frame);
+  const factEvidenceUpdate=frame?.operation==="UPDATE_ITEM"&&semanticFactEvidencePresence(frame)!=="absent";
+  const f4Scoped=isF4AddBackgroundFrame(frame)||factEvidenceUpdate;
   const f4Addition=f4Scoped?f4BackgroundAddition(input,previous,sourceContext?.state_revision??0):null;
   // Unproved residual must not enter an authoritative write. The original
   // downstream clarification/merchant/transaction handling is not suppressed.
   if(f4Scoped&&!f4Addition){
     const pure=sourceBoundPureRequirementEnvelope(input.text,frame,"numeric");
-    return {state:previous,rejected:pure&&!f4ExplicitArithmeticRequest(input.text)};
+    return {state:previous,rejected:factEvidenceUpdate||pure&&!f4ExplicitArithmeticRequest(input.text)};
   }
   const f4Candidate=f4Addition?f4ContextCandidateState(previous,f4Addition.input,f4Addition.addition):null;
   if(f4Scoped&&!f4Candidate)return {state:previous,rejected:true};
@@ -5509,7 +5546,7 @@ export async function persistCommerceTurn(
   // A selected plan is re-derived from the actual same-ticket Visitor below.
   const initialCompletion=sourceBoundQuantityUnit(input,previous);
   const initialSubject=initialCompletion?.initial_completion?previous.entities.find(e=>e.entity_id===initialCompletion.entity_id):null;
-  const readingMutation=!!initialSubject||!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
+  const readingMutation=!!initialSubject||!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||isEvidenceOnlyCustomerFactUpdate(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
     readingLifecycleTarget(input,previous)?.kind==="one";
   if(readingMutation){
     try {
@@ -6307,8 +6344,10 @@ export async function runCommerceStateRuntime(
     !!f5Frame?.customer_facts?.length&&!sourceBoundInformationSeeking(recapOriginalText)&&
     !f5Background.some(d=>/\b(?:you|your|yours)\b|你|您|貴|贵/iu.test(d.source_quote.normalize("NFKC")))&&
     sourceBoundRequirementAddition({...input,text:recapOriginalText},contextualBefore.state,contextualBefore.revision)?.kind!=="handled";
-  if(f5Unresolved||(f5Evidence&&(!isF4AddBackgroundFrame(f5Frame)||!f5Bound!.valid))){
-    const reply=f5Unresolved&&f5Bound?.valid!==false
+  const factEvidenceUpdate=isEvidenceOnlyCustomerFactUpdate(f5Frame);
+  const unresolvedFactEvidence=factEvidenceUpdate&&!sourceBoundEvidenceOnlyFactAddition({...input,text:recapOriginalText});
+  if(f5Unresolved||unresolvedFactEvidence||(f5Evidence&&((!isF4AddBackgroundFrame(f5Frame)&&!factEvidenceUpdate)||!f5Bound!.valid))){
+    const reply=(f5Unresolved||unresolvedFactEvidence)&&f5Bound?.valid!==false
       ?(language==="en"
         ?"I have not recorded this yet because I could not confirm one of the details you mentioned. Could you tell me again what you need and restate that detail?"
         :language==="zh-CN"?"我暂时未记录这次内容，因为你提到的其中一项资料我未能确认。可以再讲清楚你的需要和该项资料吗？"
@@ -6941,8 +6980,8 @@ export async function runCommerceStateRuntime(
   const addition = persisted.result === "success"
     ? f4ReadbackAddition?.addition??sourceBoundRequirementAddition(runtimeInput, persisted.previous_state, persisted.previous_revision) : null;
   if (persisted.result === "success" && addition?.kind === "handled" && reading &&
-      state.entities.some(e => e.provenance.source_type === "customer" &&
-        e.provenance.source_message_id === input.source_message_id)) {
+      (isEvidenceOnlyCustomerFactUpdate(reading)||state.entities.some(e => e.provenance.source_type === "customer" &&
+        e.provenance.source_message_id === input.source_message_id))) {
     const invalid = (): CommerceRuntimeOutcome => ({authority:"CONVERSATION_STATE",reply:null,
       revision:persisted.revision,persist_result:"quantity_unit_readback_unverified",
       reason:"quantity_unit_commit_unverified",route:"commerce_state_answer"});
@@ -6955,7 +6994,7 @@ export async function runCommerceStateRuntime(
     const exactInput={...runtimeInput,text:source.content,history:rows.map(row=>({...row,role:"visitor"}))};
     const f4Exact=f4BackgroundAddition(exactInput,persisted.previous_state,persisted.previous_revision);
     const checked=f4Exact?.addition??sourceBoundRequirementAddition(exactInput,persisted.previous_state,persisted.previous_revision);
-    if (checked?.kind !== "handled" || !checked.bindings.length ||
+    if (checked?.kind !== "handled" || (!checked.bindings.length&&!isEvidenceOnlyCustomerFactUpdate(reading)) ||
         checked.bindings.length !== reading.entities.length) return invalid();
     // Compare JSON values, not object insertion order (Postgres JSONB).
     const canonical = (value:unknown) => JSON.stringify(value,(_key,v) =>
@@ -6967,7 +7006,7 @@ export async function runCommerceStateRuntime(
     if (readback.revision !== persisted.revision || canonical(readback.state) !== canonical(state) ||
         canonical(b2JourneyTransactionBoundary(readback.state)) !==
           canonical(b2JourneyTransactionBoundary(persisted.previous_state))) return invalid();
-    if(isF4AddBackgroundFrame(reading)){
+    if(isF4AddBackgroundFrame(reading)||isEvidenceOnlyCustomerFactUpdate(reading)){
       if(!f4Exact||!hasF4ContextProof(checked)||!persisted.f4_plan_receipt||
          f4PlanReceipt(exactInput,persisted.previous_revision,f4Exact)!==persisted.f4_plan_receipt)return invalid();
       const expectedContext=f4ContextCandidateState(persisted.previous_state,f4Exact.input,checked);
@@ -7004,7 +7043,9 @@ export async function runCommerceStateRuntime(
     if (backgroundValue !== undefined && (!Array.isArray(backgroundValue) ||
         !backgroundValue.every((value:unknown) => typeof value === "string"))) return invalid();
     const admittedBackgrounds = Array.isArray(backgroundValue) ? backgroundValue : [];
-    const reply = (language === "en" ? "I've noted your requirements: " :
+    const reply = isEvidenceOnlyCustomerFactUpdate(reading)?
+      (language==="en"?"I have recorded your details: ":language==="zh-CN"?"已记录你的资料：":"已記錄你嘅資料：")+
+      admittedBackgrounds.join(language==="en"?"; ":"；") : (language === "en" ? "I've noted your requirements: " :
       language === "zh-CN" ? "已记录你的需求：" : "已記錄你的需求：") +
       labels.join(language === "en" ? "; " : "；") + (language === "en" ? "." : "。") +
       (admittedBackgrounds.length ? (language==="en" ? " You also mentioned: " : language==="zh-CN" ? "你还提到：" : "你亦提到：") +
@@ -7025,7 +7066,7 @@ export async function runCommerceStateRuntime(
       route:"commerce_kb_required"};
     return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
       ...(admittedFacts?{source_owned_add_context_facts:admittedFacts}:{}),
-      reason:"reading_add_requirements_committed",state_path:"commerce.authoritative_projection",route:"commerce_state_answer"};
+      reason:isEvidenceOnlyCustomerFactUpdate(reading)?"reading_customer_facts_committed":"reading_add_requirements_committed",state_path:"commerce.authoritative_projection",route:"commerce_state_answer"};
   }
   if (persisted.result === "success" && reading?.operation === "SET_QUANTITY" && reading.additive &&
       reading.entities.length === 1 && !reading.requested_facts.length && reading.demands?.length === 1 &&

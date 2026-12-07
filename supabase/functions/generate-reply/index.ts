@@ -196,6 +196,7 @@ import {
   sourceBoundDimensionComparison,
   runCommerceStateRuntime,
 } from "../_shared/commerce-state-runtime.ts";
+import { isEvidenceOnlyCustomerFactUpdate } from "../_shared/commerce-fact-evidence.ts";
 import { isF4AddBackgroundFrame, isCurrentRequirementsRecap } from "../_shared/commerce-state-authority.ts";
 import { prepareSemanticRequest, type PreparedSemanticRequest } from "../_shared/prepare-semantic-request.ts";
 import type { CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
@@ -5250,7 +5251,7 @@ async function orchestrationGenerateReply(
         .map(demand => ({...demand, question:demand.source_quote, constraints:{}, customer_correction:false}));
     _kbSemanticFrame = applyCustomerRequestDecision(_a3SemanticFrame, _customerRequestDecision);
   }
-  const _f4SourceGuard = isF4AddBackgroundFrame(_a3SemanticFrame);
+  const _f4SourceGuard = isF4AddBackgroundFrame(_a3SemanticFrame)||isEvidenceOnlyCustomerFactUpdate(_a3SemanticFrame);
   const _c3PreMemoryResolution = resolveCanonicalCommerceResolution({
     outcome: _a3Commerce,
     authoritative_address_correction: false,
@@ -6128,7 +6129,7 @@ async function orchestrationGenerateReply(
   // A committed source-owned result is the only admission for these mutations.
   // Do not reconstruct an alternate lexical proof from the original frame.
   const _sourceOwnedReadingOutcome = Boolean(_a3Commerce &&
-    (["reading_add_requirements_committed","reading_relative_quantity_committed"].includes(_a3Commerce.reason) ||
+    (["reading_add_requirements_committed","reading_customer_facts_committed","reading_relative_quantity_committed"].includes(_a3Commerce.reason) ||
       _a3Commerce.reason === "authoritative_scoped_lifecycle_applied" && _c3LifecycleReceipt?.reading));
   const _readingUpdate = Boolean(_c3SourceOwnedMutationCommitted &&
     !_mixedRequest && !_explicitHandoffRequested &&

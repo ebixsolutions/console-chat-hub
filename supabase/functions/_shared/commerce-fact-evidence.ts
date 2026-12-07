@@ -51,6 +51,27 @@ export interface BoundCustomerFactEvidence {
   value: FactEvidenceSpan;
   demand_index: number;
 }
+/** Closed operation shape for standalone evidence-bearing customer context.
+ * Optional evidence never turns an entity update or merchant/control operation
+ * into a customer fact write. This is admission to source verification only. */
+export function isEvidenceOnlyCustomerFactUpdate(frame:unknown):boolean {
+  if(!object(frame)||frame.operation!=="UPDATE_ITEM"||frame.intent!=="customer_context_update"||
+    typeof frame.confidence!=="number"||frame.confidence<.72||frame.confidence>1||
+    !object(frame.ambiguity)||frame.ambiguity.is_ambiguous!==false||frame.additive!==false||
+    frame.customer_correction!==false||
+    ![frame.entities,frame.referents,frame.requested_facts,frame.explicit_negations].every(v=>Array.isArray(v)&&v.length===0)||
+    ![frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state].every(v=>v==="none"||v==="unknown")||
+    !Array.isArray(frame.customer_facts)||!frame.customer_facts.length||frame.customer_facts.length>16||
+    !Array.isArray(frame.demands)||!frame.demands.length)return false;
+  return frame.customer_facts.every(f=>object(f)&&typeof f.key==="string"&&
+    !["paired_site_observation","scoped_area_observations","contextual_goal","contextual_scope_facts","contextual_scope_counts"].includes(f.key)&&
+    Object.hasOwn(f,"evidence")&&normalizeCustomerFactEvidence(f.evidence)!==null)&&
+    frame.demands.every(d=>object(d)&&d.source_type==="general"&&d.customer_correction===false&&
+      object(d.ambiguity)&&d.ambiguity.is_ambiguous===false&&
+      [d.subject_refs,d.requested_facts,d.explicit_negations].every(v=>Array.isArray(v)&&v.length===0)&&
+      object(d.constraints)&&Object.keys(d.constraints).length===0);
+}
+
 type EvidenceFrame = {
   operation?: string;
   customer_facts?: ReadonlyArray<{evidence?: unknown}>;
@@ -69,7 +90,7 @@ export function bindCustomerFactEvidence(
   const present = facts.map((f, i) => Object.hasOwn(f, "evidence") ? i : -1).filter(i => i >= 0);
   const bindings = new Map<number, BoundCustomerFactEvidence>();
   if (!present.length) return {valid:true, bindings};
-  if (frame.operation !== "ADD_ITEM" || typeof rawSource !== "string" || !rawSource ||
+  if ((frame.operation !== "ADD_ITEM" && !isEvidenceOnlyCustomerFactUpdate(frame)) || typeof rawSource !== "string" || !rawSource ||
       rawSource.length > 6000 || present.length > 16) return {valid:false};
   const source = factEvidenceText(rawSource);
   if (!source || source.length > 3000) return {valid:false};
