@@ -124,11 +124,41 @@ export interface CommerceSemanticCustomerFact {
   evidence?: CommerceCustomerFactEvidence;
 }
 
+export interface CommerceSocialAcknowledgement {
+  kind: "acknowledgement";
+  source_quote: string;
+}
+
+/** Shape only: the caller must independently prove acceptance/source scope,
+ * and allow every existing positive service obligation to take precedence. */
+export function hasEmptyNonBusinessReadingShape(frame: CommerceSemanticFrame | null): boolean {
+  return !!frame && frame.operation === "NO_STATE_CHANGE" &&
+    Number.isFinite(frame.confidence) && frame.confidence >= 0.72 &&
+    !frame.ambiguity.is_ambiguous && !frame.ambiguity.reasons.length && !frame.ambiguity.clarification_question &&
+    frame.topic === null && !frame.customer_correction && !frame.additive &&
+    Array.isArray(frame.demands) && frame.demands.length === 0 &&
+    Array.isArray(frame.customer_facts) && frame.customer_facts.length === 0 &&
+    !frame.entities.length && !frame.referents.length && !frame.requested_facts.length && !frame.explicit_negations.length &&
+    [frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state]
+      .every(value => value === "none" || value === "unknown");
+}
+
+/** Only an actual full-source typed act can warm an admitted neutral reply. */
+export function isSourceBoundSocialAcknowledgement(frame: CommerceSemanticFrame | null, source: string): boolean {
+  const normalize = (text: string) => text.normalize("NFKC").replace(/\s+/gu, " ").trim();
+  if (!frame || !hasEmptyNonBusinessReadingShape(frame) ||
+      frame.social_acknowledgement?.kind !== "acknowledgement" ||
+      typeof frame.social_acknowledgement.source_quote !== "string" || typeof source !== "string") return false;
+  const text = normalize(source);
+  return !!text && text.length <= 1600 && normalize(frame.social_acknowledgement.source_quote) === text;
+}
+
 export interface CommerceSemanticFrame {
   version: typeof COMMERCE_SEMANTIC_FRAME_VERSION;
   language: string;
   operation: CommerceSemanticOperation;
   intent: string;
+  social_acknowledgement?: CommerceSocialAcknowledgement;
   customer_facts?: CommerceSemanticCustomerFact[];
   topic: string | null;
   entities: CommerceSemanticEntity[];
@@ -210,6 +240,15 @@ const FULFILLMENT_STATES = new Set<CommerceSemanticFulfillmentState>([
   "unknown",
 ]);
 
+const socialAcknowledgementSchema = {
+  type: "object", additionalProperties: false,
+  required: ["kind", "source_quote"],
+  properties: {
+    kind: { type: "string", enum: ["acknowledgement"] },
+    source_quote: { type: "string", minLength: 1, maxLength: 1600 },
+  },
+};
+
 export const COMMERCE_SEMANTIC_RESPONSE_SCHEMA: Record<string, unknown> = {
   type: "object",
   properties: {
@@ -217,6 +256,7 @@ export const COMMERCE_SEMANTIC_RESPONSE_SCHEMA: Record<string, unknown> = {
     language: { type: "string" },
     operation: { type: "string", enum: [...OPERATIONS] },
     intent: { type: "string" },
+    social_acknowledgement: socialAcknowledgementSchema,
     topic: { type: ["string", "null"] },
     entities: {
       type: "array",
@@ -349,6 +389,7 @@ export const COMMERCE_SEMANTIC_WIRE_SCHEMA: Record<string, unknown> = {
     confidence: { type: "number", minimum: 0, maximum: 1 },
     language: { type: "string" },
     intent: { type: "string" },
+    social_acknowledgement: socialAcknowledgementSchema,
     topic: { type: "string", nullable: true },
     customer_correction: { type: "boolean" },
     additive: { type: "boolean" },
@@ -901,6 +942,7 @@ export const COMMERCE_SEMANTIC_PROVIDER_INSTRUCTIONS_V8 =
   "For empty object/array explicitly include one container entry with kind object/array at its path. For null include kind null. String entries have only text, number entries only number and boolean entries only boolean. Keep actual zero, false, null, measurement units, nested attributes/constraints, exclusions, source quotes, latest correction and separate entities. " +
   "Entries sharing an ancestor must agree about that ancestor's kind. No duplicate paths, conflicting types, sparse arrays, unsafe/prototype keys, cross-array index alignment, JSON-as-string, invented merchant facts, invented historical recommendations, dropped demand or missing customer conditions. " +
   "For a question asking to repeat what the customer previously said, use the existing free-text intent customer_fact_recall and a general demand. Use existing requested_facts to name the customer field (quantity, budget, date, time, name, size or preference) and existing subject_refs for the requested subject when stated. Preserve the complete question and source_quote; never invent history, supply recalled values as newly asserted customer_facts, or treat this label as evidence or permission. A turn also asking for merchant price, stock, policy, rights or a transaction retains its separate merchant/transaction demands; it is not a pure recall. " +
+  "For an entire turn that is solely appreciation or social acknowledgement, with no new question, request, information, correction, confirmation, negation, transaction or control action, use NO_STATE_CHANGE, demands=[], and encode social_acknowledgement.kind=acknowledgement and social_acknowledgement.source_quote as the complete latest customer message (NFKC, collapsed whitespace). Omit topic, entities, referents, customer_facts and requested_facts. Do not emit this optional receipt for an ambiguous reply, requested detail, reported fact, quoted/translated utterance, answer to a pending decision, closure/transfer request, or courtesy combined with business meaning. Courtesy does not prove resolution. Use the ordinary Reading for all other turns. " +
   "Limits: 12 demands, 3 local context path segments, 6 outer segments, 40 fields per context object, 12 array items, 96 scalar leaves, 80 characters per key and 300 normalized characters per context string. If context truly cannot fit, report explicit ambiguity; do not silently discard information. Original strict canonical validation, Auth/Tenant/source, B2, CAS, and no model retry remain unchanged.";
 
 // Diagnostic labels come only from this fixed vocabulary, never from a model's
@@ -1406,7 +1448,7 @@ export type SemanticContractRejection =
   | "canonical_confidence" | "canonical_array_bounds" | "canonical_fact" | "canonical_fact_evidence"
   | "canonical_fact_bounds" | "canonical_entity" | "canonical_entity_kind"
   | "canonical_entity_name" | "canonical_entity_bounds" | "canonical_demand"
-  | "canonical_demand_bounds" | "canonical_demand_source_quote";
+  | "canonical_demand_bounds" | "canonical_demand_source_quote" | "canonical_social_acknowledgement";
 export type SemanticContractDiagnostic = SemanticWireError["diagnostic"] | {
   container: "attributes" | "constraints" | "customer_fact" | "demand_constraints";
   entity_index?: number;
@@ -1755,6 +1797,17 @@ export function normalizeCommerceSemanticFrame(value: unknown, onReject?: Reject
     )
       return reject("canonical_array_bounds");
   }
+  let socialAcknowledgement: CommerceSocialAcknowledgement | undefined;
+  if (Object.hasOwn(value, "social_acknowledgement")) {
+    const act = value.social_acknowledgement;
+    if (!isRecord(act) || semanticSchemaMismatch(act, socialAcknowledgementSchema, [], true) ||
+        act.kind !== "acknowledgement" || typeof act.source_quote !== "string") {
+      return reject("canonical_social_acknowledgement");
+    }
+    const quote = act.source_quote.normalize("NFKC").replace(/\s+/gu, " ").trim();
+    if (!quote || quote.length > 1600) return reject("canonical_social_acknowledgement");
+    socialAcknowledgement = {kind:"acknowledgement", source_quote:quote};
+  }
   const customerFacts: CommerceSemanticCustomerFact[] = [];
   for (const raw of Array.isArray(value.customer_facts) ? value.customer_facts : []) {
     if (
@@ -1860,6 +1913,7 @@ export function normalizeCommerceSemanticFrame(value: unknown, onReject?: Reject
     language: clean(value.language, 40) || "und",
     operation,
     intent: clean(value.intent, 160) || "unknown",
+    ...(socialAcknowledgement ? {social_acknowledgement:socialAcknowledgement} : {}),
     customer_facts: customerFacts,
     topic: value.topic === null ? null : clean(value.topic, 160) || null,
     entities,

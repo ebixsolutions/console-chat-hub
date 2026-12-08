@@ -42,6 +42,14 @@ export interface PreparedSemanticRequest {
   commerce: ConversationCommerceState | null;
   recovery: Awaited<ReturnType<typeof recoverSemanticHistory>>;
   memory_readback?: TrustedPersistedMemoryReadback;
+  /** Server-only, non-sensitive acceptance facts captured before raw evidence disposal.
+   * Never populated from Visitor, model fields or public metadata. */
+  readonly_admission?: {
+    source_message_id: string;
+    original_contract_accepted: boolean;
+    context_complete: boolean;
+    empty_state_verified: boolean;
+  };
   input_state?: {
     commerce: {revision: number; source_message_id: string} | null;
     memory: {revision: number; source_message_id: string} | null;
@@ -145,6 +153,15 @@ export async function prepareSemanticRequest(
   if (semantic.success_evidence?.normalization_receipts?.length) await writeProtectedPipelineEvidence(client, {company_id:input.company_id,conversation_id:input.conversation_id,source_message_id:input.source_message_id}, "semantic_normalization", {
     contract:"c3-demand-reason-normalization-v1", normalization_receipts:semantic.success_evidence.normalization_receipts,
   });
+  const readonlyAdmission = {
+    source_message_id: input.source_message_id,
+    original_contract_accepted: semantic.source === "semantic_model" && !!semantic.frame &&
+      semantic.failure_code === null && semantic.input_receipt?.source_message_id === input.source_message_id &&
+      semantic.success_evidence?.original_contract.verdict === "ACCEPTED" &&
+      semantic.success_evidence.original_contract.rejection === null,
+    context_complete: !recovery.context_incomplete && !stateReadIncomplete,
+    empty_state_verified: !stateReadIncomplete && !memoryRow && !commerceRow,
+  };
   // Raw capture is private and must never escape through a caller result.
   delete semantic.success_evidence;
   const memory_readback: TrustedPersistedMemoryReadback|undefined =
@@ -156,7 +173,7 @@ export async function prepareSemanticRequest(
           source_message_id:memoryRow.source_message_id,memory_revision:memoryRow.revision,
           commerce_state_revision:memoryRow.commerce_state_revision,memory_hash:memoryRow.memory_hash}
       : undefined;
-  return {semantic, history, memory, commerce, recovery, memory_readback, input_state:{
+  return {semantic, history, memory, commerce, recovery, memory_readback, readonly_admission:readonlyAdmission, input_state:{
     commerce:commerce ? {revision:commerceRow.revision,source_message_id:commerceRow.source_message_id} : null,
     memory:memory ? {revision:memoryRow.revision,source_message_id:memoryRow.source_message_id} : null,
   }};

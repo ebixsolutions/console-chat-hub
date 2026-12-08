@@ -200,7 +200,7 @@ import {
 import { isEvidenceOnlyCustomerFactUpdate } from "../_shared/commerce-fact-evidence.ts";
 import { isF4AddBackgroundFrame, isCurrentRequirementsRecap } from "../_shared/commerce-state-authority.ts";
 import { prepareSemanticRequest, type PreparedSemanticRequest } from "../_shared/prepare-semantic-request.ts";
-import type { CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
+import { hasEmptyNonBusinessReadingShape, isSourceBoundSocialAcknowledgement, type CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
 import {
   buildBoundedConversationContext,
   type CanonicalConversationMemory,
@@ -3612,6 +3612,22 @@ async function persistBoundedNoCurrentEvidence(
   );
 }
 
+/** Neutral no-new-action is not proof of gratitude, resolution or a transaction. */
+function renderNoNewActionReply(locale: W1Locale, typed: boolean, unresolved: boolean): string {
+  const text = locale === "en"
+    ? typed ? "You're welcome. I'm here if you need anything else." : "Is there anything else I can help you with?"
+    : locale === "yue-Hant"
+    ? typed ? "唔使客氣，有需要再搵我。" : "仲有咩可以幫到你？"
+    : locale === "zh-CN"
+    ? typed ? "不客气，有需要再问我。" : "还有什么可以帮您的吗？"
+    : typed ? "不客氣，有需要再問我。" : "還有什麼可以幫您的嗎？";
+  if (!unresolved) return text;
+  const prefix = locale === "en" ? "The earlier question is still unresolved. "
+    : locale === "yue-Hant" ? "之前嘅問題仲未解決。"
+    : locale === "zh-CN" ? "之前的问题仍未解决。" : "先前的問題仍未解決。";
+  return prefix + text;
+}
+
 async function persistNaturalImmediateResponse(
   supabaseAdmin: SupabaseAdminClient,
   conversationId: string,
@@ -3621,15 +3637,20 @@ async function persistNaturalImmediateResponse(
   socialText?: string,
   socialContext?: {unresolved:boolean},
   presentationLocale?: W1Locale,
+  noNewAction?: {typedAcknowledgement:boolean;commerceRevision:number|null;memoryRevision:number|null},
 ): Promise<Response | null> {
   // Product guidance can establish durable Commerce entities/constraints.
   // It therefore renders only after the shared Commerce writer has run.
   if (intent.kind === "product_guidance" ||
     (intent.kind === "product_shopping" && intent.product)) return null;
-  const content = socialText ? renderSocialTurn(socialText,language,socialContext) : renderNaturalImmediateResponse(intent, language, presentationLocale === "zh-TW" ? "neutral" : "cantonese");
+  const content = noNewAction
+    ? renderNoNewActionReply(presentationLocale ?? language,noNewAction.typedAcknowledgement,socialContext?.unresolved===true)
+    : socialText ? renderSocialTurn(socialText,language,socialContext) : renderNaturalImmediateResponse(intent, language, presentationLocale === "zh-TW" ? "neutral" : "cantonese");
   if (!content) return null;
-  const socialKind = socialText ? classifySocialTurn(socialText) : null;
-  const responseRoute = socialKind === "identity" ? "natural_ai_identity"
+  const socialKind = noNewAction?.typedAcknowledgement ? "acknowledgement" : socialText ? classifySocialTurn(socialText) : null;
+  const responseRoute = noNewAction
+    ? noNewAction.typedAcknowledgement ? "natural_social_acknowledgement" : "natural_no_new_action"
+    : socialKind === "identity" ? "natural_ai_identity"
     : socialKind === "presence" ? "natural_presence"
     : socialKind === "wellbeing" ? "natural_small_talk"
     : intent.kind === "greeting"
@@ -3649,7 +3670,11 @@ async function persistNaturalImmediateResponse(
       natural_response_contract: "c3-natural-customer-response-v1",
       natural_intent: socialKind ?? intent.kind,
       social_context_unresolved: socialContext?.unresolved === true,
-      transaction_mutation: socialKind ? "NONE" : undefined,
+      ...(noNewAction ? {no_new_action_read_only:true,
+        ...(noNewAction.typedAcknowledgement ? {source_bound_social_acknowledgement:true} : {}),
+        commerce_state_revision:noNewAction.commerceRevision,
+        conversation_memory_revision:noNewAction.memoryRevision} : {}),
+      transaction_mutation: socialKind || noNewAction ? "NONE" : undefined,
       product_reference_present: Boolean(intent.product),
       product_referent_candidates:
         intent.kind === "product_factual_clarification"
@@ -5152,6 +5177,122 @@ async function orchestrationGenerateReply(
     !_a3SemanticFrame.customer_facts?.length && !_a3SemanticFrame.entities.length &&
     !_a3SemanticFrame.requested_facts.length &&
     [_a3SemanticFrame.transaction_state,_a3SemanticFrame.payment_state,_a3SemanticFrame.booking_state,_a3SemanticFrame.fulfillment_state].every(s=>s==="none"||s==="unknown"));
+  // R28b-prime: no new action is a final READ-ONLY disposition, not a
+  // social-language guess. Run original nonmutating admission/read resolvers
+  // on the actual scoped prestate BEFORE the Commerce writer. Any positive,
+  // uncertain, or incomplete obligation continues on its original path.
+  const _noNewActionAdmission = _semanticPrepared?.readonly_admission;
+  if (_criticalE2ExpectedTenantId && _semanticPrepared && _noNewActionAdmission &&
+      _noNewActionAdmission.source_message_id === _h1SourceMessageId &&
+      _noNewActionAdmission.original_contract_accepted && _noNewActionAdmission.context_complete &&
+      _semanticPrepared.recovery.source_verified && _w1SourceVerified &&
+      _semanticPrepared.semantic.frame === _a3SemanticFrame &&
+      _semanticBusinessText.normalize("NFKC").replace(/\s+/gu," ").trim() === _h1LastMsg.normalize("NFKC").replace(/\s+/gu," ").trim() &&
+      hasEmptyNonBusinessReadingShape(_a3SemanticFrame) &&
+      !_explicitHandoffRequested && !_w1HumanPossible && !_w1ProposedNow && !w1Pending &&
+      !_criticalE2ThreatSignal && !resolveAuthoritativeComplianceReview(_criticalE2ExpectedTenantId) &&
+      classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" && !_pr5HistoryReadError &&
+      !hasCurrentFactualReadHint(_h1LastMsg) && !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent) &&
+      !_customerOwnedDelta && !_mixedRequest && _customerRequestDecision.kind === "other" &&
+      !_customerRequestDecision.continuation && !_customerRequestDecision.merchant_request &&
+      !_customerRequestDecision.general_request && !_customerRequestDecision.semantic_demands?.length &&
+      !_catalogueFollowup && _productFollowUpArbitration.kind === "not_applicable" &&
+      !_provenRecap && !_sourceRecapCandidate && !_priorGroundedTransform && !_purePriorGroundedTransform &&
+      !_pureFactualSubjectRead && !_c3TypedCustomerRecall && !_c3SemanticCustomerRecall && !_c3OriginalGeneralRecallCandidate &&
+      !_pureSourceQuantityUnit && !_pureSourceRelativeQuantity && !_pureSourceOperationFailure &&
+      !_sourceRequirementAddition && !_sourceRequirementVerified && !_s2MixedQuantityInput &&
+      !isCurrentEffectiveQuantityRecall(_h1LastMsg) && !isSourceBoundQuoteStatusQuestion(_h1LastMsg,_a3SemanticFrame) &&
+      !isHistoricalOrConditionalCustomerCalculationRequest(_h1LastMsg)) {
+    const prepared = _semanticPrepared;
+    const stateReceipt = prepared.input_state?.commerce;
+    const memoryReceipt = prepared.input_state?.memory;
+    const memory = prepared.memory, commerce = prepared.commerce;
+    const snapshot: RecallCommerceSnapshot | null = commerce && stateReceipt &&
+      Number.isSafeInteger(stateReceipt.revision) && stateReceipt.revision > 0 &&
+      typeof stateReceipt.source_message_id === "string" && !!stateReceipt.source_message_id
+      ? {conversation_id,company_id:_criticalE2ExpectedTenantId,
+          source_message_id:stateReceipt.source_message_id,revision:stateReceipt.revision,state:commerce}
+      : null;
+    const scopedPrestate = (_noNewActionAdmission.empty_state_verified && !memory && !commerce)
+      || (!!snapshot && !!memory && !!memoryReceipt && !!prepared.memory_readback &&
+        memory.company_id === _criticalE2ExpectedTenantId && memory.conversation_id === conversation_id &&
+        memory.memory_revision === memoryReceipt.revision && memory.source_message_id === memoryReceipt.source_message_id &&
+        memory.commerce_state_revision === snapshot.revision &&
+        prepared.memory_readback.company_id === _criticalE2ExpectedTenantId &&
+        prepared.memory_readback.conversation_id === conversation_id &&
+        prepared.memory_readback.memory_revision === memory.memory_revision &&
+        prepared.memory_readback.commerce_state_revision === snapshot.revision);
+    if (scopedPrestate && !memory?.pending_lifecycle_reply &&
+        !memory?.question_lifecycle_incomplete && !memory?.factual_read_anchors_incomplete) {
+      let disposition: {typedAcknowledgement:boolean;commerceRevision:number|null;memoryRevision:number|null;unresolved:boolean} | null = null;
+      try {
+        // Same current-factual resolver owns verified clarification continuation
+        // (including empty Reading replies to prior questions), merchant and
+        // private transaction admission. The prestate carries no new write proof.
+        const factual = resolveCurrentFactualRequest({
+          question:_semanticRequestQuestion,source_message_id:_h1SourceMessageId,
+          trusted_company_id:_criticalE2ExpectedTenantId,history:prepared.history,
+          memory,commerce,semantic:_kbSemanticFrame,request_decision:_customerRequestDecision,
+        });
+        const recall = prepareConversationRecall({
+          conversation_id,company_id:_criticalE2ExpectedTenantId,source_message_id:_h1SourceMessageId,
+          question:_h1LastMsg,memory,commerce:snapshot,
+          trusted_persisted_memory_readback:prepared.memory_readback ?? null,
+          empty_state_verified:_noNewActionAdmission.empty_state_verified,
+          explicit_handoff:false,referents:_a3SemanticFrame?.referents ?? [],
+          recent_questions:prepared.history.filter(row=>row.role==="visitor"&&row.id!==_h1SourceMessageId)
+            .slice(0,12).map(row=>String(row.content??"")),
+          trusted_visitor_source_rows:[],trusted_visitor_source_status:"not_requested",
+        },_visitorLang);
+        // No original Visitor-source read is simulated. Any potential recall
+        // (including ambiguous/missing source proof) keeps its existing route.
+        const recent = ((_pr5HistoryRows??[]) as MemoryHistoryRow[]).map(row=>({
+          role:String(row.role??""),content:String(row.content??""),id:row.id??null,metadata:row.metadata,
+        }));
+        if (!factual.applicable && !factual.kb_required && !factual.transaction_required &&
+            !factual.needs_subject_clarification && factual.demands.every(d=>d.source_type==="general" && !d.requested_facts.length && !d.subjects.length && !d.ambiguity?.is_ambiguous && !d.customer_correction && !d.explicit_negations?.length) &&
+            !recall.decision.handled && recall.decision.reason === "NOT_A_RECALL_QUERY" &&
+            recall.decision.detail === "CUSTOMER_STATEMENT_NOT_QUERY" &&
+            !resolveFactualFollowup(_h1LastMsg,recent)) {
+          const plan = planConversationService({
+            question:_h1LastMsg,language:_visitorLang,semantic_frame:_a3SemanticFrame,
+            request_decision:_customerRequestDecision,factual_request:factual,recall:recall.decision,
+            memory,commerce,commerce_snapshot:snapshot,recent_messages:recent,
+            clarification_attempts:_pr5History.clarification_attempts,
+            exact_same_intent_repeated:_pr5History.exact_same_intent_repeated,explicit_handoff:false,
+          });
+          // A concrete service/control/read action is a claim. The planner's
+          // generic issue label or stale-context partial-answer fallback alone
+          // is not: the current accepted Reading and all read admissions are empty.
+          const genericFallback = plan.knowledge_state === "not_needed" &&
+            (plan.action === "partial_answer_then_question" ||
+             (plan.action === "customer_issue_next_step" && plan.issue_kind === "general_customer_issue"));
+          if (genericFallback && !plan.emotion_trace && !plan.handoff_requested &&
+              !plan.human_service_process_question) {
+            const previousUnresolved = recent.filter(row=>row.role==="assistant").slice(0,1).some(row=>{
+              const m=row.metadata as Record<string,unknown>|null|undefined;
+              return m?.degraded===true || m?.generation_success===false ||
+                m?.response_route==="terminal_failure_recovery" || m?.social_context_unresolved===true;
+            });
+            disposition = {
+              typedAcknowledgement:isSourceBoundSocialAcknowledgement(_a3SemanticFrame,_h1LastMsg),
+              commerceRevision:snapshot?.revision ?? null,memoryRevision:memory?.memory_revision ?? null,
+              unresolved:previousUnresolved || !!memory?.open_questions.length || !!memory?.pending_actions.length ||
+                !!memory?.question_lifecycle?.some(item=>item.status==="pending"),
+            };
+          }
+        }
+      } catch {
+        // Failure to establish a read-only negative disposition never grants
+        // the neutral route. The original governed flow retains responsibility.
+      }
+      if (disposition) {
+        return (await persistNaturalImmediateResponse(supabaseAdmin,conversation_id,_h1SourceMessageId,
+          {kind:"greeting",product:null},_w2FixedLanguage,undefined,{unresolved:disposition.unresolved},
+          _w2PresentationLocale,disposition))!;
+      }
+    }
+  }
   const _sourceDimensionInput: Parameters<typeof readSourceBoundDimensionComparison>[1] = {
     company_id: _criticalE2ExpectedTenantId ?? "", conversation_id,
     source_message_id: _h1SourceMessageId, text: _h1LastMsg,

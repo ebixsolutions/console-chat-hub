@@ -713,6 +713,33 @@ function fitMemory(memory: CanonicalConversationMemory): CanonicalConversationMe
   return fitted;
 }
 
+/** Exclude a prior semantic courtesy only after the scoped server B2 commit,
+ * never from a visitor/model label. Raw transcript remains available for audit. */
+function committedSocialAcknowledgementSources(rows: MemoryHistoryRow[], companyId: string,
+  conversationId: string): Set<string> {
+  const inScope = (row: MemoryHistoryRow) => {
+    const scoped = row as MemoryHistoryRow & {conversation_id?:string;is_recalled?:boolean};
+    return (scoped.conversation_id === undefined || scoped.conversation_id === conversationId) &&
+      scoped.is_recalled !== true;
+  };
+  const visitors = new Set(rows.filter(row=>inScope(row) && CUSTOMER_ROLES.has(String(row.role ?? "")) &&
+    typeof row.id === "string").map(row=>row.id!));
+  const result = new Set<string>();
+  for (const row of rows) {
+    if (!inScope(row) || row.role !== "assistant") continue;
+    const meta = record(row.metadata);
+    if (!meta || meta.response_route !== "natural_social_acknowledgement" ||
+        meta.source_bound_social_acknowledgement !== true || meta.transaction_mutation !== "NONE" ||
+        meta.control_commit !== "ai" || meta.b2_gate_contract !== "executeB2PersistenceGate:allow_after_revalidation" ||
+        meta.b2_commit_source !== "commit_ai_reply_tx" || meta.b2_expected_company_id !== companyId ||
+        meta.degraded === true || meta.generation_success === false || meta.handoff_required === true ||
+        typeof meta.source_message_id !== "string" || meta.b2_source_message_id !== meta.source_message_id ||
+        !visitors.has(meta.source_message_id)) continue;
+    result.add(meta.source_message_id);
+  }
+  return result;
+}
+
 /** Existing memory projection owns unresolved lifecycle; transcript questions are not a queue. */
 function questionLifecycle(rows: MemoryHistoryRow[], state: ConversationCommerceState | null,
   prior: CanonicalConversationMemory | null, factualSourceIds: Set<string> = new Set()): {
@@ -915,7 +942,9 @@ export function buildCanonicalConversationMemory(args: {
   const f4Fence=f4FenceForMemory(args.previous,args);
   // Preserve raw source history for questions and original-source verification,
   // but do not rederive authoritative facts from a fenced residual.
-  const businessRows = args.newest_first.filter(row=>f4RawFactRowAllowed(f4Fence,row,args.source_message_id))
+  const committedSocialSources = committedSocialAcknowledgementSources(args.newest_first, args.company_id, args.conversation_id);
+  const nonSocialRows = args.newest_first.filter(row=>!row.id || !committedSocialSources.has(row.id));
+  const businessRows = nonSocialRows.filter(row=>f4RawFactRowAllowed(f4Fence,row,args.source_message_id))
     .map(row=>CUSTOMER_ROLES.has(String(row.role ?? ""))
     ? {...row,content:businessMessageText(row.content)} : row)
     .filter(row=>!CUSTOMER_ROLES.has(String(row.role ?? "")) || clean(row.content) && !classifySocialTurn(clean(row.content,1600)) && !isCurrentRequirementsRecap(String(row.content)));
@@ -966,7 +995,7 @@ export function buildCanonicalConversationMemory(args: {
     .filter(anchor => anchor.source_message_id !== currentReadAnchor?.source_message_id),
     ...(currentReadAnchor ? [currentReadAnchor] : [])];
   const readAnchors = allReadAnchors.slice(-SEMANTIC_HISTORY_RECOVERY_LIMITS.anchor_count);
-  const lifecycleResult = questionLifecycle(args.newest_first,args.commerce_state,prior,
+  const lifecycleResult = questionLifecycle(nonSocialRows,args.commerce_state,prior,
     new Set(readAnchors.map(anchor => anchor.source_message_id)));
   const lifecycle = lifecycleResult.items;
   const open = uniqueStrings(lifecycle.filter(item=>item.status === "pending").map(item=>item.text),MAX_OPEN);
