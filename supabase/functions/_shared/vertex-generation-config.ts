@@ -44,9 +44,16 @@ export function normalizeVertexResponseSchema(schema: Record<string, unknown>): 
   return visit(schema,0);
 }
 
+export function isVertexModelRegionSupported(model: string, region: string): boolean {
+  return model !== VERTEX_FLASH_LITE_MODEL || ["global", "us", "eu"].includes(region);
+}
+
 export function buildVertexEndpoint(project: string, region: string, model: string): string {
   if (!/^[a-z][a-z0-9-]*$/.test(project) || !/^[a-z][a-z0-9-]*$/.test(region) || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(model)) return invalid("vertex_endpoint_invalid");
-  const host = region === "global" ? "aiplatform.googleapis.com" : `${region}-aiplatform.googleapis.com`;
+  if (!isVertexModelRegionSupported(model, region)) return invalid("vertex_model_region_unsupported");
+  const host = region === "global" ? "aiplatform.googleapis.com"
+    : model === VERTEX_FLASH_LITE_MODEL && (region === "us" || region === "eu")
+      ? `aiplatform.${region}.rep.googleapis.com` : `${region}-aiplatform.googleapis.com`;
   return `https://${host}/v1/projects/${project}/locations/${region}/publishers/google/models/${model}:generateContent`;
 }
 
@@ -63,12 +70,19 @@ export function vertexResponseSchemaDiagnostic(schema: Record<string, unknown>):
       ? (normalized.properties as any).context_encoding.enum[0] : "other"};
 }
 
+export const VERTEX_FLASH_LITE_MODEL = "gemini-3.5-flash-lite";
+export const VERTEX_FLASH_LITE_DEFAULT_THINKING = "MINIMAL" as const;
+export type VertexThinkingLevel = "MINIMAL" | "LOW" | "MEDIUM" | "HIGH";
+
 export function buildVertexGenerationConfig(
   maxTokens: number, jsonOutput: boolean, responseSchema: Record<string, unknown> | undefined,
-  thinkingBudget: number | undefined, model?: string,
+  thinkingBudget: number | undefined, model?: string, thinkingLevel?: VertexThinkingLevel,
 ): Record<string, unknown> {
   if (!Number.isInteger(maxTokens) || maxTokens <= 0) return invalid("vertex_max_tokens_invalid");
   if (responseSchema && !jsonOutput) return invalid("vertex_schema_requires_json");
+  const levelModel = model === VERTEX_FLASH_LITE_MODEL;
+  if (levelModel && thinkingBudget !== undefined) return invalid("vertex_thinking_budget_model_invalid");
+  if (thinkingLevel !== undefined && (!levelModel || !["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(thinkingLevel))) return invalid("vertex_thinking_level_invalid");
   if (thinkingBudget !== undefined && (!Number.isInteger(thinkingBudget) || thinkingBudget < 0)) return invalid("vertex_thinking_budget_invalid");
   if (model && thinkingBudget !== undefined) {
     if (/^gemini-2\.5-flash(?:-|$)/.test(model)) {
@@ -79,8 +93,12 @@ export function buildVertexGenerationConfig(
     } else return invalid("vertex_thinking_model_unsupported");
   }
   return {
-    maxOutputTokens: maxTokens, temperature: 0,
-    ...(thinkingBudget !== undefined ? { thinkingConfig: { thinkingBudget } } : {}),
+    maxOutputTokens: maxTokens,
+    // Gemini 3.5 Flash-Lite uses the documented default temperature (1.0).
+    // Preserve the accepted 2.5 behavior for rollback.
+    ...(!levelModel ? { temperature: 0 } : {}),
+    ...(levelModel ? { thinkingConfig: { thinkingLevel: thinkingLevel ?? VERTEX_FLASH_LITE_DEFAULT_THINKING } } :
+      thinkingBudget !== undefined ? { thinkingConfig: { thinkingBudget } } : {}),
     ...(jsonOutput ? { responseMimeType: "application/json" } : {}),
     ...(jsonOutput && responseSchema ? { responseSchema: normalizeVertexResponseSchema(responseSchema) } : {}),
   };

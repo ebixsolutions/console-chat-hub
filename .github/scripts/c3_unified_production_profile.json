@@ -1829,7 +1829,7 @@
     "supabase/functions/_shared/pre-send-conversion-supervisor.test.ts": "502d9b7513ca2ab9f6e242990715e9ee2ba03dd4d3cd5dfd063a5fd82fba9edd",
     "tests/fixtures/room-source-fixture.ts": "de848d8e7c741253cd66acb982fcc3ad7332fe3f3d5c6f28e4a88a6e717092c1",
     "supabase/functions/agent-assist/index.ts": "82824d587107012c2d242b21dc6e7b46d912c317556aabb4e9f409c6ed8b2141",
-    "supabase/functions/_shared/llm-router.ts": "13a9465dfe206d340b1ae2bb90fd9714563f75116d762d5917e2ef2a6cde02a7",
+    "supabase/functions/_shared/llm-router.ts": "1d5fc0db9542c84978d5bbe4be4cad284a5c08cee5222af70ea9d41db0fedaaf",
     "supabase/functions/_shared/canonical-kb-direct-answer.ts": "3873199cb63bc47f5a5b6b3208aac6952b5c8aa3e07bc04f62ed8d77c5571932",
     "supabase/functions/_shared/commerce-capability-runtime.ts": "19ad605ccaa37652f755a8d355d35222ea643933bf47636aeab9afdc35291d9f",
     "supabase/functions/_shared/conversation-intelligence.ts": "7242b723d6a347bb6b253f2351e679d3bc910643c2c9c72874b524e8d6274669",
@@ -1850,7 +1850,11 @@
     "supabase/functions/_shared/commerce-fact-evidence.ts": "247f621675aa719677d1173f90d0db1b29a703d197e69782991cd479179cba9e",
     "tests/emergency-p0/p1-fact-evidence.cases.mjs": "a3df71930738b225957a9d55d0120e0f8e8ec217fedec457a8e23cc18ec9a0bd",
     "supabase/functions/_shared/generation-terminal-guard.ts": "55144fc7fc1c63beaa27419ff549beb2a9e3f8dd2ec512c75404f2271e896696",
-    "supabase/functions/_shared/generation-terminal-guard.test.ts": "8a7c82e0e4c1fc08027df1d7b1919b94261ff4a89200b1de5a36c93d0c2a9479"
+    "supabase/functions/_shared/generation-terminal-guard.test.ts": "8a7c82e0e4c1fc08027df1d7b1919b94261ff4a89200b1de5a36c93d0c2a9479",
+    "supabase/functions/_shared/vertex-generation-config.ts": "059edcd05dab41019a978be88a3a211f4b7396c0d7886f231c3fd29ff1f09167",
+    "supabase/functions/_shared/uat-execution-contract.ts": "aaf1d685417adde466fc9768c16e8518d051c3a98b61ea923f303adc6a099f89",
+    "supabase/functions/_shared/ce-provider-response.test.ts": "00e0f514b9f70bdfb5161cfe77202faf183b924060d27ad45d90c6874e449296",
+    "tests/uat-runtime/contract.test.ts": "0943c0cada2634ce8bc6eb516fc640f77b0b51d8c8f907f9e4596583299e1ca2"
   },
   "authorized_task3c_t06_turn2_source_sha256": {
     "supabase/functions/_shared/conversation-recall.ts": "5be5f9f8ba6697c42f23bc8a94b7850c74bb65e003b34b2c68345f523a92b071",

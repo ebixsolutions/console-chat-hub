@@ -1,6 +1,6 @@
 import { verifyOriginalPreview, verifyManagedPreview, MANAGED_PREVIEW_CLASS } from "./original-widget-preview.ts";
 import { safeExecutionCode } from "./execution-failure.ts";
-import { buildVertexEndpoint } from "./vertex-generation-config.ts";
+import { buildVertexEndpoint, VERTEX_FLASH_LITE_MODEL, VERTEX_FLASH_LITE_DEFAULT_THINKING } from "./vertex-generation-config.ts";
 /** Temporary synthetic UAT admission. Existing log persistence, not the deferred shared Guard. */
 export const UAT_COMPANY = "4e0ea9f6-11d5-4968-97f6-f0ed8bf7cfec";
 // Second pre-existing lawful admin/company channel; never borrow the C3 authorization.
@@ -173,14 +173,30 @@ export async function uatFetch(db: Db, meta: UatContext, url: string, init: Requ
   } else {
     const u=new URL(url);
     const project=Deno.env.get("GOOGLE_PROJECT_ID")?.trim(), region=Deno.env.get("GOOGLE_REGION")?.trim();
+    // Bind the exact endpoint to the trusted server purpose setting. Keep the
+    // existing 2.5 contract only when explicitly configured for rollback;
+    // never choose a model from the request URL or accept an arbitrary model.
+    const modelEnv: Record<string,string> = {generation:"LLM_MODEL_GENERATION",evaluation:"LLM_MODEL_EVALUATION",assist:"LLM_MODEL_ASSIST"};
+    const purposeKey = Object.hasOwn(modelEnv,meta.purpose) ? modelEnv[meta.purpose] : undefined;
+    const configuredModel = purposeKey ? Deno.env.get(purposeKey)?.trim() : undefined;
+    const levelModel = configuredModel === VERTEX_FLASH_LITE_MODEL;
     let expectedEndpoint = "";
-    try { if (project && region) expectedEndpoint = buildVertexEndpoint(project, region, "gemini-2.5-flash"); } catch { /* Invalid server configuration remains denied. */ }
-    if (!expectedEndpoint || u.href !== expectedEndpoint || meta.provider!=="vertex" || !["generation","evaluation","assist"].includes(meta.purpose)) throw new UatDenied("UAT_PROVIDER_DENIED");
-    if (new TextEncoder().encode(meta.request).length>80000 || body.tools || body.cachedContent || body.contents?.some((c:any)=>c.parts?.some((p:any)=>Object.keys(p).some(k=>k!=="text"))) || !Number.isInteger(body.generationConfig?.maxOutputTokens) || body.generationConfig.maxOutputTokens<1 || body.generationConfig.maxOutputTokens>UAT_MAX_OUTPUT || body.generationConfig?.thinkingConfig?.thinkingBudget!==UAT_THINKING) throw new UatDenied("UAT_TOKEN_EXPOSURE_DENIED");
+    try { if (project && region && (levelModel || configuredModel === "gemini-2.5-flash")) expectedEndpoint = buildVertexEndpoint(project, region, configuredModel!); } catch { /* Invalid server configuration remains denied. */ }
+    if (!expectedEndpoint || u.href !== expectedEndpoint || meta.provider!=="vertex" || !purposeKey) throw new UatDenied("UAT_PROVIDER_DENIED");
+    if (levelModel && !["global","us","eu"].includes(region!)) throw new UatDenied("UAT_PROVIDER_DENIED");
+    const thinking = body.generationConfig?.thinkingConfig;
+    const thinkingValid = levelModel
+      ? thinking?.thinkingLevel === VERTEX_FLASH_LITE_DEFAULT_THINKING && !Object.hasOwn(thinking,"thinkingBudget")
+      : thinking?.thinkingBudget === UAT_THINKING && !Object.hasOwn(thinking,"thinkingLevel");
+    // Use documented standard PayGo rates for the selected new endpoint.
+    // Keep the accepted legacy reservation formula for explicit rollback.
+    const inputRate = levelModel && region !== "global" ? 0.33 : 0.30;
+    const outputRate = levelModel && region !== "global" ? 2.75 : 2.50;
+    if (new TextEncoder().encode(meta.request).length>80000 || body.tools || body.cachedContent || body.contents?.some((c:any)=>c.parts?.some((p:any)=>Object.keys(p).some(k=>k!=="text"))) || !Number.isInteger(body.generationConfig?.maxOutputTokens) || body.generationConfig.maxOutputTokens<1 || body.generationConfig.maxOutputTokens>UAT_MAX_OUTPUT || !thinkingValid) throw new UatDenied("UAT_TOKEN_EXPOSURE_DENIED");
     // CountTokens is pre-inference. Any failure denies before generateContent.
     const countRequest={contents:[...(body.contents ?? []),{role:"user",parts:[...(body.systemInstruction?.parts ?? []),{text:JSON.stringify(body.generationConfig?.responseSchema ?? {})}]}]};
     const countUrl=url.replace(/:generateContent$/,":countTokens"), countBody=JSON.stringify(countRequest);
-    const countedFinish=await admit("countTokens:"+await digest(meta.slot),countUrl,countBody,UAT_MAX_INPUT,0,"gemini-2.5-flash",Math.ceil(UAT_MAX_INPUT*0.30));
+    const countedFinish=await admit("countTokens:"+await digest(meta.slot),countUrl,countBody,UAT_MAX_INPUT,0,configuredModel!,Math.ceil(UAT_MAX_INPUT*inputRate));
     let counted:Response;
     try { counted=await upstream(countUrl,{method:"POST",headers:init.headers,body:countBody,redirect:"error",signal:init.signal}); }
     catch(error){await countedFinish("unknown",0,null,null);throw new UatDenied(error instanceof Error && error.name==="AbortError"?"UAT_TIMEOUT_OUTCOME_UNKNOWN":"UAT_NETWORK_OUTCOME_UNKNOWN");}
@@ -192,8 +208,10 @@ export async function uatFetch(db: Db, meta: UatContext, url: string, init: Requ
     await countedFinish("response",counted.status,count,0);
     // Reserve the full input ceiling + output AND thinking ceilings, not average spend.
     outputCeiling=body.generationConfig.maxOutputTokens+UAT_THINKING;
-    model="gemini-2.5-flash";
-    cost=Math.ceil(UAT_MAX_INPUT*0.30+outputCeiling*2.50);
+    // Preserve the existing +1024 conservative reservation margin. It is
+    // not a claimed hard provider thinking-token cap for MINIMAL.
+    model=configuredModel!;
+    cost=Math.ceil(UAT_MAX_INPUT*inputRate+outputCeiling*outputRate);
   }
   const finish=await admit(meta.slot,url,meta.request,inputCeiling,outputCeiling,model,cost);
   let response:Response;

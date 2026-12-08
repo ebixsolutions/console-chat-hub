@@ -30,7 +30,7 @@ import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
 import { getSupabaseAdminKey } from "./supabase-admin-key.ts";
 import { GoogleAuth } from "npm:google-auth-library@9.15.0";
 import { parseJsonObjectLoose, parseVertexResponse } from "./vertex-parse.ts";
-import { buildVertexGenerationConfig, buildVertexEndpoint, VertexRequestValidationError, safeVertexErrorDiagnostic, vertexResponseSchemaDiagnostic } from "./vertex-generation-config.ts";
+import { buildVertexGenerationConfig, buildVertexEndpoint, VertexRequestValidationError, safeVertexErrorDiagnostic, vertexResponseSchemaDiagnostic, VERTEX_FLASH_LITE_MODEL, VERTEX_FLASH_LITE_DEFAULT_THINKING, isVertexModelRegionSupported } from "./vertex-generation-config.ts";
 
 export type LlmFailureCode =
   | "LLM_CONFIG_MISSING"
@@ -383,7 +383,11 @@ function vertexAdapter(
     id: "vertex",
     model,
     buildRequest: async () => {
-      const generationConfig = buildVertexGenerationConfig(maxTokens, jsonOutput, responseSchema, thinkingBudget, model);
+      // Server-owned purpose budgets remain unchanged for 2.5 rollback.
+      // Flash-Lite uses the Owner-selected MINIMAL level, never a numeric budget.
+      const levelModel = model === VERTEX_FLASH_LITE_MODEL;
+      const generationConfig = buildVertexGenerationConfig(maxTokens, jsonOutput, responseSchema,
+        levelModel ? undefined : thinkingBudget, model, levelModel ? VERTEX_FLASH_LITE_DEFAULT_THINKING : undefined);
       const accessToken = await vertexAccessToken(serviceAccountJson);
       return {
         url,
@@ -889,6 +893,9 @@ async function verifyGroundedGeneration(
     const region = Deno.env.get("GOOGLE_REGION");
     if (!sa?.trim() || !projectId?.trim() || !region?.trim()) {
       return { ok: false, reason: "verifier_provider_config_missing" };
+    }
+    if (!isVertexModelRegionSupported(evaluationModel, region.trim())) {
+      return { ok: false, reason: "verifier_provider_region_invalid" };
     }
     verifierAdapter = vertexAdapter(
       sa,

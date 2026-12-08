@@ -11,7 +11,7 @@ import {
   validateCeProviderResponse,
 } from "./ce-provider-response.ts";
 import { EVALUATOR_RESPONSE_SCHEMA } from "./ce-contract.ts";
-import { buildVertexGenerationConfig } from "./vertex-generation-config.ts";
+import { buildVertexGenerationConfig, buildVertexEndpoint } from "./vertex-generation-config.ts";
 
 const known = new Set(["chunk-a"]);
 const canonical = {
@@ -299,4 +299,33 @@ Deno.test("provider 54 Vertex schema enforces validator text bounds", () => {
     (properties.evidence.items as Record<string, unknown>).maxLength === CE_EVIDENCE_MAX_CHARS,
   );
   assert(properties.recommended_correction.maxLength === CE_CORRECTION_MAX_CHARS);
+});
+
+Deno.test("Vertex 3.5 Flash-Lite emits only explicit supported thinking levels", () => {
+  const model = "gemini-3.5-flash-lite";
+  for (const level of ["MINIMAL", "LOW", "MEDIUM", "HIGH"] as const) {
+    const config = buildVertexGenerationConfig(256, true, {type:"OBJECT", properties:{ok:{type:"BOOLEAN"}}}, undefined, model, level);
+    assert(JSON.stringify(config.thinkingConfig) === JSON.stringify({thinkingLevel:level}));
+    assert(config.responseMimeType === "application/json");
+  }
+  assert(JSON.stringify(buildVertexGenerationConfig(256,false,undefined,undefined,model).thinkingConfig) === '{"thinkingLevel":"MINIMAL"}');
+});
+Deno.test("Vertex 3.5 Flash-Lite rejects numeric budgets and invalid/mixed thinking configurations", () => {
+  const model = "gemini-3.5-flash-lite";
+  for (const f of [
+    ()=>buildVertexGenerationConfig(256,false,undefined,0,model),
+    ()=>buildVertexGenerationConfig(256,false,undefined,1024,model,"MINIMAL"),
+    ()=>buildVertexGenerationConfig(256,false,undefined,undefined,model,"INVALID" as never),
+    ()=>buildVertexGenerationConfig(256,false,undefined,undefined,"gemini-2.5-flash","MINIMAL"),
+  ]) { let rejected=false; try { f(); } catch { rejected=true; } assert(rejected); }
+});
+
+Deno.test("3.5 Flash-Lite uses exact supported endpoints and default sampling", () => {
+  const model = "gemini-3.5-flash-lite";
+  for (const [region,host] of [["global","aiplatform.googleapis.com"],["us","aiplatform.us.rep.googleapis.com"],["eu","aiplatform.eu.rep.googleapis.com"]]) {
+    assert(buildVertexEndpoint("test-project",region,model) === `https://${host}/v1/projects/test-project/locations/${region}/publishers/google/models/${model}:generateContent`);
+  }
+  let rejected=false; try { buildVertexEndpoint("test-project","asia-east2",model); } catch { rejected=true; } assert(rejected);
+  assert(!Object.hasOwn(buildVertexGenerationConfig(256,false,undefined,undefined,model),"temperature"));
+  assert(buildVertexGenerationConfig(256,false,undefined,0,"gemini-2.5-flash").temperature===0);
 });

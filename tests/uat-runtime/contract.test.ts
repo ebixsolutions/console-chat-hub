@@ -5,7 +5,7 @@ const run='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const meta={companyId:UAT_COMPANY,conversationId:'22222222-2222-4222-8222-222222222222',operationId:'generate-reply:test',slot:'generation',provider:'vertex',purpose:'generation',attempt:1,request:''};
 const url='https://us-central1-aiplatform.googleapis.com/v1/projects/test-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent';
 const payload=JSON.stringify({contents:[{role:'user',parts:[{text:'test'}]}],systemInstruction:{parts:[{text:'test'}]},generationConfig:{maxOutputTokens:1024,thinkingConfig:{thinkingBudget:1024}}});
-function config(){Deno.env.set('C3_TEMP_UAT_RUN_ID',run);Deno.env.set('C3_TEMP_UAT_SOURCE_REVISION',UAT_REVISION);Deno.env.set('GOOGLE_PROJECT_ID','test-project');Deno.env.set('GOOGLE_REGION','us-central1');}
+function config(){Deno.env.set('C3_TEMP_UAT_RUN_ID',run);Deno.env.set('C3_TEMP_UAT_SOURCE_REVISION',UAT_REVISION);Deno.env.set('GOOGLE_PROJECT_ID','test-project');Deno.env.set('GOOGLE_REGION','us-central1');for(const key of ['LLM_MODEL_GENERATION','LLM_MODEL_EVALUATION','LLM_MODEL_ASSIST'])Deno.env.set(key,'gemini-2.5-flash');}
 async function reject(f:()=>Promise<unknown>){let denied=false;try{await f()}catch{denied=true}eq(denied,true)}
 function fixture(){let dispatched=0;const events:string[]=[];let deny=false,replay=false,unknown=false,missing=false;const db={from:(table:string)=>({select:()=>({eq:(_key:string,id:string)=>({maybeSingle:async()=>({error:null,data:table==='company'?{id}:{id,company_id:UAT_COMPANY}})})})}),rpc:async(name:string,args:Record<string,unknown>)=>{events.push(name);if(deny)return {data:null,error:{code:'DENIED'}};return {error:null,data:name==='c3_uat_reserve_dispatch'?{run_id:run,identity:args.p_identity,state:'reserved',expires_epoch:Date.now()/1000+300,dispatch:!replay}:{state:args.p_state}}}};const upstream=(async(u:RequestInfo|URL)=>{if(String(u).endsWith(':countTokens'))return Response.json({totalTokens:120});dispatched++;events.push('provider');if(unknown)throw Error('timeout');return Response.json(missing?{}:{usageMetadata:{promptTokenCount:120,candidatesTokenCount:40,thoughtsTokenCount:10}})}) as typeof fetch;return {db,upstream,events,count:()=>dispatched,deny:()=>deny=true,replay:()=>replay=true,unknown:()=>unknown=true,missing:()=>missing=true};}
 Deno.test('synthetic production without trusted lease configuration denies; no legacy fallthrough',async()=>{Deno.env.delete('C3_TEMP_UAT_RUN_ID');await reject(async()=>uatRun(UAT_COMPANY));const f=fixture();f.deny();await reject(()=>accountedModelFetch(f.db,{...meta,request:payload},url,{method:'POST',body:payload},f.upstream));eq(f.count(),0)});
@@ -40,4 +40,25 @@ Deno.test('Provider HTTP failure retains unknown usage rather than fabricating z
  config();const f=fixture();const states:any[]=[];let code='';const db={...f.db,rpc:async(n:string,a:Record<string,unknown>)=>{if(n==='c3_uat_finalize_dispatch')states.push(a);return await f.db.rpc(n,a)}};
  try{await uatFetch(db,{...meta,request:payload},url,{method:'POST',body:payload},async u=>String(u).endsWith(':countTokens')?Response.json({totalTokens:120}):new Response('',{status:503}))}catch(e){code=(e as any).code}
  eq(code,'UAT_PROVIDER_OUTCOME_UNKNOWN');eq(states.at(-1).p_state,'unknown');eq(states.at(-1).p_input,null);eq(states.at(-1).p_output,null);
+});
+
+Deno.test('3.5 admission binds the trusted purpose endpoint, level and regional reservation',async()=>{
+ for(const region of ['global','us','eu']){
+  config();Deno.env.set('GOOGLE_REGION',region);Deno.env.set('LLM_MODEL_GENERATION','gemini-3.5-flash-lite');
+  const {buildVertexEndpoint}=await import('../../supabase/functions/_shared/vertex-generation-config.ts');
+  const endpoint=buildVertexEndpoint('test-project',region,'gemini-3.5-flash-lite');
+  const body=JSON.parse(payload);body.generationConfig.thinkingConfig={thinkingLevel:'MINIMAL'};const request=JSON.stringify(body);
+  const f=fixture();const reservations:Record<string,unknown>[]=[];const db={...f.db,rpc:async(n:string,a:Record<string,unknown>)=>{if(n==='c3_uat_reserve_dispatch')reservations.push(a);return f.db.rpc(n,a)}};
+  await uatFetch(db,{...meta,request},endpoint,{method:'POST',body:request},f.upstream);eq(f.count(),1);eq(reservations.length,2);
+  eq(reservations.map(x=>x.p_model),['gemini-3.5-flash-lite','gemini-3.5-flash-lite']);
+  eq(reservations[1].p_output_ceiling,2048);
+  eq(reservations[0].p_cost_microusd,Math.ceil(20000*(region==='global'?0.30:0.33)));
+  eq(reservations[1].p_cost_microusd,Math.ceil(20000*(region==='global'?0.30:0.33)+2048*(region==='global'?2.50:2.75)));
+  for(const thinkingConfig of [{thinkingBudget:0},{thinkingLevel:'HIGH'},{thinkingLevel:'MINIMAL',thinkingBudget:0},{}]){
+   const denied=fixture();body.generationConfig.thinkingConfig=thinkingConfig;const bad=JSON.stringify(body);await reject(()=>uatFetch(denied.db,{...meta,request:bad},endpoint,{method:'POST',body:bad},denied.upstream));eq(denied.count(),0);eq(denied.events,[]);
+  }
+  const denied=fixture();await reject(()=>uatFetch(denied.db,{...meta,request},endpoint.replace('gemini-3.5-flash-lite','gemini-2.5-flash'),{method:'POST',body:request},denied.upstream));eq(denied.events,[]);
+  // Current Production SQL's exact model denial must remain fail-closed.
+  const blocked=fixture();const oldRpc={...blocked.db,rpc:async()=>({data:null,error:{message:'UAT_PROVIDER_COST_DENIED'}})};await reject(()=>uatFetch(oldRpc,{...meta,request},endpoint,{method:'POST',body:request},blocked.upstream));eq(blocked.count(),0);
+ }config();
 });
