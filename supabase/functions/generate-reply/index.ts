@@ -1,5 +1,5 @@
 import {isReadingMixedQuantityRevision} from "../_shared/commerce-semantic-adapter.ts";
-import {isCommittedCustomerOwnedMutation} from "../_shared/commerce-source-owned-outcome.ts";
+import {isCommittedCustomerOwnedMutation,committedRequirementsReadback} from "../_shared/commerce-source-owned-outcome.ts";
 import {writeProtectedPipelineEvidence} from "../_shared/protected-pipeline-evidence.ts";
 import { resolveCatalogueVariantFollowup } from "../_shared/kb-product-record.ts";
 import { resolveFactualFollowup, buildFactualFollowupPrompt, factualSubject, literalFactualSubject } from "../_shared/conversation-semantic-contract.ts";
@@ -6134,9 +6134,19 @@ async function orchestrationGenerateReply(
   const _sourceOwnedReadingOutcome = Boolean(_a3Commerce &&
     (["reading_add_requirements_committed","reading_customer_facts_committed","reading_relative_quantity_committed","reading_partial_quantity_committed"].includes(_a3Commerce.reason) ||
       _a3Commerce.reason === "authoritative_scoped_lifecycle_applied" && _c3LifecycleReceipt?.reading));
-  const _readingUpdate = Boolean(_c3SourceOwnedMutationCommitted &&
+  // R27 option Yi: only the committed/read-demand terms can use the
+  // typed self-state readback proof. Never OR a readback into the whole gate.
+  // Reading ownership is provisional until the existing P4 real-model check.
+  const _r27Readback = _criticalE2ExpectedTenantId &&
+    _semanticPrepared?.recovery.source_verified===true && _quantityInputRevision!=null &&
+    !(["failed","missing","over_cap"].includes(_c3RecallSources.status)) && source_message_id===_h1SourceMessageId
+    ? committedRequirementsReadback({company_id:_criticalE2ExpectedTenantId,conversation_id,source_message_id:_h1SourceMessageId,
+      text:_h1LastMsg,source_verified:true,frame:_a3SemanticFrame,outcome:_a3Commerce,snapshot:_c3CommerceSnapshot,
+      previous:_semanticPrepared.commerce,previous_revision:_quantityInputRevision,memory:_c3Memory,
+      rows:[..._c3RecallSources.rows,{id:_h1SourceMessageId,content:_h1LastMsg}],language:_a3SemanticFrame?.language??_visitorLang}) : null;
+  const _readingUpdate = Boolean((_r27Readback!==null ? true : _c3SourceOwnedMutationCommitted) &&
     !_mixedRequest && !_explicitHandoffRequested &&
-    !_currentFactualRequest?.transaction_required && !_currentFactualRequest?.requested_facts.length && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
+    !_currentFactualRequest?.transaction_required && (_r27Readback!==null ? true : !_currentFactualRequest?.requested_facts.length) && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg)) &&
     !_factualContextLimit && !_criticalE2ThreatSignal && !resolveAuthoritativeComplianceReview(_criticalE2ExpectedTenantId) &&
     classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" && _criticalE2ExpectedTenantId &&
     _c3Memory && _c3CommerceSnapshot && _c3Memory.company_id === _criticalE2ExpectedTenantId && _c3Memory.conversation_id === conversation_id &&
@@ -6454,7 +6464,8 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
       },
     );
   }
-  const _c3CommerceReply = _c3ResolvedAddressCorrection?.reply ??
+  const _r27Selected = _readingUpdate && _r27Readback!==null;
+  const _c3CommerceReply = _r27Selected ? _r27Readback : _c3ResolvedAddressCorrection?.reply ??
     (_a3Commerce?.reason === "explicit_address_correction_applied"
       ? null
       : _a3Commerce?.reply ?? null);
@@ -6464,10 +6475,10 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
         "previous_quote_not_authoritative_for_current_price"
       ? historicalQuoteValidityReply(_visitorLang)
       : _c3CommerceReply;
-    const commerceRoute = _c3ResolvedAddressCorrection
+    const commerceRoute = _r27Selected ? "commerce_state_answer" : _c3ResolvedAddressCorrection
       ? "commerce_state_answer"
       : _a3Commerce!.route;
-    const commerceAuthority = _c3ResolvedAddressCorrection
+    const commerceAuthority = _r27Selected ? "CONVERSATION_STATE" : _c3ResolvedAddressCorrection
       ? "CONVERSATION_STATE"
       : _a3Commerce!.authority;
     const commerceRevision = _c3ResolvedAddressCorrection
@@ -6478,8 +6489,9 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
       : _a3Commerce!.persist_result;
     const commercePersistenceClassification =
       classifyCommerceStatePersistenceResult(commercePersistResult);
-    const commerceReason = _c3ResolvedAddressCorrection?.reason ??
+    const commerceReason = _r27Selected ? "committed_customer_requirements_readback" : _c3ResolvedAddressCorrection?.reason ??
       _a3Commerce!.reason;
+    const commerceStatePath = _r27Selected ? "commerce.authoritative_projection" : _a3Commerce?.state_path ?? null;
     const protectedCountRead=selectB2ProtectedCustomerCountRead(_c3ResolvedAddressCorrection?null:_a3Commerce,{
       company_id:_criticalE2ExpectedTenantId??null,conversation_id,source_message_id,
       language:_visitorLang==="en"?"en":_visitorLang==="zh-CN"?"zh-CN":"zh-TW"});
@@ -6501,12 +6513,12 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
         commerce_reason: commerceReason,
         ...(commerceReason==="reading_partial_quantity_committed"?{service_action:"partial_answer_then_question"}:{}),
         contextual_decision: _a3Commerce?.contextual_decision ?? null,
-        commerce_state_path: _a3Commerce?.state_path ?? null,
+        commerce_state_path: commerceStatePath,
         commerce_state_readback_proof: _c3CommerceSnapshot &&
-            _a3Commerce?.state_path
+            commerceStatePath
           ? buildB2AuthoritativeReadbackProof(
             _c3CommerceSnapshot.state,
-            _a3Commerce.state_path,
+            commerceStatePath,
           )
           : null,
         // A source-proved comparison or a non-writing rejected interpretation
