@@ -7163,8 +7163,8 @@ export async function runCommerceStateRuntime(
        canonicalF4State(b2JourneyTransactionBoundary(state))!==canonicalF4State(b2JourneyTransactionBoundary(persisted.previous_state)))return invalid();
     const value=String(target.quantity)+" "+target.quantity_evidence.unit;
     const reply=language==="en"?`Updated ${label} to ${value}. I have not recorded the remaining attribute. Could you clarify that detail?`:
-      language==="zh-CN"?`已将${label}数量更新为 ${value}。其余属性尚未记录。可否再说明该项属性？`:
-      `已將${label}數量更新為 ${value}。其餘屬性尚未記錄。可否再說明該項屬性？`;
+      language==="zh-CN"?`已将${label}数量更新为 ${value}。其余属性尚未记录。请提供所需属性的详细内容。`:
+      `已將${label}數量更新為 ${value}。其餘屬性尚未記錄。請提供所需屬性的詳細內容。`;
     return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
       reason:"reading_partial_quantity_committed",state_path:`entities.${readback.state.entities.indexOf(target)}.quantity`,route:"commerce_state_answer"};
   }
