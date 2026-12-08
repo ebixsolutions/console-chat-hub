@@ -1,3 +1,4 @@
+import {isReadingMixedQuantityRevision} from "../_shared/commerce-semantic-adapter.ts";
 import {isCommittedCustomerOwnedMutation} from "../_shared/commerce-source-owned-outcome.ts";
 import {writeProtectedPipelineEvidence} from "../_shared/protected-pipeline-evidence.ts";
 import { resolveCatalogueVariantFollowup } from "../_shared/kb-product-record.ts";
@@ -5251,7 +5252,7 @@ async function orchestrationGenerateReply(
         .map(demand => ({...demand, question:demand.source_quote, constraints:{}, customer_correction:false}));
     _kbSemanticFrame = applyCustomerRequestDecision(_a3SemanticFrame, _customerRequestDecision);
   }
-  const _f4SourceGuard = isF4AddBackgroundFrame(_a3SemanticFrame)||isEvidenceOnlyCustomerFactUpdate(_a3SemanticFrame);
+  const _f4SourceGuard = isF4AddBackgroundFrame(_a3SemanticFrame)||isEvidenceOnlyCustomerFactUpdate(_a3SemanticFrame)||isReadingMixedQuantityRevision(_a3SemanticFrame);
   const _c3PreMemoryResolution = resolveCanonicalCommerceResolution({
     outcome: _a3Commerce,
     authoritative_address_correction: false,
@@ -5493,6 +5494,8 @@ async function orchestrationGenerateReply(
               requested_facts: _currentFactualRequest.requested_facts,
             } : undefined,
             f4_source_guard:_f4SourceGuard,
+            committed_partial_quantity_entity_id:_c3SourceOwnedMutationCommitted&&_a3Commerce?.reason==="reading_partial_quantity_committed"
+              ?_a3SemanticFrame?.entities[0]?.entity_ref:undefined,
             customer_fact_delta: (_f4SourceGuard
               ? (_c3SourceOwnedMutationCommitted||_f4MixedContextCommitted?_a3Commerce?.source_owned_add_context_facts??[]:[])
               : _a3SemanticFrame?.customer_facts??[]).map(f=>({...f,authority:"customer" as const,source_message_id:_h1SourceMessageId})),
@@ -6129,7 +6132,7 @@ async function orchestrationGenerateReply(
   // A committed source-owned result is the only admission for these mutations.
   // Do not reconstruct an alternate lexical proof from the original frame.
   const _sourceOwnedReadingOutcome = Boolean(_a3Commerce &&
-    (["reading_add_requirements_committed","reading_customer_facts_committed","reading_relative_quantity_committed"].includes(_a3Commerce.reason) ||
+    (["reading_add_requirements_committed","reading_customer_facts_committed","reading_relative_quantity_committed","reading_partial_quantity_committed"].includes(_a3Commerce.reason) ||
       _a3Commerce.reason === "authoritative_scoped_lifecycle_applied" && _c3LifecycleReceipt?.reading));
   const _readingUpdate = Boolean(_c3SourceOwnedMutationCommitted &&
     !_mixedRequest && !_explicitHandoffRequested &&
@@ -6496,6 +6499,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
         commerce_state_persistence_classification:
           commercePersistenceClassification,
         commerce_reason: commerceReason,
+        ...(commerceReason==="reading_partial_quantity_committed"?{service_action:"partial_answer_then_question"}:{}),
         contextual_decision: _a3Commerce?.contextual_decision ?? null,
         commerce_state_path: _a3Commerce?.state_path ?? null,
         commerce_state_readback_proof: _c3CommerceSnapshot &&

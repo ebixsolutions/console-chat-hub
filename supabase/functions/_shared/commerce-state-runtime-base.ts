@@ -78,7 +78,7 @@ import {
   semanticFrameToEntityHints,
   semanticFrameToStateEvents,
   bindReadingQuantities, bindReadingNameOnlySubjects, readingFactTokenOwnership, type ReadingQuantityBinding,
-  readingQuantityStateEvents,
+  readingQuantityStateEvents, isReadingMixedQuantityRevision,
   readingLifecycleTarget,
   sourceBoundMixedCustomerFactEvents,
   sourceBoundCustomerDeclarationClauses,
@@ -5140,6 +5140,17 @@ function f4PlanReceipt(original:CommerceRuntimeInput,revision:number,plan:NonNul
 function sourceBoundTurnReduction(previous: ConversationCommerceState, input: CommerceRuntimeInput,
   hints: CommerceTurnEntityHint[], sourceContext?: ContextualSourceContext): { state: ConversationCommerceState; rejected: boolean; dimension_rejected?: boolean; f4_plan_receipt?:string } {
   const frame = input.semantic_frame;
+  if(isReadingMixedQuantityRevision(frame)){
+    const checked=readingQuantityStateEvents(input,previous,sourceContext?.state_revision??0);
+    const quantity=sourceBoundQuantityUnit(input,previous);
+    // Do not let a rejected structured quantity fall back to a legacy writer.
+    // The existing exact named quantity verifier also binds the count to its
+    // own clause, not a different subject or a residual attribute.
+    if(checked?.kind!=='handled'||checked.bindings.length!==1||!quantity||
+       checked.bindings[0].entity_id!==quantity.entity_id||checked.bindings[0].quantity!==quantity.quantity||
+       checked.bindings[0].unit!==quantity.unit||hasProtectedTransactionLifecycle(previous.conversion))
+      return {state:previous,rejected:true};
+  }
   if(hasScopedAreaProposal(frame)){
     const receipt=verifiedScopedAreaProposal({state:previous,context:sourceContext,text:input.text,frame,history:input.history});
     return receipt?{state:reduceCommerceState(previous,[{type:"SET_CUSTOMER_CONSTRAINT",key:SCOPED_AREA_KEY,value:receipt}]),rejected:false}:{state:previous,rejected:true};
@@ -5546,7 +5557,7 @@ export async function persistCommerceTurn(
   // A selected plan is re-derived from the actual same-ticket Visitor below.
   const initialCompletion=sourceBoundQuantityUnit(input,previous);
   const initialSubject=initialCompletion?.initial_completion?previous.entities.find(e=>e.entity_id===initialCompletion.entity_id):null;
-  const readingMutation=!!initialSubject||!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||isEvidenceOnlyCustomerFactUpdate(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
+  const readingMutation=isReadingMixedQuantityRevision(input.semantic_frame)||!!initialSubject||!!prewritePlan||isF4AddBackgroundFrame(input.semantic_frame)||isEvidenceOnlyCustomerFactUpdate(input.semantic_frame)||readingQuantityStateEvents(input,previous,expected)!==null ||
     readingLifecycleTarget(input,previous)?.kind==="one";
   if(readingMutation){
     try {
@@ -5571,6 +5582,11 @@ export async function persistCommerceTurn(
         const prior=originals.data.find(r=>r.id===initialSubject.provenance.source_message_id);
         if(!prior||prior.role!=="visitor"||typeof prior.content!=="string"||prior.id===input.source_message_id||
           !sourceOwnedSubjectLabels(initialSubject).some(label=>matchesReferenceLabel(prior.content as string,label)))throw Error("initial subject lineage");
+      }
+      if(isReadingMixedQuantityRevision(input.semantic_frame)){
+        const target=previous.entities.find(e=>e.entity_id===input.semantic_frame!.entities[0].entity_ref);
+        const verifiedRows=originals.data.filter(r=>r.role==="visitor").map(r=>({id:String(r.id),content:String(r.content)}));
+        if(!target||!verifyCommerceQuantityEvidence(target,{...input,revision:expected},verifiedRows))throw Error("prior quantity proof");
       }
       input={...input,text:row.content,history:originals.data.map((r:Record<string,unknown>)=>({id:String(r.id),role:String(r.role),content:String(r.content)}))};
     }catch{return{previous_state:previous,state:previous,previous_revision:expected,revision:expected,result:"unverified_customer_requirement"};}
@@ -7118,6 +7134,39 @@ export async function runCommerceStateRuntime(
           reason:"reading_relative_quantity_committed", state_path:`entities.${readback.state.entities.indexOf(target)}.quantity`, route:"commerce_state_answer"};
       }
     }
+  }
+  if(persisted.result==="success"&&isReadingMixedQuantityRevision(reading)){
+    const invalid=():CommerceRuntimeOutcome=>({authority:"CONVERSATION_STATE",reply:null,revision:persisted.revision,
+      persist_result:"quantity_unit_readback_unverified",reason:"quantity_unit_commit_unverified",route:"commerce_state_answer"});
+    let readback:LoadedCommerceState;
+    try{readback=await loadCommerceState(db,input.conversation_id,input.company_id,true);}catch{return invalid();}
+    const targetId=reading!.entities[0].entity_ref;
+    const old=persisted.previous_state.entities.find(e=>e.entity_id===targetId);
+    const target=readback.state.entities.find(e=>e.entity_id===targetId);
+    if(!old||!target||readback.revision!==persisted.previous_revision+1||readback.revision!==persisted.revision||
+       canonicalF4State(readback.state)!==canonicalF4State(state))return invalid();
+    const rows=await verifiedQuantitySources(db,input,readback.state,input.source_message_id,old.quantity_evidence?.source_message_id);
+    // Include recursive predecessor proof rows, even when the current literal
+    // replacement no longer references those base sources.
+    const priorRows=await verifiedQuantitySources(db,input,persisted.previous_state,input.source_message_id);
+    if(!rows||!priorRows||rows.find(r=>r.id===input.source_message_id)?.content!==recapOriginalText||
+       !verifyCommerceQuantityEvidence(old,{...input,revision:persisted.previous_revision},priorRows)||
+       !verifyCommerceQuantityEvidence(target,{...input,revision:readback.revision},rows))return invalid();
+    const exactInput={...runtimeInput,text:recapOriginalText,history:priorRows.map(r=>({...r,role:"visitor"}))};
+    const checked=readingQuantityStateEvents(exactInput,persisted.previous_state,persisted.previous_revision);
+    const bound=checked?.kind==="handled"&&checked.bindings.length===1?checked.bindings[0]:null;
+    const expected=checked?.kind==="handled"?reduceCommerceState(persisted.previous_state,checked.events):null;
+    const label=customerOwnedDisplayLabel(target);
+    if(!bound||!expected||!label||bound.entity_id!==targetId||target.provenance.source_message_id!==input.source_message_id||
+       target.quantity_evidence?.source_message_id!==input.source_message_id||
+       canonicalF4State(expected)!==canonicalF4State(readback.state)||
+       canonicalF4State(b2JourneyTransactionBoundary(state))!==canonicalF4State(b2JourneyTransactionBoundary(persisted.previous_state)))return invalid();
+    const value=String(target.quantity)+" "+target.quantity_evidence.unit;
+    const reply=language==="en"?`Updated ${label} to ${value}. I have not recorded the remaining attribute. Could you clarify that detail?`:
+      language==="zh-CN"?`已将${label}数量更新为 ${value}。其余属性尚未记录，请再确认该项资料。`:
+      `已將${label}數量更新為 ${value}。其餘屬性尚未記錄，請再確認該項資料。`;
+    return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
+      reason:"reading_partial_quantity_committed",state_path:`entities.${readback.state.entities.indexOf(target)}.quantity`,route:"commerce_state_answer"};
   }
   const quantityUnit = sourceBoundQuantityUnit(runtimeInput, persisted.previous_state);
   const pureQuantityTurn = quantityUnit && runtimeInput.semantic_frame?.requested_facts.length === 0 &&

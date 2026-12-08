@@ -278,17 +278,46 @@ export function bindReadingNameOnlySubjects(input:ReadingQuantityInput,state:Con
   return bindReadingQuantityProposals(input,state,revision,true);
 }
 
+/** B: a proposed absolute correction with a separate, not yet authorized
+ * attribute facet. This is a scope discriminator, never write authority. */
+export function isReadingMixedQuantityRevision(f:CommerceSemanticFrame|null|undefined):boolean {
+  return !!f&&f.operation==='UPDATE_ITEM'&&f.customer_correction&&!f.additive&&
+    f.intent==='customer_requirement'&&f.entities.length===1&&f.entities[0].quantity!==null&&
+    Object.keys(persistedSemanticAttributes(f.entities[0])).length>0&&
+    !Object.keys(f.entities[0].constraints).length&&!Object.hasOwn(f.entities[0].attributes,'dimension_source_proofs')&&
+    !!f.demands?.length&&!f.requested_facts.length&&!f.customer_facts?.length;
+}
+
 export function readingQuantityStateEvents(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number):
   {kind:'handled';events:CommerceStateEvent[];bindings:ReadingQuantityBinding[]}|{kind:'rejected';reason:string}|null {
   const f=input.semantic_frame;
   if(!f||!f.demands?.length||!['ADD_ITEM','SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)||!f.entities.length)return null;
   // Other typed requirement/dimension consumers retain their existing proof
   // boundary. This quantity path cannot independently admit nested facts.
+  const mixedRevision=isReadingMixedQuantityRevision(f);
   if(f.entities.some(e=>Object.keys(e.constraints).length||Object.entries(persistedSemanticAttributes(e)).some(([,v])=>
-    typeof v!=='string'||!input.text.normalize('NFKC').includes(v.normalize('NFKC')))))return null;
+    typeof v!=='string'||!input.text.normalize('NFKC').includes(v.normalize('NFKC')))))
+    return mixedRevision?{kind:'rejected',reason:'UNBOUND_RESIDUAL_ATTRIBUTE'}:null;
   if(f.entities.every(e=>e.quantity===null))return null;
   if(![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>['none','unknown'].includes(v)))return null;
   const result=bindReadingQuantities(input,state,revision);if(!result.valid)return{kind:'rejected',reason:result.reason};
+  if(mixedRevision){
+    const b=result.bindings[0],old=b?.previous,d=f.demands?.[0];
+    // One existing, active, customer-owned subject and a single current
+    // literal count. The shared speech/control guard rejects conditional,
+    // read-only and negated instructions regardless of Reading labels.
+    if(result.bindings.length!==1||!old||!old.quantity_evidence||!b.token||!b.evidence||
+      b.evidence.kind!=='literal'||old.attributes.unit!==b.unit||
+      ['confirmed','cancelled','deferred','superseded'].includes(old.status)||
+      f.demands?.length!==1||!d||d.source_type!=='general'||!d.customer_correction||
+      d.requested_facts.length||Object.keys(d.constraints).length||d.subject_refs.length!==1||
+      d.subject_refs[0]!==old.entity_id||b.proposed.entity_ref!==old.entity_id||
+      f.referents.length!==1||f.referents[0].source!=='persistent_state'||f.referents[0].ref!==old.entity_id||
+      f.referents[0].confidence<.72||!sourceBoundPoliteQuote(input.text,d.source_quote)||
+      literalCommerceNumberTokens(input.text).length!==1||
+      !sourceBoundInitialQuantityCompletionScope(input.text,f,b.token.text,old.entity_id,b.proposed.name))
+      return{kind:'rejected',reason:'UNPROVEN_MIXED_QUANTITY_REVISION'};
+  }
   const p:CommerceProvenance={source_type:'customer',source_message_id:input.source_message_id,recorded_at:input.occurred_at??null};
   const events:CommerceStateEvent[]=[];
   for(const b of result.bindings){

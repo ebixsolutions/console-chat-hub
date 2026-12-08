@@ -1,6 +1,8 @@
 import type { CommerceSemanticFrame } from "./commerce-semantic-frame.ts";
 import type { CommerceRuntimeOutcome } from "./commerce-state-runtime-base.ts";
 import type { RecallCommerceSnapshot } from "./conversation-recall.ts";
+import { isReadingMixedQuantityRevision } from "./commerce-semantic-adapter.ts";
+import { verifyCommerceQuantityEvidence } from "./commerce-state-contract.ts";
 import { isEvidenceOnlyCustomerFactUpdate } from "./commerce-fact-evidence.ts";
 import { sourceBoundInformationSeeking } from "./commerce-state-authority.ts";
 import { verifyEntityLifecycleTransition } from "./b2-journey-progress-contract.ts";
@@ -45,6 +47,16 @@ export function isCommittedCustomerOwnedMutation(input: {
       s.company_id !== input.company_id || s.conversation_id !== input.conversation_id ||
       s.source_message_id !== input.source_message_id || s.revision !== o.revision) return false;
 
+  if(o.reason==="reading_partial_quantity_committed"){
+    if(!isReadingMixedQuantityRevision(f))return false;
+    const target=s.state.entities.find(e=>e.entity_id===f.entities[0].entity_ref);
+    return !!target&&target.provenance.source_type==="customer"&&target.provenance.source_message_id===input.source_message_id&&
+      target.quantity_evidence?.kind==="literal"&&target.quantity_evidence.source_message_id===input.source_message_id&&
+      target.quantity_evidence.state_revision===s.revision&&target.quantity===f.entities[0].quantity&&
+      target.attributes.unit===f.entities[0].unit&&
+      o.state_path===`entities.${s.state.entities.indexOf(target)}.quantity`&&
+      verifyCommerceQuantityEvidence(target,{...input,revision:s.revision},[{id:input.source_message_id,content:input.text}]);
+  }
   if (o.reason === "reading_customer_facts_committed") {
     if(!isEvidenceOnlyCustomerFactUpdate(f)||!o.source_owned_add_context_facts?.length||
       o.source_owned_add_context_facts.length!==f.customer_facts?.length)return false;

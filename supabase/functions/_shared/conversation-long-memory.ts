@@ -883,6 +883,7 @@ function f4ProjectionMatches(memory:CanonicalConversationMemory,
 
 export function buildCanonicalConversationMemory(args: {
   f4_source_guard?: boolean;
+  committed_partial_quantity_entity_id?: string;
   request_decision?: CustomerRequestDecision;
   customer_fact_delta?: ConversationMemoryFact[];
   committed_scoped_correction?: B2TrustedScopedJourneyProgress | null;
@@ -1102,7 +1103,14 @@ export function buildCanonicalConversationMemory(args: {
   const canonicalEntityFacts: ConversationMemoryFact[] = (args.commerce_state?.entities ?? []).filter(e=>!['deferred','cancelled'].includes(e.status)).flatMap(e=>[
     ...(customerRequestedQuantity(e) === null ? [] : [{key:`entity:${e.entity_id}:quantity`,value:e.quantity,authority:"canonical_commerce" as const,entity_id:e.entity_id,source_message_id:e.quantity_evidence?.source_message_id??e.provenance.source_message_id}]),
     ...(typeof e.attributes.requested_date === "string" ? [{key:`entity:${e.entity_id}:requested_date`,value:e.attributes.requested_date,authority:"customer" as const,entity_id:e.entity_id,source_message_id:e.provenance.source_message_id}] : [])]);
-  const currentTopic = sourceBoundFactualGoal || sourceBoundGuidanceGoal || sourceBoundCustomerFactGoal || (!currentSourceText
+  // A partial committed quantity may establish the verified subject topic,
+  // never the unproved residual attribute text in the raw visitor message.
+  const partialEntity=args.committed_partial_quantity_entity_id&&args.f4_source_guard
+    ?args.commerce_state?.entities.find(e=>e.entity_id===args.committed_partial_quantity_entity_id&&
+      e.provenance.source_type==="customer"&&e.quantity_evidence?.source_message_id===args.source_message_id&&
+      e.quantity_evidence?.state_revision===args.commerce_state_revision):null;
+  const partialTopic=partialEntity?businessMessageText(partialEntity.attributes.product_name)||null:null;
+  const currentTopic = partialTopic || sourceBoundFactualGoal || sourceBoundGuidanceGoal || sourceBoundCustomerFactGoal || (!currentSourceText
     ? businessMessageText(prior?.current_topic) || businessMessageText(args.commerce_state?.current_topic) || runtime.current_topic || null
     : businessMessageText(args.commerce_state?.current_topic) || runtime.current_topic || businessMessageText(prior?.current_topic) || null);
   const memory: CanonicalConversationMemory = {
@@ -1188,7 +1196,7 @@ export function buildCanonicalConversationMemory(args: {
     pending_actions: uniqueStrings([...commerce.pending_actions,...lifecycle.filter(item=>item.status === "pending" && item.resolution?.includes("professional")).map(item=>item.text)],MAX_ACTIONS),
     prior_topics: uniqueStrings([...runtime.prior_topics.slice().reverse(), ...(prior?.prior_topics ?? [])], MAX_TOPICS).reverse(),
     current_topic: currentTopic,
-    current_topic_source_message_id: sourceBoundFactualGoal || sourceBoundGuidanceGoal || sourceBoundCustomerFactGoal
+    current_topic_source_message_id: partialTopic || sourceBoundFactualGoal || sourceBoundGuidanceGoal || sourceBoundCustomerFactGoal
       ? args.source_message_id : currentTopic === prior?.current_topic ? prior?.current_topic_source_message_id ?? null : null,
     grounded_reference_lineage: [...new Map([...lineage(args.newest_first), ...(prior?.grounded_reference_lineage ?? [])]
       .map(item => [`${item.source_message_id}:${item.document_id}:${item.evidence_chunk_ids.join(",")}`, item])).values()].slice(0, MAX_LINEAGE),
@@ -1377,6 +1385,7 @@ export function composeBoundedGenerationEnvelope(args: {
 
 export async function refreshConversationLongMemory(client: LongMemoryDbClient, args: {
   f4_source_guard?: boolean;
+  committed_partial_quantity_entity_id?: string;
   source_factual_turn?: boolean;
   factual_read_request?: FactualReadRequest;
   request_decision?: CustomerRequestDecision;
