@@ -1763,7 +1763,7 @@
     "supabase/functions/_shared/contextual-customer-update.ts": "f1cb998ccb6754f637fda60761525c171976d597d860d432cd1df4a980104441",
     "supabase/functions/_shared/contextual-customer-update.test.ts": "307b24b541d9dc04bcec5f1a22f17eea7169f588e55fb424c69225f3d4a12e9d",
     "supabase/functions/_shared/commerce-state-canonical-dimension.test.ts": "0841b7fead5502e087b33671de3c07434b03bc736c13b4905b38ab065ad344ce",
-    "supabase/functions/_shared/commerce-semantic-frame.ts": "e8a1bde5ddc860e5ab96dd56d1a7d9acab03f1baea4e916c674e9f4118a331b7",
+    "supabase/functions/_shared/commerce-semantic-frame.ts": "43df799993897c1eb046c8c5c9ef2fc957c9f9c769819716b77e59ab97581f8f",
     "supabase/functions/_shared/commerce-state-contextual-scope-runtime.test.ts": "0e7aca5bd72020f05cc78f83ff36b7a2e7d586601f1f042f6409d636cec8da92",
     "tests/task1-director/contextual-guidance-register.mjs": "9ff7a611d9e535e5ea3e663f1682e02c7a1daf681aed056e2f7fd550e3e8016e",
     "tests/task1-director/contextual-guidance-runner.mjs": "dafaa1ff544ad8b2782feda1d7464f1604259f45f68d6404fc3eba25fa2d6090",
