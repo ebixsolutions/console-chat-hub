@@ -5,6 +5,15 @@
 import type { CommerceEntity, ConversationCommerceState } from "./commerce-state-contract.ts";
 import { matchesReferenceLabel } from "./industry-agent-registry.ts";
 const clean = (v: unknown): string => typeof v === "string" ? v.normalize("NFKC").trim().toLowerCase().slice(0,160) : "";
+/** Existing source-pointer recognition, shared without new language terms.
+ * Read callers retain the same non-global predicate; the span helper gives
+ * exact original positions only, never state-write authority. */
+export const COMMERCE_SOURCE_POINTER_PATTERN = /(?:嗰|呢|這|这|那)(?:一)?(?:款|部|個|个|件|項|项)|佢|它|^其|\b(?:it|its|this|that|these|those|same|previous|earlier)\b/iu;
+export function literalSourcePointerSpans(source:string):Array<{start:number;end:number;text:string}> {
+  return [...source.matchAll(new RegExp(COMMERCE_SOURCE_POINTER_PATTERN.source,
+    COMMERCE_SOURCE_POINTER_PATTERN.flags+"g"))].map(m=>({start:m.index!,end:m.index!+m[0].length,text:m[0]}));
+}
+
 export function sourceOwnedSubjectLabels(e: CommerceEntity): string[] {
   if (e.provenance.source_type !== "customer") return [];
   return [...new Set([e.model,e.attributes.product_name,e.attributes.name,e.attributes.original_name,e.attributes.display_name,e.attributes.sku,

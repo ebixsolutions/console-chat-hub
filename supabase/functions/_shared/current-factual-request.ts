@@ -1,4 +1,5 @@
 import {knownCommerceQuantity} from "./commerce-state-contract.ts";
+import { COMMERCE_SOURCE_POINTER_PATTERN as POINTER } from "./commerce-subject-resolution.ts";
 import {
   classifyCanonicalConversationTurn, factualSubject, literalFactualSubject, resolveFactualFollowup,
   type SemanticHistoryRow,
@@ -99,7 +100,7 @@ const clean = (value: unknown): string => typeof value === "string" ? value.norm
 const norm = (value: unknown): string => clean(value).toLowerCase();
 const unique = (values: string[]) => [...new Map(values.filter(Boolean).map(value => [norm(value), value])).values()];
 const STOCK = /(?:庫存|库存|現貨|现货|有冇貨|有無貨|有无货|有沒有貨|有没有货|有貨|有货|剩幾多|剩多少|\b(?:stock|inventory|availability|available)\b|how many.+left)/iu;
-const POINTER = /(?:嗰|呢|這|这|那)(?:一)?(?:款|部|個|个|件|項|项)|佢|它|^其|\b(?:it|its|this|that|these|those|same|previous|earlier)\b/iu;
+// POINTER is the existing shared literal source-reference recognizer.
 const PLURAL_POINTER = /(?:嗰|呢|這|这|那)(?:兩|两|幾|几)(?:款|部|個|个|件|項|项)|\b(?:(?:these|those)\s+(?:models?|products?|items?|options?|services?)|both|all of them)\b/iu;
 const TOPIC_BOUNDARY = /(?:換個話題|换个话题|轉個話題|转个话题|不談|不谈|改問|改问|轉去|转去)|\b(?:different topic|another topic|switch(?:ing)? to|mov(?:e|ing) to|forget that)\b/iu;
 const FACET_ONLY_LABEL = /^(?:price|cost|features?|specs?|specifications?|stock|inventory|availability|available|policy|details?|how much|how many left|in|and|or|only|just|the|what|how|is|are|功能|價錢|价钱|價格|价格|庫存|库存|現貨|现货|規格|规格|呢|呀|嗎|吗|貨|货)$/iu;

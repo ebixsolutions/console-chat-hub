@@ -20,7 +20,7 @@ import { bindCustomerFactEvidence, sourceBoundHarmlessRemark, verifyBoundCustome
  */
 
 import { matchesReferenceLabel } from "./industry-agent-registry.ts";
-import { resolveSourceOwnedSubject,sourceOwnedSubjectLabels,customerOwnedDisplayLabel,safeCustomerDisplayText,canonicalUnitPartitions,renderCanonicalUnitPartition } from "./commerce-subject-resolution.ts";
+import { resolveSourceOwnedSubject,literalSourcePointerSpans,sourceOwnedSubjectLabels,customerOwnedDisplayLabel,safeCustomerDisplayText,canonicalUnitPartitions,renderCanonicalUnitPartition } from "./commerce-subject-resolution.ts";
 import {
   type ConversationCommerceState,
   type CommerceQuantityEvidence,
@@ -28,7 +28,7 @@ import {
   isConversationCommerceState,
   knownCommerceQuantity,
   totalKnownCommerceQuantity,
-  verifyCommerceQuantityEvidence, literalCommerceNumberTokens,
+  verifyCommerceQuantityEvidence, literalCommerceNumberTokens, literalCommerceQuantityTokens,
 } from "./commerce-state-contract.ts";
 import { isCanonicalConversationMemory } from "./conversation-long-memory.ts";
 import { exactProductIdentifiers } from "./natural-customer-response.ts";
@@ -3101,6 +3101,31 @@ function quantityMutationResidue(residue:string):string {
 /** A reading may propose a replacement count/unit; only the current Visitor
  * literal bound to one existing customer subject supplies the value. No unit
  * equivalence, translation, industry vocabulary or historical text is used. */
+/** Initial-null completion owns one literal quantity, not every numeral.
+ * An existing literal reference may account for the extra numeral.
+ * All enclosing persistent-reference, tenant, operation, unit, lifecycle
+ * and competing-subject proofs remain mandatory. */
+function hasSingleInitialQuantityOccurrence(source:string,token:{text:string;start:number;end:number;value:number;unit:string}):boolean {
+  const numbers=literalCommerceNumberTokens(source);
+  if(numbers.length===1)return true;
+  if(numbers.length!==2||source.length>1600||!token.unit||
+      !Number.isSafeInteger(token.start)||!Number.isSafeInteger(token.end)||
+      token.start<0||token.end<=token.start||token.end>source.length||
+      source.slice(token.start,token.end)!==token.text||
+      splitCustomerOperationClauses(source).length!==1)return false;
+  const quantities=literalCommerceQuantityTokens(source,token.unit);
+  if(quantities.length!==1||quantities[0].start!==token.start||
+      quantities[0].end!==token.end||quantities[0].value!==token.value||
+      quantities[0].text!==token.text)return false;
+  const owned=numbers.filter(n=>n.start===token.start&&n.end<token.end&&n.value===token.value);
+  if(owned.length!==1)return false;
+  const remaining=numbers.filter(n=>n!==owned[0]);
+  const pointers=literalSourcePointerSpans(source);
+  if(remaining.length!==1||pointers.length!==1)return false;
+  const reference=pointers[0],other=remaining[0];
+  return reference.start<other.start&&other.end<reference.end&&reference.end<=token.start;
+}
+
 export function sourceBoundQuantityUnit(
   input: CommerceRuntimeInput,
   previous: ConversationCommerceState,
@@ -3148,13 +3173,13 @@ export function sourceBoundQuantityUnit(
       [frame.transaction_state,frame.payment_state,frame.booking_state,frame.fulfillment_state].every(v=>v==="none"||v==="unknown") &&
       !Object.keys(proposed.attributes).length && !Object.keys(proposed.constraints).length &&
       !isReadOnlyCommerceQuestion(input.text,frame) &&
-      previous.entities.filter(e=>!["cancelled","deferred","superseded"].includes(e.status)).length===1 &&
-      literalCommerceNumberTokens(input.text).length===1) {
+      previous.entities.filter(e=>!["cancelled","deferred","superseded"].includes(e.status)).length===1) {
     const proof=bindReadingQuantities(input,previous,0);
     const bound=proof.valid&&proof.bindings.length===1?proof.bindings[0]:null;
     if (bound?.previous?.entity_id===target.entity_id && bound.token && bound.unit &&
         bound.quantity===proposed.quantity &&
         (target.attributes.unit==null||target.attributes.unit===bound.unit) &&
+        hasSingleInitialQuantityOccurrence(input.text,bound.token) &&
         sourceBoundInitialQuantityCompletionScope(input.text,frame,bound.token.text,target.entity_id,proposed.name)) {
       const named=matchesReferenceLabel(input.text,name);
       const residue=input.text.slice(0,bound.token.start)+input.text.slice(bound.token.end);
