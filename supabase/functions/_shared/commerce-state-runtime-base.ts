@@ -3188,7 +3188,17 @@ export function sourceBoundQuantityUnit(
       const competing=previous.entities.some(entity=>
         entity.entity_id!==target.entity_id &&
         sourceOwnedSubjectLabels(entity).some(label=>matchesReferenceLabel(residue,label)));
-      if (!competing && (named || quantityMutationUnitKind(bound.unit)==="generic"))
+      // Initial completion already has a unique active customer subject and a
+      // source-bound literal. A non-generic count unit need not repeat the subject
+      // label when the proposal and the actual raw token attest the same unit.
+      const exactSourceUnit=typeof proposed.unit==="string" &&
+        !frame.additive && bound.evidence?.kind==="literal" &&
+        Number.isSafeInteger(bound.token.value) &&
+        proposed.unit.normalize("NFKC").toLowerCase()===bound.unit.normalize("NFKC").toLowerCase() &&
+        bound.token.unit.normalize("NFKC").toLowerCase()===bound.unit.normalize("NFKC").toLowerCase() &&
+        bound.token.value===bound.quantity &&
+        input.text.slice(bound.token.start,bound.token.end)===bound.token.text;
+      if (!competing && (named || quantityMutationUnitKind(bound.unit)==="generic" || exactSourceUnit))
         return {entity_id:target.entity_id,name:proposed.name,quantity:bound.quantity,unit:bound.unit,
           source_text:bound.token.text,source_binding:"reading_quantity",initial_completion:true};
     }
