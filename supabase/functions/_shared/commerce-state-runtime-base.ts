@@ -77,7 +77,7 @@ import {
   mergeCommerceEntityHints,
   semanticFrameToEntityHints,
   semanticFrameToStateEvents,
-  bindReadingQuantities, bindReadingNameOnlySubjects, readingFactTokenOwnership, type ReadingQuantityBinding,
+  bindReadingQuantities, sourceQuantityWriteVeto, sourceQuantityValueVeto, bindReadingNameOnlySubjects, readingFactTokenOwnership, type ReadingQuantityBinding,
   readingQuantityStateEvents, isReadingMixedQuantityRevision,
   readingLifecycleTarget,
   sourceBoundMixedCustomerFactEvents,
@@ -1396,6 +1396,7 @@ function sourceBoundSpecificationAllocation(input: CommerceRuntimeInput, state: 
   if(matches.length<2 || new Set(matches.map(m=>m[2].normalize("NFKC").toLowerCase())).size!==1)return null;
   const counts=matches.map(m=>countTokenValue(m[1]));
   if(counts.some(n=>n===null||!Number.isSafeInteger(n)||n<1))return null;
+  if(counts.some(n=>n!==null&&sourceQuantityValueVeto(input.text,n)))return null;
   const quantity=counts.reduce<number>((sum,n)=>sum+(n??0),0);
   if(quantity>100000)return null;
   const labels=sourceOwnedSubjectLabels(target);
@@ -2554,6 +2555,7 @@ function sourceHasUniqueEnglishInflection(text:string,label:string):boolean {
 function attestedItemQuantity(text:string,name:string,proposed:number|null,unit?:string|null):number|null {
  if(proposed===null || !Number.isInteger(proposed) || proposed<0 || proposed>100000 ||
     typeof name!=="string" || !name.trim())return null;
+ if(sourceQuantityValueVeto(text,proposed))return null;
  const key=name.normalize("NFKC").trim().toLowerCase();
  const forms=[key];
  if(/^[a-z]{2,}(?:[ -][a-z]{2,})*$/u.test(key)){
@@ -3067,7 +3069,7 @@ function sourceBoundAffirmativeAggregateGoal(
     return active.every(other => other.entity_id === proposal.entity_ref ||
         !sourceOwnedSubjectLabels(other).some(label => (target || !labels.includes(label)) && matchesReferenceLabel(part, label)));
   });
-  return claims.length === 1 ? quantity : null;
+  return claims.length === 1 && !sourceQuantityValueVeto(input.text,quantity) ? quantity : null;
 }
 
 function quantityMutationUnitKind(value:string):string {
@@ -3222,6 +3224,7 @@ export function sourceBoundQuantityUnit(
   });
   if (literals.length !== 1 || countTokenValue(literals[0][1]) !== proposed.quantity) return null;
   const literal = literals[0], at = literal.index ?? 0;
+  if(sourceQuantityWriteVeto(input.text,{start:at,end:at+literal[0].length,text:literal[0]})!==null)return null;
   // The legacy explicit-unit verifier must share the same source boundary.
   // Otherwise it can re-admit a rejected initial completion via the old path.
   if(target.quantity===null&&!sourceBoundInitialQuantityCompletionScope(input.text,frame,literal[0],target.entity_id,proposed.name))return null;
@@ -3293,7 +3296,8 @@ function isSourceBoundIdentityQuantityCorrection(
   const literals = [...input.text.matchAll(new RegExp(count + "\\s*" + escapedUnit, "gu"))]
     .filter(match => !/[0-9.]/u.test(input.text.slice(0,match.index).at(-1) ?? "") &&
       /^(?:$|[\s,，。;；.!?！？:：])/u.test(input.text.slice((match.index ?? 0)+match[0].length)));
-  return literals.length === 1 && countTokenValue(literals[0][1]) === event.quantity;
+  return literals.length === 1 && countTokenValue(literals[0][1]) === event.quantity &&
+    sourceQuantityWriteVeto(input.text,{start:literals[0].index??0,end:(literals[0].index??0)+literals[0][0].length,text:literals[0][0]})===null;
 }
 
 function hasSourceBoundQuantityMutation(
@@ -3317,6 +3321,7 @@ function hasSourceBoundQuantityMutation(
   }
   const sourceUnit = sourceBoundQuantityUnit(input, previous);
   if (sourceUnit?.entity_id === event.entity_id && sourceUnit.quantity === event.quantity) return true;
+  if(event.quantity!==null&&sourceQuantityValueVeto(input.text,event.quantity))return false;
   const proposedUnit = input.semantic_frame?.entities.find(entity => entity.entity_ref === event.entity_id ||
     target && sourceOwnedSubjectLabels(target).includes(entity.name.normalize("NFKC").trim().toLowerCase()));
   // A changed unit is part of the quantity value. Refuse the whole proposed
@@ -3433,6 +3438,7 @@ function hasSourceBoundQuantityMutation(
     if(additive && target && target.quantity === null)continue;
     const expected = additive && target ? target.quantity! + localQuantity : localQuantity;
     if (event.quantity !== expected) continue;
+    if(typeof localQuantity==='number'&&sourceQuantityValueVeto(input.text,localQuantity))continue;
     const literal = matches.filter(match => countTokenValue(match[1]) === localQuantity).at(-1);
     if (!literal) continue;
     const ids = namedTargets(clause);

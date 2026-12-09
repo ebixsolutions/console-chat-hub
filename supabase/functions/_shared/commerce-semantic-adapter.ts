@@ -157,6 +157,62 @@ export function readingFactTokenOwnership(text:string,frame:CommerceSemanticFram
 /** Reading owns the proposed association. Verification binds complete literal
  * occurrences, distinct subjects and actual prior refs, never clause adjacency
  * or the relative position of a label and its count. */
+/** Owner-approved H1(7), 2026-12-09: closed, veto-only markers.
+ * Their absence is NEVER quantity admission. Existing ownership/unit/CAS
+ * requirements remain mandatory. */
+const QUANTITY_VETO_NEG=/(?:不是|唔係|唔系|不要|不必|唔好|冇|沒有|没有|並非|并非|不需要|唔需要|無需|无需|不得|\b(?:do\s+not|don['’]t|not|no|never)\b)/iu;
+const QUANTITY_VETO_ALT=/(?:或者|還是|还是|定係|定系|或|\bor\b)/iu;
+const QUANTITY_VETO_COND=/(?:如果|假如|若|\b(?:if|unless)\b)/iu;
+const QUANTITY_VETO_QUOTES=new Map<string,string>([['「','」'],['『','』'],['“','”'],['"','"'],['‘','’']]);
+type QuantitySourceSpan={start:number;end:number;text:string};
+
+/** Count-owning clause only. Quotes can cross punctuation; conditional
+ * antecedents govern a consequent across commas, not other sentences.
+ * Adjacent alternative connectors veto rather than authorize a count. */
+export function sourceQuantityWriteVeto(source:string,token:QuantitySourceSpan):string|null {
+  if(!Number.isSafeInteger(token.start)||!Number.isSafeInteger(token.end)||
+    token.start<0||token.end<=token.start||token.end>source.length||
+    source.slice(token.start,token.end)!==token.text)return 'UNVERIFIED_SPAN';
+  const stack:{start:number;close:string}[]=[],spans:{start:number;end:number}[]=[];
+  for(let i=0;i<source.length;i++){
+    const c=source[i],top=stack.at(-1);
+    if(top&&c===top.close){stack.pop();spans.push({start:top.start,end:i+1});continue;}
+    const close=QUANTITY_VETO_QUOTES.get(c);if(close)stack.push({start:i,close});
+  }
+  for(const open of stack)spans.push({start:open.start,end:source.length});
+  if(spans.some(s=>token.start<s.end&&token.end>s.start))return 'QUOTATION';
+  const masked=source.split('');for(const s of spans)masked.fill(' ',s.start,s.end);
+  const raw=masked.join(''),hard:number[]=[],soft:number[]=[];
+  for(let i=0;i<raw.length;i++){
+    const c=raw[i],previous=raw[i-1]??'',next=raw[i+1]??'';
+    const numeric=/[0-9０-９]/u.test(previous)&&/[0-9０-９]/u.test(next);
+    if(/[。；;!?！？\r\n]/u.test(c)||c==='.'&&!numeric&&(!next||/\s/u.test(next)))hard.push(i);
+    else if(/[，,、]/u.test(c)&&!numeric)soft.push(i);
+  }
+  const hs=1+(hard.filter(i=>i<token.start).at(-1)??-1),he=hard.find(i=>i>=token.end)??raw.length;
+  const cuts=[hs-1,...soft.filter(i=>i>=hs&&i<he),he];
+  const at=cuts.findIndex((p,i)=>i+1<cuts.length&&p<token.start&&cuts[i+1]>=token.end);
+  if(at<0)return 'UNVERIFIED_CLAUSE';
+  const start=cuts[at]+1,end=cuts[at+1],normalize=(s:string)=>s.normalize('NFKC');
+  const clause=normalize(raw.slice(start,end));
+  if(QUANTITY_VETO_NEG.test(normalize(raw.slice(start,token.start))))return 'NEGATION';
+  if(QUANTITY_VETO_ALT.test(clause))return 'ALTERNATIVE';
+  const begins=(re:RegExp,s:string)=>{const t=normalize(s).trimStart(),m=re.exec(t);return !!m&&m.index===0;};
+  if(QUANTITY_VETO_COND.test(clause)||
+    cuts.slice(0,at).some((p,i)=>begins(QUANTITY_VETO_COND,raw.slice(p+1,cuts[i+1]))))return 'CONDITIONAL';
+  if((at>0&&begins(QUANTITY_VETO_ALT,raw.slice(cuts[at-1]+1,cuts[at])))||
+    (at+2<cuts.length&&begins(QUANTITY_VETO_ALT,raw.slice(end+1,cuts[at+2]))))return 'ALTERNATIVE';
+  return null;
+}
+
+/** Compatibility events have no bound span. A marked matching numeral
+ * cannot be ignored in favor of another unproved occurrence of its value.
+ * Exact Reading bindings instead use their actual selected token. */
+export function sourceQuantityValueVeto(source:string,value:number):boolean {
+  return literalCommerceNumberTokens(source).some(token=>token.value===value&&
+    sourceQuantityWriteVeto(source,token)!==null);
+}
+
 function bindReadingQuantityProposals(input:ReadingQuantityInput,state:ConversationCommerceState,revision:number,subjectOnly:boolean):ReadingQuantityResult {
   const f=input.semantic_frame;
   const reject=(reason:string):ReadingQuantityResult=>({valid:false,reason});
@@ -233,6 +289,8 @@ function bindReadingQuantityProposals(input:ReadingQuantityInput,state:Conversat
       token=tokens[claims.indexOf(item)];
     }
     if(!token)return reject('MISSING_OR_AMBIGUOUS_LITERAL_TOKEN');if(!f.additive&&(commerceQuantityHasExplicitSign(token.text)||token.value!==quantity)||f.additive&&(commerceQuantityHasExplicitSign(token.text)?token.value!==quantity:token.value<0&&quantity>=0))return reject('SIGNED_TOKEN_CONTRADICTION');
+    const sourceVeto=sourceQuantityWriteVeto(input.text,token);
+    if(sourceVeto!==null)return reject('QUANTITY_SOURCE_VETO_'+sourceVeto);
     // First completion of an unknown quantity must not turn a source read or
     // conditional into a write, even when Reading has a valid literal/ref.
     if(old?.quantity===null&&!f.additive&&!sourceBoundInitialQuantityCompletionScope(input.text,f,token.text,old.entity_id,item.name))
