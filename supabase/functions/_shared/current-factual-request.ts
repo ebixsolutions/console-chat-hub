@@ -1138,7 +1138,30 @@ function independentSourceQuestion(input: ResolveCurrentFactualRequestInput, dem
     !/^(?:per\s+)?(?:month|year|seat|person|class|session|price|cost|a\s+month|一個月|一个月|每月|一堂|一節|一节|一年|每年)$/iu.test(content);
   // Question-only category labels and referential brand questions are NOT
   // independent source evidence. Their existing context resolution has priority.
-  const nominalOnly = /^[^?？!！。]{2,60}[?？]$/u.test(quote) &&
+  // A current, source-bound published-policy demand can deliberately have no
+  // product subject. Its accepted read scope must not depend on an additional
+  // interrogative word. Preserve the existing source/tenant/privacy/reference
+  // vetoes above; do not supply an invented subject or any merchant fact.
+  const policyFacets = currentFacets(quote);
+  const isExistingPolicyFacet = (fact:string) =>
+    fact === "policy" || POLICY_FACET_LABEL.test(clean(fact.replace(/_/gu," ")));
+  const sourceBoundSubjectlessPolicy = f.operation === "ASK_FACT" &&
+    f.intent === "merchant_fact_query" && f.confidence >= .72 &&
+    !f.ambiguity.is_ambiguous && !f.ambiguity.reasons.length && !f.ambiguity.clarification_question &&
+    !demand.ambiguity.is_ambiguous && !demand.ambiguity.reasons.length && !demand.ambiguity.clarification_question &&
+    input.request_decision?.kind === "merchant_facts" &&
+    !input.request_decision.continuation && !input.request_decision.general_request &&
+    clean(input.request_decision.merchant_request) === quote &&
+    quote === full && clean(demand.question) === quote &&
+    f.demands?.length === 1 && demand.source_type !== "product" &&
+    !demand.subject_refs.length && !f.entities.length && !f.referents.length &&
+    !f.explicit_negations.length && !Object.keys(demand.constraints).length &&
+    !currentTopic.length && !exactProductIdentifiers(quote).length &&
+    (!semanticTopic || isExistingPolicyFacet(semanticTopic)) &&
+    policyFacets.length === 1 && policyFacets[0] === "policy" &&
+    f.requested_facts.length > 0 && f.requested_facts.every(isExistingPolicyFacet) &&
+    demand.requested_facts.length > 0 && demand.requested_facts.every(isExistingPolicyFacet);
+  const nominalOnly = /^[^?？!！。]{2,60}[?？]$/u.test(quote) && !sourceBoundSubjectlessPolicy &&
     !/(?:怎|點|点|邊度|边度|如何|介紹|介绍|解釋|解释|設定|设置|查|睇|看|有冇|有沒有|有没有|收費|收费|多少|幾錢|几钱|怎麼|怎么|是否|能否|可否|\b(?:how|what|when|where|which|can|does|is|are|do|tell|explain|introduce)\b)/iu.test(quote);
   const missingReferent = /^(?:邊個|边个|哪個|哪个|哪種|哪种|which|what)\s*(?:牌子|品牌|brand)/iu.test(quote) &&
     currentTopic.length===0 && !quotedSemanticTopic;
