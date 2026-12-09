@@ -255,7 +255,7 @@ function bindReadingQuantityProposals(input:ReadingQuantityInput,state:Conversat
     const baseUnit=typeof old?.attributes.unit==='string'?old.attributes.unit:null;
     // A count can use a noun/classifier actually present with this named item.
     // No generic item unit is synthesized, and no unit is borrowed from facts.
-    const sourceUnitCandidates = item.unit===null && (f.operation==='ADD_ITEM'&&!old || !!old&&['SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)&&f.customer_correction) && !f.additive
+    const sourceUnitCandidates = item.unit===null && (f.operation==='ADD_ITEM'&&!old || !!old&&['SET_QUANTITY','UPDATE_ITEM'].includes(f.operation)&&(f.customer_correction||f.operation==='SET_QUANTITY'&&old.quantity===null)) && !f.additive
       ? literalCommerceNumberTokens(input.text).filter(n=>n.value===quantity).flatMap(n=>ownSpans.flatMap(label=>{
           if(label.start<n.end)return [];
           const gap=input.text.slice(n.end,label.start).normalize('NFKC').trim();
