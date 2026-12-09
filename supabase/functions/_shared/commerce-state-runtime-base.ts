@@ -3127,8 +3127,8 @@ export function sourceBoundQuantityUnit(
   const demand=frame.demands?.[0];
   // Initial completion is not replacement. The already accepted Reading selects
   // the target; the persisted single active customer row and exact token/unit
-  // prove the operation. Reuse the original quantity-only residue verifier,
-  // not a new sentence list or a guess from the number of unknown fields.
+  // prove the operation. Admit only the shared structural source/binding proof,
+  // not a sentence list or a guess from the number of unknown fields.
   if (target.quantity===null && !target.quantity_evidence &&
       ["tentative","researching"].includes(target.status) &&
       frame.operation==="SET_QUANTITY" && frame.intent==="customer_requirement" &&
@@ -3156,11 +3156,12 @@ export function sourceBoundQuantityUnit(
         sourceBoundInitialQuantityCompletionScope(input.text,frame,bound.token.text,target.entity_id,proposed.name)) {
       const named=matchesReferenceLabel(input.text,name);
       const residue=input.text.slice(0,bound.token.start)+input.text.slice(bound.token.end);
-      // A quantity-only answer may use a proved literal generic count unit;
-      // no physical dimension or another subject can be inferred from silence.
-      const implicit=!named && quantityMutationUnitKind(bound.unit)==="generic" &&
-        !quantityMutationResidue(residue);
-      if ((named && sourceBoundPureContextDeclaration(input.text)) || implicit)
+      // Use the existing structural source/binding proof, not a second
+      // interpretation of the operation wording. Reject competing subjects.
+      const competing=previous.entities.some(entity=>
+        entity.entity_id!==target.entity_id &&
+        sourceOwnedSubjectLabels(entity).some(label=>matchesReferenceLabel(residue,label)));
+      if (!competing && (named || quantityMutationUnitKind(bound.unit)==="generic"))
         return {entity_id:target.entity_id,name:proposed.name,quantity:bound.quantity,unit:bound.unit,
           source_text:bound.token.text,source_binding:"reading_quantity",initial_completion:true};
     }
