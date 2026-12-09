@@ -5193,9 +5193,7 @@ async function orchestrationGenerateReply(
       !_criticalE2ThreatSignal && !resolveAuthoritativeComplianceReview(_criticalE2ExpectedTenantId) &&
       classifyLocalTopicRisk(_h1LastMsg)?.level !== "high" && !_pr5HistoryReadError &&
       !hasCurrentFactualReadHint(_h1LastMsg) && !requiresCurrentMerchantEvidence(_effectiveNaturalCustomerIntent) &&
-      !_customerOwnedDelta && !_mixedRequest && _customerRequestDecision.kind === "other" &&
-      !_customerRequestDecision.continuation && !_customerRequestDecision.merchant_request &&
-      !_customerRequestDecision.general_request && !_customerRequestDecision.semantic_demands?.length &&
+      !_customerOwnedDelta && !_mixedRequest &&
       !_catalogueFollowup && _productFollowUpArbitration.kind === "not_applicable" &&
       !_provenRecap && !_sourceRecapCandidate && !_priorGroundedTransform && !_purePriorGroundedTransform &&
       !_pureFactualSubjectRead && !_c3TypedCustomerRecall && !_c3SemanticCustomerRecall && !_c3OriginalGeneralRecallCandidate &&
@@ -5204,6 +5202,20 @@ async function orchestrationGenerateReply(
       !isCurrentEffectiveQuantityRecall(_h1LastMsg) && !isSourceBoundQuoteStatusQuestion(_h1LastMsg,_a3SemanticFrame) &&
       !isHistoricalOrConditionalCustomerCalculationRequest(_h1LastMsg)) {
     const prepared = _semanticPrepared;
+    // Only reconsider a raw merchant classification of the already-verified
+    // EMPTY no-action Reading, inside the original admission. Preserve the
+    // original decision/frame on every fallthrough and every other request.
+    const _noNewActionDecision = _a3SemanticFrame?.intent === "other" &&
+      _customerRequestDecision.kind === "merchant_facts" &&
+      !_customerRequestDecision.continuation && !_customerRequestDecision.general_request &&
+      !_customerRequestDecision.semantic_demands?.length
+      ? resolveCustomerRequestDecision(_h1LastMsg,_a3SemanticFrame,_semanticRoutingHistory,
+          undefined,hasEmptyNonBusinessReadingShape(_a3SemanticFrame))
+      : _customerRequestDecision;
+    const _noNewActionKbFrame = _noNewActionDecision !== _customerRequestDecision && _a3SemanticFrame
+      ? applyCustomerRequestDecision(_a3SemanticFrame,_noNewActionDecision) : _kbSemanticFrame;
+    const _noNewActionPlanFrame = _noNewActionDecision !== _customerRequestDecision
+      ? _noNewActionKbFrame : _a3SemanticFrame;
     const stateReceipt = prepared.input_state?.commerce;
     const memoryReceipt = prepared.input_state?.memory;
     const memory = prepared.memory, commerce = prepared.commerce;
@@ -5222,7 +5234,10 @@ async function orchestrationGenerateReply(
         prepared.memory_readback.conversation_id === conversation_id &&
         prepared.memory_readback.memory_revision === memory.memory_revision &&
         prepared.memory_readback.commerce_state_revision === snapshot.revision);
-    if (scopedPrestate && !memory?.pending_lifecycle_reply &&
+    if (_noNewActionDecision.kind === "other" && !_noNewActionDecision.continuation &&
+        !_noNewActionDecision.merchant_request && !_noNewActionDecision.general_request &&
+        !_noNewActionDecision.semantic_demands?.length &&
+        scopedPrestate && !memory?.pending_lifecycle_reply &&
         !memory?.question_lifecycle_incomplete && !memory?.factual_read_anchors_incomplete) {
       let disposition: {typedAcknowledgement:boolean;commerceRevision:number|null;memoryRevision:number|null;unresolved:boolean} | null = null;
       try {
@@ -5232,7 +5247,7 @@ async function orchestrationGenerateReply(
         const factual = resolveCurrentFactualRequest({
           question:_semanticRequestQuestion,source_message_id:_h1SourceMessageId,
           trusted_company_id:_criticalE2ExpectedTenantId,history:prepared.history,
-          memory,commerce,semantic:_kbSemanticFrame,request_decision:_customerRequestDecision,
+          memory,commerce,semantic:_noNewActionKbFrame,request_decision:_noNewActionDecision,
         });
         const recall = prepareConversationRecall({
           conversation_id,company_id:_criticalE2ExpectedTenantId,source_message_id:_h1SourceMessageId,
@@ -5255,8 +5270,8 @@ async function orchestrationGenerateReply(
             recall.decision.detail === "CUSTOMER_STATEMENT_NOT_QUERY" &&
             !resolveFactualFollowup(_h1LastMsg,recent)) {
           const plan = planConversationService({
-            question:_h1LastMsg,language:_visitorLang,semantic_frame:_a3SemanticFrame,
-            request_decision:_customerRequestDecision,factual_request:factual,recall:recall.decision,
+            question:_h1LastMsg,language:_visitorLang,semantic_frame:_noNewActionPlanFrame,
+            request_decision:_noNewActionDecision,factual_request:factual,recall:recall.decision,
             memory,commerce,commerce_snapshot:snapshot,recent_messages:recent,
             clarification_attempts:_pr5History.clarification_attempts,
             exact_same_intent_repeated:_pr5History.exact_same_intent_repeated,explicit_handoff:false,

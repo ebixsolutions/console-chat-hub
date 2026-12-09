@@ -588,10 +588,22 @@ export function resolveCustomerRequestDecision(question:string, semantic: {
   intent:string;confidence:number;requested_facts:string[];ambiguity:{is_ambiguous:boolean};
   operation?:string;additive?:boolean;entities?:Array<{model?:string|null}>;customer_facts?:unknown[];
   demands?:CommerceSemanticDemand[];
-} | null, history:RequestHistory[]=[], structuredMixedRecallQuote?:string):CustomerRequestDecision {
+} | null, history:RequestHistory[]=[], structuredMixedRecallQuote?:string,
+  admittedEmptyReadonlyFrame=false):CustomerRequestDecision {
   const text=clean(question);
   const empty:CustomerRequestDecision={kind:"other",continuation:false,general_request:null,merchant_request:null,latest_requirements:text};
   if(!semantic || semantic.confidence<0.62)return empty;
+  // Server-only decision input from the existing verified read-only admission.
+  // An accepted, empty no-action Reading must not be promoted to a merchant
+  // request by the old raw-language fallback. No general-demand envelope
+  // is admitted here; every other call retains the original resolver.
+  if (admittedEmptyReadonlyFrame === true &&
+      semantic.intent === "other" && semantic.operation === "NO_STATE_CHANGE" &&
+      semantic.confidence >= .72 && !semantic.ambiguity.is_ambiguous &&
+      Array.isArray(semantic.demands) && semantic.demands.length === 0 &&
+      !semantic.requested_facts.length && !semantic.customer_facts?.length &&
+      !semantic.entities?.length && !semantic.additive)
+    return {...empty,semantic_demands:[]};
   if (semantic.demands?.length) {
     // The provider has already decomposed meaning. Validate source ownership
     // and explicit refusal here, rather than replacing unfamiliar demand
