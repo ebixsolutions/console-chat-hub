@@ -19,6 +19,8 @@ export interface CanonicalGroundingOptions {
   evidenceScope?: "policy_candidate" | "discovery_candidate";
   /** Server-resolved same-ticket subject, independently required in fresh evidence. */
   expectedSubject?: string;
+  /** Internal proof from one typed product demand; never a wire/KB field. */
+  subjectIdentityProof?: {identifiers: string[]; sourceQuote: string; originalQuestion: string};
   minScore?: number;
   policyOnly?: boolean;
   requirePublished?: boolean;
@@ -451,15 +453,37 @@ function serviceTopicMatch(request:string,document:KBDocumentCandidate):boolean 
  * legitimate alias of a longer customer description only when that exact name
  * occurs in the customer subject too. No generated translation grants authority.
  */
+const subjectMatchNorm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
+function fullContentSubjectWordMatch(text: string, name: string): boolean {
+  const key = subjectMatchNorm(name);
+  if (key.length < 2) return false;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?=$|[^a-z0-9_-])`, "u").test(subjectMatchNorm(text));
+}
+
+function sourceOwnedTypedIdentityMatch(subject: string | undefined,
+  proof: CanonicalGroundingOptions["subjectIdentityProof"], evidence: KBLLMContextEvidence[]): boolean {
+  if (!subject || !proof) return false;
+  const quote = subjectMatchNorm(proof.sourceQuote);
+  const original = subjectMatchNorm(proof.originalQuestion);
+  const identifiers = [...new Set(proof.identifiers.map(subjectMatchNorm))];
+  // Require every supplied identity to be bound to this subject and current
+  // visitor text, and proved together by one surviving full-content chunk.
+  // No title, summary, discarded chunk, other document or model-only ID.
+  return !!quote && original.includes(quote) && identifiers.length > 0 &&
+    identifiers.every(id => fullContentSubjectWordMatch(subject, id) &&
+      fullContentSubjectWordMatch(quote, id) && fullContentSubjectWordMatch(original, id)) &&
+    evidence.some(item => identifiers.every(id => fullContentSubjectWordMatch(item.content, id)));
+}
+
 export function fullContentSubjectMatch(subject: string, document: KBDocumentCandidate, explicitSubject = true): boolean {
-  const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
+  const norm = subjectMatchNorm;
   const q = norm(subject);
   const contains = (text: string, name: string) => {
     const key = norm(name);
     if (key.length < 2) return false;
     if (/\p{Script=Han}/u.test(key)) return norm(text).includes(key);
-    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?=$|[^a-z0-9_-])`, "u").test(norm(text));
+    return fullContentSubjectWordMatch(text, key);
   };
   return !!q && document.llm_context.full_content_evidence.some(e => {
     if (contains(e.content, q)) return true;
@@ -668,12 +692,20 @@ export function selectCanonicalGrounding(
     // Bind against the evidence that will actually reach generation. A subject
     // present only in a discarded/low-score chunk must not authorize another
     // surviving chunk, even within the same authenticated document.
-    const subjectSupported = catalogueRows.some(row=>chunks.includes(row.chunk) && evidence.some(e=>e.chunk_id===row.chunk.chunk_id && e.content===row.chunk.content)) || (namedPriceTarget !== null && chunks.some(chunk =>
+    const originalSubjectSupported = catalogueRows.some(row=>chunks.includes(row.chunk) && evidence.some(e=>e.chunk_id===row.chunk.chunk_id && e.content===row.chunk.content)) || (namedPriceTarget !== null && chunks.some(chunk =>
       exactNamedProductEvidence(namedPriceTarget, document, chunk) &&
       evidence.some(item => item.chunk_id === chunk.chunk_id && item.content === chunk.content))) ||
       (!!subject && fullContentSubjectMatch(subject, {
         ...document, llm_context: {...document.llm_context, full_content_evidence: evidence},
       },Boolean(explicitSubject)));
+    // Only the new typed-identity route narrows the payload. Every chunk
+    // offered by that route must itself retain identity proof after budgeting.
+    const typedIdentityEvidence = !originalSubjectSupported && !candidateScope && !policyOnly &&
+      options.requireSubjectSupport === true ? evidence.filter(item =>
+        Boolean(item.chunk_id) && chunks.some(chunk => chunk.chunk_type === "full_content" &&
+          chunk.chunk_id === item.chunk_id && chunk.content === item.content) &&
+        sourceOwnedTypedIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item])) : [];
+    const subjectSupported = originalSubjectSupported || typedIdentityEvidence.length > 0;
     if (!candidateScope && options.expectedSubject && !subjectSupported) continue;
 
     const applicability = assessApplicability(document, currentTargetRequest);
@@ -684,8 +716,9 @@ export function selectCanonicalGrounding(
     const effectiveCurrentness = declaredCurrentness;
     eligible.push({
       document,
-      chunks,
-      evidence,
+      chunks: typedIdentityEvidence.length ? chunks.filter(chunk => chunk.chunk_type === "full_content" &&
+        typedIdentityEvidence.some(item => item.chunk_id === chunk.chunk_id && item.content === chunk.content)) : chunks,
+      evidence: typedIdentityEvidence.length ? typedIdentityEvidence : evidence,
       applicability,
       catalogueRows: catalogueRows.filter(row=>chunks.includes(row.chunk) && evidence.some(e=>e.chunk_id===row.chunk.chunk_id && e.content===row.chunk.content)),
       evidenceScore: Math.max(...evidence.map((e) => e.score), 0),

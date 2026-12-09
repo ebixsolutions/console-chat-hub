@@ -1854,7 +1854,9 @@
     "supabase/functions/_shared/vertex-generation-config.ts": "059edcd05dab41019a978be88a3a211f4b7396c0d7886f231c3fd29ff1f09167",
     "supabase/functions/_shared/uat-execution-contract.ts": "aaf1d685417adde466fc9768c16e8518d051c3a98b61ea923f303adc6a099f89",
     "supabase/functions/_shared/ce-provider-response.test.ts": "00e0f514b9f70bdfb5161cfe77202faf183b924060d27ad45d90c6874e449296",
-    "tests/uat-runtime/contract.test.ts": "0943c0cada2634ce8bc6eb516fc640f77b0b51d8c8f907f9e4596583299e1ca2"
+    "tests/uat-runtime/contract.test.ts": "0943c0cada2634ce8bc6eb516fc640f77b0b51d8c8f907f9e4596583299e1ca2",
+    "supabase/functions/_shared/canonical-grounding.ts": "ae5a235efa4a44227944bb30c9614779e2910e4f3de345f894f073a69d7d5cff",
+    "supabase/functions/_shared/factual-evidence-selection.ts": "9a2d37687c3256ffddda4e28e4d0d589e621c695779be1bb3d2ee560fddaf7df"
   },
   "authorized_task3c_t06_turn2_source_sha256": {
     "supabase/functions/_shared/conversation-recall.ts": "5be5f9f8ba6697c42f23bc8a94b7850c74bb65e003b34b2c68345f523a92b071",

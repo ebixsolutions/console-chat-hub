@@ -144,7 +144,7 @@ export function selectFactualEvidence(
     const constrainedOptions = productOptions && (literalUnits.length > 0 ||
       Boolean(demand.option_criteria?.scope.length) || "brand" in demand.constraints || "category" in demand.constraints);
     const base: CanonicalGroundingOptions = {...options, minScore: options.minScore ?? 0.45,
-      requestText: current, currentTurnText: current, expectedSubject: undefined,
+      requestText: current, currentTurnText: current, expectedSubject: undefined, subjectIdentityProof: undefined,
       expectedEntityIds: [], expectedTopicIds: [], semanticFactDescriptions: [],
       expectedRegion: region, targetChanged: false, requireSubjectSupport: false};
     if (policy || discovery) {
@@ -186,6 +186,11 @@ export function selectFactualEvidence(
       for (const subject of demand.subjects) {
         const selected = selectCanonicalGrounding(documents, {...base, evidenceScope: undefined,
           expectedSubject: subject, currentTurnText: subject + " " + demand.source_quote,
+          subjectIdentityProof: demand.source_type === "product" && demand.subjects.length === 1 ? {
+            identifiers: [demand.constraints.model, demand.constraints.sku, demand.constraints.spu]
+              .filter((value): value is string => typeof value === "string"),
+            sourceQuote: demand.source_quote, originalQuestion: request.original_question,
+          } : undefined,
           semanticFactDescriptions: demand.requested_facts, requireSubjectSupport: true});
         if (!selected.ok) return selected;
         if (!selected.document) coverage.missing_reasons.push("subject_evidence_missing");
