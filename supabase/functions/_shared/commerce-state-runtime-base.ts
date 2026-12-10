@@ -1773,6 +1773,31 @@ function extendedSourceBoundRequirementAddition(
     .replace(/\b(?:i|we)(?:'d|’d)\b|\b(?:i|we|me|us|my|our|please|really|need|want|require|request|record|note|add|would|like|and|also|plus|then|of|for|the|a|an|to|is|are|be|just|only)\b/giu," ")
     .replace(/(?:我哋|我地|我們|我们|本方|我|你哋|你們|你们|麻煩|麻烦|請|请|仲|還|还|亦|也|想|需要|要|要求|希望|記低|記錄|记录|新增|同埋|仲有|另外|以及|並且|并且|和|及|同|就|係|是|做|製作|制作|安排|協助|协助|找|搵|幫|帮)/gu," ")
     .replace(/[\s,，;；:：.!！、。]+/gu,"").trim()==="";
+  // Compose existing positive introduction proofs only over a complete,
+  // contiguous literal prefix before the first allocated name/quantity.
+  // A mask, a punctuation gap, a partial Latin word, or an ambiguous split
+  // cannot create a new speech-act proof.
+  const uniqueComposedRequirementIntroducer=(action:string,clause:string,covered:Span[]):boolean=>{
+    if(!covered.length||!action||action.length>100)return false;
+    if(covered.some(s=>s.start<0||s.end<=s.start||s.end>clause.length))return false;
+    const first=Math.min(...covered.map(s=>s.start));
+    const prefix=clause.slice(0,first).trimEnd();
+    if(prefix!==action)return false;
+    const points=Array.from(prefix);
+    let witnesses=0;
+    for(let i=1;i<points.length;i++){
+      const before=points[i-1],after=points[i];
+      if(/\s/u.test(before))continue;
+      // A cut must be a word boundary or an unspaced Han boundary; never
+      // split a Latin token or a combining sequence to manufacture a proof.
+      if(!/\s/u.test(after)&&!(/^\p{Script=Han}$/u.test(before)&&/^\p{Script=Han}$/u.test(after)))continue;
+      const left=points.slice(0,i).join("").trim(),right=points.slice(i).join("").trim();
+      if(left&&right&&sourceBoundDeclarationIntroducer(left)&&sourceBoundDeclarationIntroducer(right)){
+        if(++witnesses>1)return false;
+      }
+    }
+    return witnesses===1;
+  };
   const backgrounds:string[]=[],unprovenBackgrounds:string[]=[];
   const actionDemands=new Set<number>();
   const admittedIndices=new Set<number>(),unprovenIndices=new Set<number>();
@@ -1829,8 +1854,23 @@ function extendedSourceBoundRequirementAddition(
     const residue=clause.split("").map((c,i)=>covered.some(s=>i>=s.start&&i<s.end)?" ":c).join("");
     if(!grammar(residue))return null;
     const action=normal(residue.replace(/\b(?:of|the|a|an)\b/giu," ").replace(/[\s,，;；:：.!！、。]+/gu," "));
-    if(sourceBoundDeclarationIntroducer(action))for(const [di,d] of (frame.demands??[]).entries()){
-      const ds=locate(d.source_quote);if(ds&&within(q,ds))actionDemands.add(di);
+    if(sourceBoundDeclarationIntroducer(action)){
+      for(const [di,d] of (frame.demands??[]).entries()){
+        const ds=locate(d.source_quote);if(ds&&within(q,ds))actionDemands.add(di);
+      }
+    }else if(f4Scoped&&uniqueComposedRequirementIntroducer(action,clause,covered)){
+      // The composed proof belongs to exactly one already bound general
+      // demand, with every referenced name and quantity in this same clause.
+      // Do not borrow an action from another clause or promote an unknown
+      // demand, a partially allocated subject, or an extra reference.
+      const local=bindings.filter(b=>named.includes(b)||counted.includes(b));
+      if(!local.length||local.some(b=>!named.includes(b)||b.token&&!counted.includes(b)))continue;
+      const matching=(frame.demands??[]).flatMap((d,di)=>{
+        const ds=locate(d.source_quote);
+        if(d.source_type!=="general"||!ds||!within(q,ds)||d.subject_refs.length!==local.length)return [];
+        return local.every(b=>d.subject_refs.filter(ref=>ref===b.proposed.entity_ref||ref===b.entity_id).length===1)?[di]:[];
+      });
+      if(matching.length===1)actionDemands.add(matching[0]);
     }
   }
   if(f4Scoped){
