@@ -10,13 +10,14 @@ import type {
   CommerceEntity,
   ConversationCommerceState,
 } from "./commerce-state-contract.ts";
-import { splitCustomerOperationClauses, hasRequirementsRecapCue, isCurrentRequirementsRecap, isReadOnlyMemoryOrCurrentStateRecall, withoutExcludedLookups } from "./commerce-state-authority.ts";
+import { splitCustomerOperationClauses, hasRequirementsRecapCue, isCurrentRequirementsRecap, isReadOnlyMemoryOrCurrentStateRecall, withoutExcludedLookups, sourceBoundPureContextDeclaration, sourceBoundInformationSeeking, sourceBoundDeclarationIntroducer, sourceBoundPoliteLead } from "./commerce-state-authority.ts";
 import type { CanonicalConversationMemory } from "./conversation-long-memory.ts";
 import type { CommerceSemanticFrame } from "./commerce-semantic-frame.ts";
 // Phase 1 recap never imports an industry-specific display vocabulary.
 import { renderEnglishRequirement } from "./commerce-capability-runtime.ts";
 import { classifyCanonicalConversationTurn } from "./conversation-semantic-contract.ts";
 import { sameCanonicalJson } from "./canonical-json.ts";
+import { literalCustomerFactIdentityParts, sourceLiteralCustomerFactRecordMatches } from "./commerce-fact-evidence.ts";
 
 export type RecallFact =
   | "quantity"
@@ -1742,7 +1743,7 @@ export async function loadScopedRecallVisitorSources(input: {
   const names = new Set([...(scope.requested_facts ?? []).map(keyNorm),
     ...originalFacts.map(keyNorm)]);
   const interested = (key: string) => !names.size ||
-    names.has(keyNorm(key)) || originalFacts.some(f => keyMatches(key, f));
+    literalFactRecallQuestion(scope.question,key) || names.has(keyNorm(key)) || originalFacts.some(f => keyMatches(key, f));
   const ids: string[] = [];
   const add = (id: string | null | undefined) => {
     if (id && id !== scope.source_message_id && !ids.includes(id)) ids.push(id);
@@ -1753,7 +1754,8 @@ export async function loadScopedRecallVisitorSources(input: {
     for(const row of [...area.current,...area.superseded])add(row.prior_literal_source_id);
   }
   for (const fact of scope.memory?.current_customer_facts ?? []) {
-    if (summaryRead && f4MemorySourceDisposition(scope.memory, fact.source_message_id ?? null) === "fenced")
+    if (summaryRead && (f4MemorySourceDisposition(scope.memory, fact.source_message_id ?? null) === "fenced"||
+        literalCustomerFactIdentityParts(fact.key)))
       add(fact.source_message_id);
     if (fact.authority === "customer" &&
         (interested(fact.key)||quoteStatusRead&&fact.key==="customer_reported_quote_request"&&quotationReportText(fact.value)))
@@ -1822,6 +1824,26 @@ export async function loadScopedRecallVisitorSources(input: {
     targeted_count: needed.length };
 }
 
+/** A retained literal identity is selected by an exact, complete owned
+ * subject in the read-only question, not by a guessed translation, fuzzy
+ * keyNorm alias or a model-created key. Only the existing read grammar is
+ * used; the literal label comes from verified retained state. */
+// Same existing independent source grammar for admission and readback.
+function g2ValueClauseVeto(fragment:string):boolean {
+  return sourceBoundPureContextDeclaration(fragment)||sourceBoundInformationSeeking(fragment)||
+    sourceBoundDeclarationIntroducer(fragment)||sourceBoundPoliteLead(fragment);
+}
+function literalFactRecallQuestion(question:string,key:string):boolean {
+  const parts=literalCustomerFactIdentityParts(key);
+  if(!parts)return false;
+  const q=question.normalize("NFKC").replace(/\s+/gu," ").trim();
+  if(!q.startsWith(key)||!/[?？]$/u.test(q)||q.indexOf(key,key.length)>=0)return false;
+  const rest=q.slice(key.length).trim().replace(/[?？]$/u,"").trim();
+  // The whole remaining clause must be a single question about the value.
+  // Same relation/query tokens already used by the source and recall grammar.
+  return /^(?:係|是|為|为)\s*(?:甚麼|什麼|什么|咩)$/u.test(rest);
+}
+
 /** The semantic label opens this read route, but never supplies a value/source.
  * Keep transactions, merchant claims and mixed requests on their original path. */
 function resolveSemanticCustomerRecall(input:ConversationRecallInput):ConversationRecallDecision|null {
@@ -1860,6 +1882,31 @@ function resolveSemanticCustomerRecall(input:ConversationRecallInput):Conversati
      c.state.version!=="commerce-state-1.0.0"||!Number.isInteger(c.revision)||c.revision<0||m.commerce_state_revision!==c.revision))
     return fail("AMBIGUOUS","STALE_COMMERCE_MEMORY_REVISION");
   if(!rows?.length||rows.length>500)return fail("AMBIGUOUS","CUSTOMER_SOURCE_NOT_AVAILABLE");
+  // Opaque literal fields have no canonical aliases. Re-prove the retained
+  // identity from its exact original Visitor row, current Commerce value and
+  // exact Memory source. No model-proposed key/value creates a fact here.
+  const literalCandidates=m.current_customer_facts.map((fact,i)=>({fact,i})).filter(({fact})=>
+    fact.authority==="customer"&&!fact.entity_id&&!fact.region&&literalFactRecallQuestion(input.question,fact.key));
+  if(literalCandidates.length){
+    if(literalCandidates.length!==1||proposal.requested_facts.length!==1)return fail("AMBIGUOUS","CUSTOMER_RECALL_FIELD_AMBIGUOUS");
+    const {fact,i}=literalCandidates[0],sid=fact.source_message_id;
+    const originals=rows.filter(row=>row.id===sid);
+    if(!sid||sid===input.source_message_id||originals.length!==1||
+      !f4FactRecordMatches(c.state.customer_constraints.customer_reported_facts,fact.key,sid,fact.value)||
+      !sourceLiteralCustomerFactRecordMatches(originals[0].content,fact.key,fact.value,g2ValueClauseVeto))
+      return fail("AMBIGUOUS","CUSTOMER_RECALL_SOURCE_NOT_ATTESTED");
+    const field:CustomerRecallField={fact:"customer_fact",keys:[fact.key],words:[fact.key]};
+    if(laterCustomerSourceConflicts(input,sid,field,[fact.key],null,originals[0].content,[]))
+      return fail("AMBIGUOUS","CUSTOMER_RECALL_SOURCE_NOT_ATTESTED");
+    const evidence:RecallEvidence={fact_type:"customer_fact",state_path:"current_customer_facts."+i+".value",
+      value:fact.value,authority:"CURRENT_CUSTOMER_MEMORY",entity_id:null,region:null,
+      evidence_source_message_id:sid,temporal_scope:"current",source_kind:"attested_customer_utterance",
+      attribute_key:fact.key,entity_label:literalCustomerFactIdentityParts(fact.key)!.field};
+    return {handled:true,authority:"CURRENT_CUSTOMER_MEMORY",fact_type:"customer_fact",
+      state_path:evidence.state_path,value:evidence.value,provenance:{conversation_id:input.conversation_id,
+      company_id:input.company_id,source_message_id:input.source_message_id,memory_revision:m.memory_revision,
+      commerce_state_revision:c.revision,commerce_source_message_id:c.source_message_id??null,evidence:[evidence]}};
+  }
   const requested=proposal.requested_facts.map(keyNorm);
   let fields=CUSTOMER_RECALL_FIELDS.filter(field=>requested.length
     ? field.keys.some(key=>requested.includes(keyNorm(key)))
@@ -1869,7 +1916,7 @@ function resolveSemanticCustomerRecall(input:ConversationRecallInput):Conversati
   // Existing typed Memory keys may name other scalar customer attributes.
   // A model-proposed field can select an existing key, never create one.
   for(const key of proposal.requested_facts){
-    if(!isLegacyRoomAreaKey(key)&&!keyMatches(key,"room_size")&&!UNSAFE_CUSTOMER_RECALL_KEY.test(key)&&!fields.some(f=>f.keys.some(k=>keyNorm(k)===keyNorm(key)))&&
+    if(!literalCustomerFactIdentityParts(key)&&!isLegacyRoomAreaKey(key)&&!keyMatches(key,"room_size")&&!UNSAFE_CUSTOMER_RECALL_KEY.test(key)&&!fields.some(f=>f.keys.some(k=>keyNorm(k)===keyNorm(key)))&&
        m.current_customer_facts.some(f=>f.authority==="customer"&&keyNorm(f.key)===keyNorm(key)))
       fields.push({fact:"customer_fact",keys:[key],words:[key]});
   }
@@ -1880,7 +1927,7 @@ function resolveSemanticCustomerRecall(input:ConversationRecallInput):Conversati
   const selection=summarySelection(input,activeEntities);
   for(let i=0;i<m.current_customer_facts.length;i++){
     const fact=m.current_customer_facts[i];
-    if(fact.authority!=="customer"||isLegacyRoomAreaKey(fact.key)||keyMatches(fact.key,"room_size")||!field.keys.some(k=>keyNorm(k)===keyNorm(fact.key))||
+    if(fact.authority!=="customer"||literalCustomerFactIdentityParts(fact.key)||isLegacyRoomAreaKey(fact.key)||keyMatches(fact.key,"room_size")||!field.keys.some(k=>keyNorm(k)===keyNorm(fact.key))||
        UNSAFE_CUSTOMER_RECALL_KEY.test(fact.key)||!fact.source_message_id||fact.source_message_id===input.source_message_id||
        !["string","number"].includes(typeof fact.value))continue;
     if(m.cancelled_or_superseded.some(old=>old.authority==="customer" &&
@@ -3148,7 +3195,9 @@ function readingFirstQuantityRecall(input:ConversationRecallInput):ConversationR
 function f4RecallEvidenceAllowed(input:ConversationRecallInput,e:RecallEvidence):boolean {
   const m=input.memory,sid=e.evidence_source_message_id;
   const disposition=f4MemorySourceDisposition(m,sid);
-  if(disposition==="ordinary")return true;
+  const literalPath=e.state_path.match(/^current_customer_facts\.(\d+)\.value$/u);
+  const literalKey=e.attribute_key??(literalPath?m?.current_customer_facts[Number(literalPath[1])]?.key:undefined);
+  if(disposition==="ordinary"&&!literalCustomerFactIdentityParts(literalKey??""))return true;
   if(disposition==="invalid"||!m||m.company_id!==input.company_id||m.conversation_id!==input.conversation_id)return false;
   if(!sid){
     // Operational summaries have no single fact source. Raw/attested
@@ -3176,6 +3225,8 @@ function f4RecallEvidenceAllowed(input:ConversationRecallInput,e:RecallEvidence)
   const retained=path?m.current_customer_facts[Number(path[1])]:undefined;
   const key=e.attribute_key??retained?.key??
     e.state_path.match(/^customer_constraints\.customer_reported_facts\.([a-z][a-z0-9_]{0,79})\.value$/iu)?.[1];
+  if(key&&literalCustomerFactIdentityParts(key)&&
+    (!exactSource||!sourceLiteralCustomerFactRecordMatches(rows.find(row=>row.id===sid)!.content,key,e.value,g2ValueClauseVeto)))return false;
   if(key&&exactSource&&(e.fact_type==="customer_fact"||keyMatches(key,e.fact_type))&&
     (!retained||retained.key===key&&retained.source_message_id===sid&&sameCanonicalJson(retained.value,e.value))&&
     f4FactRecordMatches(c.state.customer_constraints.customer_reported_facts,key,sid,e.value))return true;
@@ -3197,7 +3248,7 @@ function f4RecallDecisionAllowed(input:ConversationRecallInput,decision:Conversa
     // actual canonical owner; old ordinary facts keep their existing proof.
     for(let i=0;i<m.current_customer_facts.length;i++){
       const f=m.current_customer_facts[i],sid=f.source_message_id??null;
-      if(f4MemorySourceDisposition(m,sid)!=="fenced")continue;
+      if(f4MemorySourceDisposition(m,sid)!=="fenced"&&!literalCustomerFactIdentityParts(f.key))continue;
       const isQuantity=f.authority==="canonical_commerce"&&!!f.entity_id&&f.key==="entity:"+f.entity_id+":quantity";
       if(!f4RecallEvidenceAllowed(input,{fact_type:isQuantity?"quantity":"customer_fact",
         state_path:"current_customer_facts."+i+".value",attribute_key:f.key,value:f.value,

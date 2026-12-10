@@ -1,6 +1,6 @@
 import { mixedScopedAreaReceipt, sourceAreaFrame, hasPairedSiteProposal,verifiedPairedSiteProposal,readPairedSiteReceipt,pairedSiteReply,PAIRED_SITE_KEY,PAIRED_SITE_PATH,PAIRED_SITE_REASON, hasScopedAreaProposal,verifiedScopedAreaProposal,readScopedAreaReceipt,scopedAreaReply,SCOPED_AREA_KEY,SCOPED_AREA_PATH,SCOPED_AREA_REASON } from "./contextual-customer-update.ts";
 import { retainedRecapTargets } from "./conversation-recall.ts";
-import { bindCustomerFactEvidence, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles, semanticFactEvidencePresence, isEvidenceOnlyCustomerFactUpdate, factEvidenceText, customerFactKeyProtected } from "./commerce-fact-evidence.ts";
+import { bindCustomerFactEvidence, sourceBoundHarmlessRemark, verifyBoundCustomerFactEvidenceRoles, semanticFactEvidencePresence, isEvidenceOnlyCustomerFactUpdate, factEvidenceText, customerFactKeyProtected, resolveBoundCustomerFactIdentity, literalCustomerFactIdentityParts, sourceLiteralCustomerFactRecordMatches, sourceCanonicalCustomerFactRecordMatches } from "./commerce-fact-evidence.ts";
 /**
  * TASK A3 — Commerce state runtime adapter.
  *
@@ -2065,7 +2065,23 @@ export function sourceBoundRequirementAddition(
 
 /** Standalone facts use the same F4 admitted-index, CAS and readback plan as
  * ADD background. No fake entity, unsupported merchant facet or raw inference. */
-function sourceBoundEvidenceOnlyFactAddition(input:CommerceRuntimeInput):F4ContextAddition|null {
+// Same existing independent source grammar for admission and readback.
+function g2ValueClauseVeto(fragment:string):boolean {
+  return sourceBoundPureContextDeclaration(fragment)||sourceBoundInformationSeeking(fragment)||
+    sourceBoundDeclarationIntroducer(fragment)||sourceBoundPoliteLead(fragment);
+}
+function sourceLiteralPriorFactId(previous:ConversationCommerceState|null,input:CommerceRuntimeInput,original?:CommerceRuntimeInput):string|undefined {
+  const facts=input.semantic_frame?.customer_facts??[];
+  if(facts.length!==1||!isEvidenceOnlyCustomerFactUpdate(input.semantic_frame)||
+    (!literalCustomerFactIdentityParts(facts[0].key)&&
+      (!original||!isEvidenceOnlyCustomerFactUpdate(original.semantic_frame)||original.semantic_frame?.customer_facts?.[0]?.key===facts[0].key)))return undefined;
+  const rows=previous?.customer_constraints.customer_reported_facts;
+  const old=isRecord(rows)?rows[facts[0].key]:null;
+  return isRecord(old)&&isRecord(old.provenance)&&old.provenance.source_type==="customer"&&
+    typeof old.provenance.source_message_id==="string"?old.provenance.source_message_id:undefined;
+}
+function sourceBoundEvidenceOnlyFactAddition(input:CommerceRuntimeInput,previous:ConversationCommerceState|null):
+  {input:CommerceRuntimeInput;addition:F4ContextAddition;merchant_quotes:string[]}|null {
   const f=input.semantic_frame;
   if(!f||!isEvidenceOnlyCustomerFactUpdate(f)||sourceBoundInformationSeeking(input.text)||
      isReadOnlyCommerceQuestion(input.text,f)||isHistoricalOrConditionalCustomerCalculationRequest(input.text))return null;
@@ -2073,11 +2089,32 @@ function sourceBoundEvidenceOnlyFactAddition(input:CommerceRuntimeInput):F4Conte
   if(!bound.valid||bound.bindings.size!==facts.length||new Set(facts.map(x=>x.key)).size!==facts.length)return null;
   const source=factEvidenceText(input.text),bindings=[...bound.bindings.values()];
   if(bindings.some(b=>b.proposal.status!=="current"))return null;
+  const identities=new Map<number,string>();
   for(const [idx,b] of bound.bindings){
     const fact=facts[idx];
     if(customerFactKeyProtected(fact.key)||
-      !f4FactSurfaceSpans(source,fact.value).some(s=>s.start===b.value.start&&s.end===b.value.end)||
-      !verifyBoundCustomerFactEvidenceRoles(input.text,fact.key,b,bindings))return null;
+      !f4FactSurfaceSpans(source,fact.value).some(s=>s.start===b.value.start&&s.end===b.value.end))return null;
+    const key=resolveBoundCustomerFactIdentity(input.text,fact.key,fact.value,b,bindings,g2ValueClauseVeto);
+    if(!key)return null;
+    identities.set(idx,key);
+  }
+  const projectedFacts=facts.map((fact,i)=>({...fact,key:identities.get(i)!}));
+  if(new Set(projectedFacts.map(f=>f.key)).size!==projectedFacts.length)return null;
+  const prior=previous?.customer_constraints.customer_reported_facts;
+  for(const [i,fact] of projectedFacts.entries()){
+    const literal=literalCustomerFactIdentityParts(fact.key);
+    if(!literal&&fact.key===facts[i].key)continue;
+    if(isRecord(prior)){
+      // Different literal ownership spelling for the same complete field is
+      // ambiguous, not permission to overwrite or create a second identity.
+      if(literal&&Object.keys(prior).some(k=>k!==fact.key&&literalCustomerFactIdentityParts(k)?.field===literal.field))return null;
+      if(Object.hasOwn(prior,fact.key)){
+        const old=prior[fact.key];
+        if(!isRecord(old)||typeof old.value!=="string"||!isRecord(old.provenance)||
+          old.provenance.source_type!=="customer"||typeof old.provenance.source_message_id!=="string"||
+          !old.provenance.source_message_id||old.provenance.source_message_id===input.source_message_id)return null;
+      }
+    }
   }
   // Every source clause and demand is covered; no hidden request or number
   // may disappear in the projection. Separators alone are not facts.
@@ -2090,16 +2127,16 @@ function sourceBoundEvidenceOnlyFactAddition(input:CommerceRuntimeInput):F4Conte
   if(source.slice(cursor).replace(/[\s,，;；.!！。]+/gu,"")||
     literalCommerceNumberTokens(source).some(n=>!bindings.some(b=>n.start>=b.value.start&&n.end<=b.value.end))||
     new Set(bindings.map(b=>b.demand_index)).size!==(f.demands??[]).length)return null;
-  return {kind:"handled",events:[],bindings:[],source_ownership_verified:true,
-    backgrounds:spans.map(s=>source.slice(s.start,s.end)),f4_context_proof:{proof_kind:"relational",
-      admitted_fact_indices:facts.map((_,i)=>i),unproven_fact_indices:[],unproven_backgrounds:[]}};
+  return {input:{...input,semantic_frame:{...f,customer_facts:projectedFacts}},merchant_quotes:[],
+    addition:{kind:"handled",events:[],bindings:[],source_ownership_verified:true,
+      backgrounds:spans.map(s=>source.slice(s.start,s.end)),f4_context_proof:{proof_kind:"relational",
+        admitted_fact_indices:facts.map((_,i)=>i),unproven_fact_indices:[],unproven_backgrounds:[]}}};
 }
 
 function f4BackgroundAddition(input:CommerceRuntimeInput,previous:ConversationCommerceState|null,revision:number):
   {input:CommerceRuntimeInput;addition:F4ContextAddition;merchant_quotes:string[]}|null {
   if(isEvidenceOnlyCustomerFactUpdate(input.semantic_frame)){
-    const addition=sourceBoundEvidenceOnlyFactAddition(input);
-    return addition?{input,addition,merchant_quotes:[]}:null;
+    return sourceBoundEvidenceOnlyFactAddition(input,previous);
   }
   if(!isF4AddBackgroundFrame(input.semantic_frame))return null;
   if(isF4PureAddBackgroundFrame(input.semantic_frame)){
@@ -5163,7 +5200,7 @@ function mixedDimensionCandidate(previous: ConversationCommerceState,
 /** Build the allowed ADD state projection before CAS. Never feed unproven
  * background facts into a generic semantic-event or quantity writer. */
 function f4ContextCandidateState(previous:ConversationCommerceState,input:CommerceRuntimeInput,
-  addition:F4ContextAddition):ConversationCommerceState|null {
+  addition:F4ContextAddition,original?:CommerceRuntimeInput):ConversationCommerceState|null {
   const frame=input.semantic_frame;
   if(!frame||(!isF4PureAddBackgroundFrame(frame)&&!isEvidenceOnlyCustomerFactUpdate(frame))||addition.bindings.length!==frame.entities.length)return null;
   if(addition.bindings.some(b=>b.previous&&b.previous.attributes.unit!==b.unit)&&
@@ -5186,8 +5223,26 @@ function f4ContextCandidateState(previous:ConversationCommerceState,input:Commer
   }
   const admitted=proof.admitted_fact_indices.map(i=>allFacts[i]);
   if(admitted.length){
+    const literalKeys=new Set<string>();
+    for(const fact of admitted){
+      const literal=/[^\x00-\x7f]/u.test(fact.key);
+      const originalFact=original?.semantic_frame?.customer_facts?.[allFacts.indexOf(fact)];
+      const repaired=isEvidenceOnlyCustomerFactUpdate(original?.semantic_frame)&&!!originalFact&&originalFact.key!==fact.key;
+      if(!literal&&!repaired)continue;
+      if(!isEvidenceOnlyCustomerFactUpdate(frame))return null;
+      const matches=literal?sourceLiteralCustomerFactRecordMatches:sourceCanonicalCustomerFactRecordMatches;
+      if(!matches(input.text,fact.key,fact.value,g2ValueClauseVeto))return null;
+      const prior=previous.customer_constraints.customer_reported_facts;
+      if(isRecord(prior)&&Object.hasOwn(prior,fact.key)){
+        const old=prior[fact.key],sid=sourceLiteralPriorFactId(previous,input,original);
+        const rows=input.history?.filter(row=>row.id===sid&&row.role==="visitor")??[];
+        if(!sid||rows.length!==1||!isRecord(old)||
+          !matches(rows[0].content,fact.key,old.value,g2ValueClauseVeto))return null;
+      }
+      if(literal)literalKeys.add(fact.key);
+    }
     const factEvents=semanticFrameToStateEvents({...frame,entities:[],customer_facts:admitted},
-      previous,[],input.source_message_id,input.occurred_at??null)
+      previous,[],input.source_message_id,input.occurred_at??null,literalKeys)
       .filter(e=>e.type==="SET_CUSTOMER_CONSTRAINT"&&e.key==="customer_reported_facts");
     if(factEvents.length!==1)return null;
     events.push(...factEvents);
@@ -5281,7 +5336,7 @@ function sourceBoundTurnReduction(previous: ConversationCommerceState, input: Co
     const pure=sourceBoundPureRequirementEnvelope(input.text,frame,"numeric");
     return {state:previous,rejected:factEvidenceUpdate||pure&&!f4ExplicitArithmeticRequest(input.text)};
   }
-  const f4Candidate=f4Addition?f4ContextCandidateState(previous,f4Addition.input,f4Addition.addition):null;
+  const f4Candidate=f4Addition?f4ContextCandidateState(previous,f4Addition.input,f4Addition.addition,input):null;
   if(f4Scoped&&!f4Candidate)return {state:previous,rejected:true};
   const mixedStatement = sourceBoundMixedDimensionStatement(input);
   const candidate = f4Candidate??(mixedStatement && frame ? mixedDimensionCandidate(previous, input, frame)
@@ -5651,6 +5706,8 @@ export async function persistCommerceTurn(
         row.is_recalled!==false||!["visitor","customer","user"].includes(String(row.role))||typeof row.content!=="string"||
         (row.content!==input.text && customerBusinessText(requirementMutationText(clean(row.content)))!==input.text))throw Error("source");
       const ids=new Set<string>([input.source_message_id]);
+      const priorFactSource=prewritePlan?sourceLiteralPriorFactId(previous,prewritePlan.input,input):undefined;
+      if(priorFactSource)ids.add(priorFactSource);
       if(initialSubject)ids.add(initialSubject.provenance.source_message_id!);
       const collect=(p:CommerceQuantityEvidence|null|undefined):void=>{if(!p)return;ids.add(p.source_message_id);if(p.base)collect(p.base.evidence);};
       previous.entities.forEach(e=>collect(e.quantity_evidence));
@@ -6457,7 +6514,7 @@ export async function runCommerceStateRuntime(
     !f5Background.some(d=>/\b(?:you|your|yours)\b|你|您|貴|贵/iu.test(d.source_quote.normalize("NFKC")))&&
     sourceBoundRequirementAddition({...input,text:recapOriginalText},contextualBefore.state,contextualBefore.revision)?.kind!=="handled";
   const factEvidenceUpdate=isEvidenceOnlyCustomerFactUpdate(f5Frame);
-  const unresolvedFactEvidence=factEvidenceUpdate&&!sourceBoundEvidenceOnlyFactAddition({...input,text:recapOriginalText});
+  const unresolvedFactEvidence=factEvidenceUpdate&&!sourceBoundEvidenceOnlyFactAddition({...input,text:recapOriginalText},contextualBefore.state);
   if(f5Unresolved||unresolvedFactEvidence||(f5Evidence&&((!isF4AddBackgroundFrame(f5Frame)&&!factEvidenceUpdate)||!f5Bound!.valid))){
     const reply=(f5Unresolved||unresolvedFactEvidence)&&f5Bound?.valid!==false
       ?(language==="en"
@@ -7097,7 +7154,8 @@ export async function runCommerceStateRuntime(
     const invalid = (): CommerceRuntimeOutcome => ({authority:"CONVERSATION_STATE",reply:null,
       revision:persisted.revision,persist_result:"quantity_unit_readback_unverified",
       reason:"quantity_unit_commit_unverified",route:"commerce_state_answer"});
-    const rows = await verifiedQuantitySources(db,input,state,input.source_message_id);
+    const priorFactSource=f4ReadbackAddition?sourceLiteralPriorFactId(persisted.previous_state,f4ReadbackAddition.input,runtimeInput):undefined;
+    const rows = await verifiedQuantitySources(db,input,state,input.source_message_id,priorFactSource);
     const source = rows?.find(row => row.id === input.source_message_id);
     // input.text is the normalized business projection. Identity binds to
     // the original Visitor turn; token proofs below still use its exact bytes.
@@ -7121,7 +7179,7 @@ export async function runCommerceStateRuntime(
     if(isF4AddBackgroundFrame(reading)||isEvidenceOnlyCustomerFactUpdate(reading)){
       if(!f4Exact||!hasF4ContextProof(checked)||!persisted.f4_plan_receipt||
          f4PlanReceipt(exactInput,persisted.previous_revision,f4Exact)!==persisted.f4_plan_receipt)return invalid();
-      const expectedContext=f4ContextCandidateState(persisted.previous_state,f4Exact.input,checked);
+      const expectedContext=f4ContextCandidateState(persisted.previous_state,f4Exact.input,checked,exactInput);
       if(!expectedContext||canonicalF4State(expectedContext)!==canonicalF4State(readback.state))return invalid();
     }
     const ids = new Set(checked.bindings.map(b => b.entity_id));
@@ -7167,7 +7225,7 @@ export async function runCommerceStateRuntime(
         (language==="en"?" I have not recorded the remaining detail. Could you clarify it?":
           language==="zh-CN"?"其余内容暂未记录，请再说明一下。":"其餘內容暫未記錄，請再說明一下。"):"");
     const admittedFacts=hasF4ContextProof(checked)?checked.f4_context_proof.admitted_fact_indices.map(i=>{
-      const proposed=reading.customer_facts![i];
+      const proposed=(f4Exact?.input.semantic_frame??reading).customer_facts![i];
       const facts=readback.state.customer_constraints.customer_reported_facts as Record<string,{value:typeof proposed.value}>;
       return {key:proposed.key,value:structuredClone(facts[proposed.key].value)};
     }):undefined;

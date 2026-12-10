@@ -735,6 +735,7 @@ export function semanticFrameToStateEvents(
   hints: CommerceTurnEntityHint[],
   sourceMessageId: string,
   occurredAt?: string | null,
+  provedLiteralCustomerFactKeys?: ReadonlySet<string>,
 ): CommerceStateEvent[] {
   // Defense in depth: ambiguous or low-confidence semantic interpretation is read-only.
   // The canonical normalizer also forces NO_STATE_CHANGE for ambiguity, but the
@@ -748,7 +749,8 @@ export function semanticFrameToStateEvents(
   // Generic customer background/requirements have a canonical owner even when
   // there is no purchasable entity. Use the existing constraint event/CAS path,
   // keeping typed values and server provenance, never merchant authority.
-  const customerFacts=(frame.customer_facts ?? []).filter(f=>f.key!=="paired_site_observation"&&f.key!=="scoped_area_observations");
+  const customerFacts=(frame.customer_facts ?? []).filter(f=>f.key!=="paired_site_observation"&&f.key!=="scoped_area_observations"&&
+    (!/[^\x00-\x7f]/u.test(f.key)||provedLiteralCustomerFactKeys?.has(f.key)===true));
   if(frame.operation!=="NO_STATE_CHANGE" && customerFacts.length) {
     const old=previous.customer_constraints.customer_reported_facts;
     const facts:Record<string,unknown>=old && typeof old==="object" && !Array.isArray(old) ? {...old as Record<string,unknown>} : {};

@@ -1,3 +1,5 @@
+import { literalCommerceNumberTokens } from "./commerce-state-contract.ts";
+
 /** Optional Reading evidence is untrusted source metadata, never write authority.
  * Quotes keep the existing v8 path transport compact. Positions are derived by
  * the server in NFKC/whitespace-normalized UTF-16, with exact raw boundaries. */
@@ -840,9 +842,13 @@ export function registryClauseRelation(
   return registryRelationCore(clause,key,values.map(([a,b])=>[a,b] as [number,number]),self,null);
 }
 
+// Shared existing coordination splitter: also inspect an unmasked proposed
+// value before considering a new source identity.
+const regFactClauseSplitter=/\s+(?:and also|and|also|plus)\s+|[,，;；、]|同埋|以及|並且|并且|而且|另外/giu;
 function registryRelationCore(
   clause:string,key:string,values:Array<[number,number]>,self:number,
   roles:{subject:[number,number]|null;predicate:[number,number]}|null,
+  nameOnly?:{literalKey?:string},
 ):RegistryFactVerdict {
   if(typeof key!=="string"||!/^[a-z][a-z0-9_]{0,79}$/u.test(key)||self<0)return "EXCLUDED";
   const tokens=key.split("_").filter(Boolean);
@@ -858,8 +864,7 @@ function registryRelationCore(
   for(const [a,b] of values)for(let i=a;i<b;i++)chars[i]=i===a?"\u0001":"\u0002";
   const masked=chars.join("");
   const bounds:Array<[number,number]>=[];let at=0;
-  const splitter=/\s+(?:and also|and|also|plus)\s+|[,，;；、]|同埋|以及|並且|并且|而且|另外/giu;
-  for(const m of masked.matchAll(splitter)){bounds.push([at,m.index!]);at=m.index!+m[0].length;}
+  for(const m of masked.matchAll(regFactClauseSplitter)){bounds.push([at,m.index!]);at=m.index!+m[0].length;}
   bounds.push([at,masked.length]);
   const [vs,ve]=values[self];
   let mine:[number,number]|null=null,inherited=false,firstOwner=false;
@@ -885,8 +890,9 @@ function registryRelationCore(
   // Understood relation whose literal is outside the typed domain.
   if(!parsed.keys.length)return "MISMATCH";
   const canonical=tokens.map(regSing).join("_");
-  if(!parsed.keys.some(k=>k&&new RegExp("^(?:"+k+")$","u").test(canonical)))return "MISMATCH";
-  if(!roles)return "PROVEN";
+  const nameMismatch=!parsed.keys.some(k=>k&&new RegExp("^(?:"+k+")$","u").test(canonical));
+  if(nameMismatch&&!nameOnly)return "MISMATCH";
+  if(!roles)return nameMismatch?"MISMATCH":"PROVEN";
   // The server has parsed and consumed every token of this conjunct (owner,
   // owned noun phrase, relation, value, tail), so completeness and qualifiers
   // are proved by that parse and never by the model's spans. The model's role
@@ -912,6 +918,24 @@ function registryRelationCore(
   const text=clause.slice(ps,pe).replace(/\b(?:the|a|an|exactly|currently|now|in total)\b/giu," ")
     .replace(/嘅|的|而家|現在|现在|目前|一共|合共|總共|总共/gu," ").replace(/[\s,，.。;；:：!！]+/gu,"");
   if(!text)return "MISMATCH";
+  if(nameMismatch){
+    // This witness is available only after the unchanged structural/role
+    // checks above. No typed-value or role contradiction can produce it.
+    // Intersect registry patterns with the ONE complete literal owned NP,
+    // not with aliases inferred from the value (e.g. a material word).
+    if(nameOnly&&!zh&&roles.subject?.[0]===start&&roles.subject[1]===npEnd){
+      const subject=clause.slice(start,npEnd);
+      const owner=/^(?:my|our)\s+/iu.exec(subject);
+      const words=owner?subject.slice(owner[0].length).trim().split(/\s+/u):[];
+      if(words.length&&words.every(w=>/^[a-z][a-z-]*(?:['’]s)?$/iu.test(w))){
+        const literal=words.map(regSing).join("_");
+        if(/^[a-z][a-z0-9_]{0,79}$/u.test(literal)&&!customerFactKeyProtected(literal)&&
+          parsed.keys.filter(k=>k&&new RegExp("^(?:"+k+")$","u").test(literal)).length===1)
+          nameOnly.literalKey=literal;
+      }
+    }
+    return "MISMATCH";
+  }
   return "PROVEN";
 }
 export function proveRegistryFactRelation(
@@ -941,6 +965,149 @@ export function customerFactKeyGrounded(key:string,clause:string):boolean {
   const tokens=key.split("_").filter(Boolean).map(regSing);
   if(tokens.every(t=>regContextKeyTokens.test(t)))return true;
   return tokens.every(t=>literal.has(t)||regNeutralKeyTokens.test(t))&&tokens.some(t=>literal.has(t));
+}
+
+/** G2: an opaque source-literal key is a label, not a semantic translation.
+ * Shape alone is never admission; the actual source and complete roles must
+ * also be proved. Preserve the whole owner/field spelling; no alias/hash. */
+export function literalCustomerFactIdentityParts(key:string):{owner:string;field:string}|null {
+  if(typeof key!=="string"||key.length>64||factEvidenceText(key)!==key||! /^\p{Script=Han}+$/u.test(key))return null;
+  const m=/^(我哋|我地|我們|我们|我|本方)(?:嘅|的)?/u.exec(key);
+  if(!m)return null;
+  const field=key.slice(m[0].length);
+  if(field.length<2||/[嘅的]/u.test(field))return null;
+  return {owner:m[1],field};
+}
+
+/** Reuse the registry's owner and field vocabulary only as boundaries, never
+ * translate an unknown subject. A complete opaque nominal label is retained.
+ * Standard Unicode word segmentation limits ambiguous unmarked owner chains;
+ * no new business noun/phrase table is introduced. */
+function literalOwnedFieldSubject(subject:string):boolean {
+  const parts=literalCustomerFactIdentityParts(subject);
+  if(!parts)return false;
+  // An explicit possessive boundary is mandatory for every new opaque
+  // field. No report/speech vocabulary is added; known registry vetoes remain.
+  const explicit=subject.slice(parts.owner.length).startsWith("嘅")||subject.slice(parts.owner.length).startsWith("的");
+  if(!explicit)return false;
+  const suffixes=Object.keys(regZhNouns).filter(label=>parts.field.endsWith(label)&&parts.field.length>label.length)
+    .sort((a,b)=>b.length-a.length);
+  if(!suffixes.length)return false;
+  const suffix=suffixes[0],opaque=parts.field.slice(0,-suffix.length);
+  // No empty qualifier, partial Han word, or another recognized owner noun
+  // may be used to turn a third-party/ambiguous chain into a new identity.
+  if(opaque.length<2)return false;
+  let atoms:string[];
+  try{atoms=Array.from(new Intl.Segmenter("zh",{granularity:"word"}).segment(opaque),x=>x.segment);}
+  catch{return false;}
+  if(!atoms.length||atoms.join("")!==opaque||atoms.some(w=>! /^\p{Script=Han}+$/u.test(w)||Object.hasOwn(regZhNouns,w)))return false;
+  return true;
+}
+type DirectFactClauseVeto=(fragment:string)=>boolean;
+/** A new identity must not absorb a second action or quantity. Reuse the
+ * existing source clause grammar (not the proposed Reading's partition).
+ * Calendar numerals need an independent, bounded nonquantity proof. */
+function directFactLiteralSafe(literal:string,identity:string,clauseVeto:DirectFactClauseVeto):boolean {
+  if(!literal||literal.length>500||/[.!?。！？]/u.test(literal)||
+    Array.from(literal.matchAll(regFactClauseSplitter)).length!==0)return false;
+  let atoms:Array<{segment:string;index:number}>;
+  try{atoms=Array.from(new Intl.Segmenter("zh",{granularity:"word"}).segment(literal))
+    .filter(s=>s.isWordLike).map(s=>({segment:s.segment,index:s.index}));}
+  catch{return false;}
+  if(!atoms.length)return false;
+  if(clauseVeto(literal)||atoms.some(s=>clauseVeto(literal.slice(s.index))||clauseVeto(s.segment)))return false;
+  // A complete typed colour plus an unrepresented residual is ambiguous.
+  if(!regColours.test(literal)&&atoms.some(s=>s.index>0&&regColours.test(literal.slice(0,s.index).trimEnd())))return false;
+  // Cover both complete value and word spans so a declined numeric scan
+  // does not turn malformed/embedded numerals into opaque text.
+  const numbers=new Map<string,{value:number;text:string;start:number;end:number}>();
+  const add=(part:string,offset:number)=>{for(const token of literalCommerceNumberTokens(part)){
+    const t={...token,start:offset+token.start,end:offset+token.end};
+    numbers.set(t.start+":"+t.end,t);
+  }};
+  add(literal,0);for(const s of atoms)add(s.segment,s.index);
+  const numeric=[...numbers.values()];
+  if(!numeric.length)return !/\p{N}/u.test(literal);
+  if(regDayLiteral(literal)||regTimeLiteral(literal))return true;
+  // A valid leading calendar month can qualify the SAME known nominal
+  // field. Do not infer a quantity/duration or allow another numeral.
+  if(numeric.length!==1)return false;
+  const t=numeric[0],parts=literalCustomerFactIdentityParts(identity);
+  if(!parts||t.start!==0||regZhNumber(t.text)!==t.value||
+    !Number.isInteger(t.value)||t.value<1||t.value>12||literal[t.end]!=="月")return false;
+  const tail=literal.slice(t.end+1);
+  const field=Object.keys(regZhNouns).filter(label=>parts.field.endsWith(label))
+    .sort((a,b)=>b.length-a.length)[0];
+  return !!field&&tail.startsWith(field)&&!/\p{N}/u.test(tail);
+}
+function directFactSourceSafe(text:string):boolean {
+  return !!text&&text.length<=1600&&!/["“”「」『』«»\u0000-\u001f]/u.test(text)&&
+    !regProtectedSource.test(text)&&!regScopeEn.test(text)&&!regScopeZh.test(text)&&
+    !regDeclineEn.test(text)&&!regDeclineZh.test(text)&&!regQualifier.test(text);
+}
+/** Re-prove a previously committed literal field from its actual Visitor
+ * source, not from a model-provided key or a Memory-only value. */
+export function sourceLiteralCustomerFactRecordMatches(raw:string,key:string,value:unknown,clauseVeto:DirectFactClauseVeto):boolean {
+  if(typeof raw!=="string"||typeof value!=="string"||!value||value.length>500||!literalOwnedFieldSubject(key))return false;
+  const source=factEvidenceText(raw),literal=factEvidenceText(value);
+  if(!directFactLiteralSafe(literal,key,clauseVeto)||!directFactSourceSafe(source))return false;
+  const core=source.replace(/[.!！。]+$/u,"").trimEnd();
+  if(!core.startsWith(key)||!core.endsWith(literal)||core.length<=key.length+literal.length)return false;
+  const relation=core.slice(key.length,core.length-literal.length).trim();
+  return /^(?:係|是|為|为)$/u.test(relation);
+}
+/** Validate the prior exact source for a repaired ASCII identity. The
+ * current source must have the full owned noun, one value span, no residual,
+ * and its literal normalized NP must equal the key. */
+export function sourceCanonicalCustomerFactRecordMatches(raw:string,key:string,value:unknown,clauseVeto:DirectFactClauseVeto):boolean {
+  if(typeof raw!=="string"||typeof value!=="string"||!directFactLiteralSafe(factEvidenceText(value),key,clauseVeto)||
+     !/^[a-z][a-z0-9_]{0,79}$/u.test(key)||customerFactKeyProtected(key))return false;
+  const source=factEvidenceText(raw),literal=factEvidenceText(value);
+  if(!directFactSourceSafe(source))return false;
+  const core=source.replace(/[.!！。]+$/u,"").trimEnd();
+  if(!core.endsWith(literal)||core.length<=literal.length)return false;
+  const at=core.length-literal.length,head=core.slice(0,at);
+  const parsed=/^(my|our)\s+([a-z][a-z-]*(?:['’]s)?(?:\s+[a-z][a-z-]*(?:['’]s)?)*)\s+(is|are)\s+$/iu.exec(head);
+  if(!parsed||parsed[2].toLowerCase().split(/\s+/u).map(regSing).join("_")!==key)return false;
+  return registryRelationCore(source,key,[[at,at+literal.length]],0,null)==="PROVEN";
+}
+
+/** A new identity is considered only for a single complete bound assertion.
+ * Every role is anchored both to normalized and exact original source. */
+function directBoundCustomerFact(raw:string,b:BoundCustomerFactEvidence,value:unknown,clauseVeto:DirectFactClauseVeto):{clause:string;subject:string;predicate:string;literal:string}|null {
+  if(typeof value!=="string"||!value||value.length>500||!b.subject||b.proposal.status!=="current")return null;
+  const source=factEvidenceText(raw),literal=factEvidenceText(value),c=b.clause,s=b.subject,p=b.predicate,v=b.value;
+  const span=(x:FactEvidenceSpan,quote:string)=>x.start>=0&&x.end>x.start&&x.end<=source.length&&
+    x.raw_start>=0&&x.raw_end>x.raw_start&&x.raw_end<=raw.length&&
+    source.slice(x.start,x.end)===factEvidenceText(quote)&&
+    factEvidenceText(raw.slice(x.raw_start,x.raw_end))===source.slice(x.start,x.end);
+  if(!directFactLiteralSafe(literal,b.proposal.subject_quote,clauseVeto)||!span(c,b.proposal.source_quote)||!span(s,b.proposal.subject_quote)||!span(p,b.proposal.predicate_quote)||
+     !span(v,b.proposal.value_quote)||source.slice(v.start,v.end)!==literal||
+     c.start!==0||s.start!==c.start||s.end>p.start||p.end>v.start||v.end>c.end||
+     source.slice(s.end,p.start).trim()||source.slice(p.end,v.start).trim()||
+     source.slice(v.end).replace(/[\s.!！。]+/gu,"")||!directFactSourceSafe(source))return null;
+  return {clause:source.slice(c.start,c.end),subject:source.slice(s.start,s.end),predicate:source.slice(p.start,p.end),literal};
+}
+/** Single authority for a previously unproved standalone fact's identity.
+ * Existing admitted keys are untouched. Raw non-ASCII model keys cannot enter
+ * either route. New identities are never used as evidence labels on the wire. */
+export function resolveBoundCustomerFactIdentity(raw:string,key:string,value:unknown,b:BoundCustomerFactEvidence,all:readonly BoundCustomerFactEvidence[],clauseVeto:DirectFactClauseVeto):string|null {
+  if(typeof key!=="string"||!/^[a-z][a-z0-9_]{0,79}$/iu.test(key)||customerFactKeyProtected(key))return null;
+  if(verifyBoundCustomerFactEvidenceRoles(raw,key,b,all))return key;
+  if(all.length!==1||all[0]!==b)return null;
+  const exact=directBoundCustomerFact(raw,b,value,clauseVeto);
+  if(!exact)return null;
+  const verdict=registryFactRelation(raw,key,b,all);
+  if(verdict==="MISMATCH"&&!/[\p{Script=Han}]/u.test(exact.subject)&&/^(?:is|are)$/iu.test(exact.predicate)){
+    const witness:{literalKey?:string}={};
+    const c=b.clause,s=b.subject!;
+    const cut=(x:FactEvidenceSpan):[number,number]=>[x.start-c.start,x.end-c.start];
+    registryRelationCore(exact.clause,key,[cut(b.value)],0,{subject:cut(s),predicate:cut(b.predicate)},witness);
+    return witness.literalKey??null;
+  }
+  if((verdict==="UNKNOWN"||verdict==="DECLINED")&&/^(?:係|是|為|为)$/u.test(exact.predicate)&&
+    sourceLiteralCustomerFactRecordMatches(raw,exact.subject,value,clauseVeto))return exact.subject;
+  return null;
 }
 
 /** Interpreter-side guidance generated from the same registry (no duplicate table). */

@@ -928,6 +928,19 @@ export function buildCanonicalConversationMemory(args: {
   source_created_at: string;
   next_memory_revision: number;
 }): CanonicalConversationMemory {
+  // Model-proposed non-ASCII keys never enter Memory independently. The
+  // only admitted Unicode delta is a F4 committed customer fact, with the
+  // exact same source/key/value in canonical Commerce. Keep the existing
+  // equality/fence checks below; an invalid guarded delta cannot be repaired.
+  if(args.customer_fact_delta?.some(f=>/[^\x00-\x7f]/u.test(f.key))){
+    const exact=(f:ConversationMemoryFact)=>args.f4_source_guard===true&&
+      f.authority==="customer"&&f.source_message_id===args.source_message_id&&
+      f4FactRecordMatches(args.commerce_state?.customer_constraints.customer_reported_facts,
+        f.key,args.source_message_id,f.value);
+    if(args.f4_source_guard&&args.customer_fact_delta.some(f=>/[^\x00-\x7f]/u.test(f.key)&&!exact(f)))
+      throw new Error("C3_F4_MEMORY_IDENTITY_UNVERIFIED");
+    args={...args,customer_fact_delta:args.customer_fact_delta.filter(f=>!/[^\x00-\x7f]/u.test(f.key)||exact(f))};
+  }
   // A paired-site Reading is a proposal, never an independent Memory fact.
   const areaProposal=Boolean(args.customer_fact_delta?.some(f=>f.key===SCOPED_AREA_KEY));
   if(areaProposal)args={...args,customer_fact_delta:args.customer_fact_delta?.filter(f=>f.key!==SCOPED_AREA_KEY)};
