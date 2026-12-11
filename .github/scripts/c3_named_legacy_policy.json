@@ -1,8 +1,8 @@
 {
   "schema_version": 3,
   "mode": "OWNER_APPROVED_EFFECTIVE",
-  "functional_head": "eaaf48d5ed6a73f0392053250a20b408f4f8f6d5",
-  "functional_tree": "5c022c53a39f319828a905a7adaff02c271db295",
+  "functional_head": "d61bc465586f0be1697bcffe491d652a588e2be9",
+  "functional_tree": "9ca91f759cbf0d7dda03c8283bf399846010199d",
   "baseline_native_head": "eaaf48d5ed6a73f0392053250a20b408f4f8f6d5",
   "baseline_run": 48505060888,
   "baseline_job": 149011111749,
@@ -13,7 +13,7 @@
   "historical_approval": {"owner_receipt_sha":"a6eb1423bb7f8590e4aefb50d70682165d13a49e","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"012b1769aaafe7c710f30686d06c9d669178c55c","functional_ci_run_id":45596191823,"supervisor_review_receipt_sha":"2e0346af4925ec009ea5744f4584917135bb55c9","reviewed_payload_digest":"2551d1c74ba5f936a514c0f590ae4544f9c0a4153861e8f4635bcbe0ca2e62fb"},
   "baseline_isolated_job": 149014816827,
   "fingerprint_disposition": {"P1-LEGACY-09":"Supervisor a9b6abaf","P1-LEGACY-12":"Supervisor a9b6abaf","P1-LEGACY-19":"Owner amendment 7e86281cd83b51662689eda0c7d8a2f91ec4f6aa; Supervisor cf81d945a73354661c612efc8581e3b14b258f13; Director 6c06728fd3dcf1ea0b78ce0110cdcfbaadc7d3e2; official run 46592484291 attempt1 (FAILURE retained). Intended ID22 industry-neutral wording only. Old error_sha256 d046dbc8db243857f55ee21a793509935e720eea8b0a0c6452cca4f2ea413bc6; actual 523442a66662d36ebf25905e4b3f2653fcd632b2f57cd25a9394b2a31e022109; registration2788:6 and sites42:17,2834:3 unchanged; raw FAIL retained, counted_as_pass=false. Other19 fingerprints unchanged."},
-  "approval": {"owner_receipt_sha":"346a37b5d0600f1e0ed698265056adeb4cfaf6f4","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"eaaf48d5ed6a73f0392053250a20b408f4f8f6d5","functional_ci_run_id":48505060888,"supervisor_review_receipt_sha":"112a5c3e4e4843b2caa85d14b02be874976b34a9","reviewed_payload_digest":"8f0418469f4a5e805d0469d53309a0f8fe56ba40548ec70dffe69340e87ff433"},
+  "approval": {"owner_receipt_sha":"dd732c6553d779766eafff607286bd315564de0b","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"d61bc465586f0be1697bcffe491d652a588e2be9","functional_ci_run_id":48566225476,"supervisor_review_receipt_sha":"5ebdc57ce8e20b5bf97c86567d59baf3018ac8fb","reviewed_payload_digest":"cc0ee42322d5a492b57f9b7a34a173a382873c9671e5f1c3a19fcc6ea1a74d18"},
   "existing_owner_named_ids": [
     "P1-LEGACY-10",
     "P1-LEGACY-11",
@@ -15581,8 +15581,8 @@
     "isolated-contextual",
     "isolated-recall"
   ],
-  "final_functional_identity": {"head":"eaaf48d5ed6a73f0392053250a20b408f4f8f6d5","tree":"5c022c53a39f319828a905a7adaff02c271db295","parent":"7ebd5ebf57cee523918dce179db42ab6e8113f2c","status":"OFFICIAL_DIAGNOSTIC_EXACT_FUNCTIONAL_BASE"},
-  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",".github/scripts/c3_named_legacy_checker.mjs":"b350df57a87b18732daa72dc106945d69d97c439e9599255343ba31e15c078a7",".github/scripts/c3_named_legacy_policy.json":"0e5ae207b1ebd85f546119b05c385092d51842464d8e80de05ea7625be227916",".github/scripts/c3_unified_production_profile.json":"92cb358ad881e02295c3575c658d9c6d02517401cc11b1056455598eca4f5221",".github/scripts/c3_unified_production_source_gate.mjs":"6c6aef59af2228027ff42a30f608b14c432371a5b076a3f317fe513af87e0ee4",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
+  "final_functional_identity": {"head":"d61bc465586f0be1697bcffe491d652a588e2be9","tree":"9ca91f759cbf0d7dda03c8283bf399846010199d","parent":"cdf77b3d95c396760ef21770ac185edcc91de8f9","status":"LOCAL_NATIVE_FPRIME_EXACT_FUNCTIONAL_BASE__OFFICIAL_CI_PENDING"},
+  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",".github/scripts/c3_named_legacy_checker.mjs":"b350df57a87b18732daa72dc106945d69d97c439e9599255343ba31e15c078a7",".github/scripts/c3_named_legacy_policy.json":"15eb1e4ac2b0d60173464fd21a768dc20dce2e1f2b2b3821c294cfbc6fb39523",".github/scripts/c3_unified_production_profile.json":"46fd96ec48ea1b76baced7774065a8f0ad1d189efa9b27546a26969e55f5c607",".github/scripts/c3_unified_production_source_gate.mjs":"f057e43ea3b6e5f9d888e34d9c1105fa149a665b41f1bdf734b51edb456b151f",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
   "review_payload_locations": {
     ".github/scripts/c3_named_legacy_checker.mjs": "checker.streams.review.mjs",
     ".github/scripts/c3_named_legacy_policy.json": "policy.streams.review.json",
