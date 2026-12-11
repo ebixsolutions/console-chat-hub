@@ -120,6 +120,13 @@ nativeTest('KB POST changes only approved RAG parameters; legacy result, diagnos
  providerRequests=[];const forged=await callModel({...c,legacyAuthority:{uat:true,user_id:'12345678-1234-4234-8234-123456789012'}});assert(!forged.ok);equal(providerRequests.length,0);const cross=await callModel({...c,companyId:UAT_COMPANY,conversationId:uatConv});assert(!cross.ok);equal(providerRequests.length,0);equal(permanentCalls,0);
 });
 nativeTest('actual PostgreSQL UAT lease gates Vertex, KB bound, CE/Assist retries, replay, expiry and unknown outcome; never legacy fallback',async()=>{
+ // R27: the explicit 2.5 Vertex fixture must match all three server-purpose model settings.
+ const modelKeys=['LLM_MODEL_GENERATION','LLM_MODEL_ASSIST','LLM_MODEL_EVALUATION'] as const;
+ const previousModels=modelKeys.map(key=>Deno.env.get(key));
+ const restoreModels=()=>{for(const [i,key] of modelKeys.entries()){const value=previousModels[i];if(value===undefined)Deno.env.delete(key);else Deno.env.set(key,value)}};
+ const setFixtureModels=()=>{for(const key of modelKeys)Deno.env.set(key,'gemini-2.5-flash')};
+ try{
+ setFixtureModels();
  Deno.env.set('C3_TEMP_UAT_RUN_ID',run);Deno.env.set('C3_TEMP_UAT_SOURCE_REVISION',UAT_REVISION);Deno.env.set('GOOGLE_PROJECT_ID','native-project');Deno.env.set('GOOGLE_REGION','us-central1');
  const db=createClient('http://native.invalid','native-fixture-key');const url='https://us-central1-aiplatform.googleapis.com/v1/projects/native-project/locations/us-central1/publishers/google/models/gemini-2.5-flash:generateContent';const request=JSON.stringify({contents:[{role:'user',parts:[{text:'safe native fixture'}]}],generationConfig:{maxOutputTokens:1024,thinkingConfig:{thinkingBudget:1024}}});
  const meta={companyId:UAT_COMPANY,conversationId:uatConv,operationId:'native',provider:'vertex',purpose:'generation',slot:'generate-reply-orchestration',attempt:1,request};
@@ -130,9 +137,10 @@ nativeTest('actual PostgreSQL UAT lease gates Vertex, KB bound, CE/Assist retrie
  await denied(()=>execute({...meta,companyId:'77777777-7777-4777-8777-777777777777'}));
  await denied(()=>execute({...meta,companyId:company}));
  const remote=JSON.stringify({query:'service policy',company_id:34});await denied(()=>execute({...meta,provider:'singapore-kb',purpose:'kb_embedding',slot:'context-search',operationId:'kb:native'},'https://py.ebixmall.com/py-knowledge-base/api/v1/rag/context-search',remote));
- await sql(`update public.upstream_call_log set request_payload=jsonb_set(request_payload,'{expires}',to_jsonb(clock_timestamp()-interval '1 second')) where id=${q(run)};`);await denied(()=>execute({...meta,operationId:'expired'}));const legacyWhileExpired=await callModel(call);assert(legacyWhileExpired.ok,'expired UAT lease affected normal Production');
+ await sql(`update public.upstream_call_log set request_payload=jsonb_set(request_payload,'{expires}',to_jsonb(clock_timestamp()-interval '1 second')) where id=${q(run)};`);await denied(()=>execute({...meta,operationId:'expired'}));restoreModels();const legacyWhileExpired=await callModel(call);assert(legacyWhileExpired.ok,'expired UAT lease affected normal Production');setFixtureModels();
  await sql(`update public.upstream_call_log set request_payload=jsonb_set(request_payload,'{expires}',to_jsonb(clock_timestamp()+interval '1 hour')) where id=${q(run)};`);
  Deno.env.set('C3_TEMP_UAT_SOURCE_REVISION','wrong');await denied(()=>execute({...meta,operationId:'drift'}));Deno.env.set('C3_TEMP_UAT_SOURCE_REVISION',UAT_REVISION);
  unknown=true;let failed=false;try{await execute({...meta,operationId:'unknown'})}catch{failed=true}unknown=false;assert(failed);const paused=await sql(`select request_payload->>'state' from public.upstream_call_log where id=${q(run)};`);equal(paused.text,'paused');await denied(()=>execute({...meta,operationId:'after-unknown'}));
  const retained=await sql(`select count(*) from public.upstream_call_log where request_payload->>'run_id'=${q(run)};`);equal(retained.text,'10');equal(permanentCalls,0);
+ }finally{restoreModels()}
 });
