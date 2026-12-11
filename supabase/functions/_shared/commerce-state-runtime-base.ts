@@ -56,7 +56,7 @@ import {
   sourceBoundInformationSeeking, sourceBoundDeclarationIntroducer, sourceBoundPoliteLead,
   sourceBoundLiteralCustomerContextClause, sourceBoundPoliteQuote,
   isF4PureAddBackgroundFrame, isF4AddBackgroundFrame, sourceBoundF4ContextClauseProof, sourceBoundF4MixedProjection,
-  f4FactSurfaceSpans, f4UniqueSpanAllocation, f4ProtectedClauseSlices,
+  f4FactSurfaceSpans, f4UniqueSpanAllocation, f4ProtectedClauseSlices, f4ExactMixedDemandPartition,
   requirementMutationText,
   splitCustomerOperationClauses,
   isReadOnlyCurrentStateAggregateQuery,
@@ -163,6 +163,9 @@ export interface CommerceRuntimeOutcome {
   calculation?: { expression: string; result: number; currency?: string | null } | null;
   source_owned_add_context_facts?: NonNullable<CommerceSemanticFrame["customer_facts"]>;
   source_owned_add_merchant_quotes?: string[];
+  /** In-process ACK from independently verified committed requirement readback.
+   * It is not KB evidence and never grants write or delivery authority. */
+  source_owned_add_context_reply?: string;
   route: "commerce_state_answer" | "commerce_transaction_summary" | "commerce_kb_required" | "product_guidance" | "contextual_scoped_update";
   contextual_decision?: ContextualDecision;
   /** Private in-process B2 evidence. Never persist this object as metadata. */
@@ -1807,6 +1810,54 @@ function extendedSourceBoundRequirementAddition(
       [...tokenSpans.values(),...entitySpans],factSpans).map(s=>s.text):
     splitCustomerOperationClauses(source.replace(/\r?\n/gu,"; "));
   if(!clauses.length)return null;
+  // Refine a single coarse Reading demand into exact, independent sentence
+  // scopes for the existing F4 proof only. Never change the actual Reading,
+  // persisted plan, source_type, fact values or source token ownership.
+  // The original envelope/quantity/fact checks above remain mandatory.
+  const refinedF4ProofFrame=(()=>{
+    const parent=frame.demands?.length===1?frame.demands[0]:null;
+    if(!f4Scoped||!parent||normal(parent.source_quote)!==source||
+      clauses.length<2||!factSpans.length||
+      bindings.some(b=>b.previous||!b.token||!b.evidence))return null;
+    const pieces=clauses.map(clause=>({clause,span:locate(clause)}));
+    if(pieces.some(p=>!p.span))return null;
+    const spans=pieces.map(p=>p.span!);
+    if(spans[0].start!==0||spans.some((s,i)=>i>0&&s.start<spans[i-1].end))return null;
+    // Only a hard sentence/semicolon boundary can establish a detached
+    // proposition here. Do not detach a condition, connector or modifier.
+    for(let i=1;i<spans.length;i++){
+      const gap=source.slice(spans[i-1].end,spans[i].start);
+      if(!/[.;。；]/u.test(gap)||/[^.;。；\s]/u.test(gap))return null;
+    }
+    if(/[^.;。；\s]/u.test(source.slice(spans[spans.length-1].end)))return null;
+    const allocatedBindings=new Set<string>(),allocatedFacts=new Set<number>();
+    const refined:NonNullable<CommerceSemanticFrame["demands"]>=[];
+    let actionCount=0,backgroundCount=0;
+    for(const [i,piece] of pieces.entries()){
+      const q=spans[i],local=bindings.filter(b=>matchesReferenceLabel(piece.clause,b.proposed.name)||coveredCount(q,b));
+      const facts=factSpans.filter(s=>within(s,q));
+      if(factSpans.some(s=>overlap(s,q)&&!within(s,q)))return null;
+      if(local.length){
+        if(facts.length||local.some(b=>!matchesReferenceLabel(piece.clause,b.proposed.name)||!coveredCount(q,b)||allocatedBindings.has(b.entity_id)))return null;
+        local.forEach(b=>allocatedBindings.add(b.entity_id));actionCount++;
+      }else{
+        if(!facts.length||facts.some(f=>allocatedFacts.has(f.index)))return null;
+        facts.forEach(f=>allocatedFacts.add(f.index));backgroundCount++;
+      }
+      const refs=parent.subject_refs.filter(ref=>local.some(b=>ref===b.proposed.entity_ref||ref===b.entity_id));
+      if(refs.length!==local.length||local.some(b=>refs.filter(ref=>ref===b.proposed.entity_ref||ref===b.entity_id).length!==1))return null;
+      // Include the original trailing separator so a literal evidence quote
+      // that owns it is not truncated. Full quote coverage is checked again.
+      const quote=source.slice(q.start,spans[i+1]?.start??source.length).trimEnd();
+      if(!locate(quote))return null;
+      refined.push({...parent,question:quote,source_quote:quote,subject_refs:refs});
+    }
+    if(!actionCount||!backgroundCount||allocatedBindings.size!==bindings.length||
+      allocatedFacts.size!==factSpans.length||parent.subject_refs.length!==bindings.length)return null;
+    const proofFrame:CommerceSemanticFrame={...frame,demands:refined};
+    return sourceBoundPureRequirementEnvelope(input.text,proofFrame,"f4")&&
+      bindCustomerFactEvidence(input.text,proofFrame).valid?proofFrame:null;
+  })();
   for(const [index,clause] of clauses.entries()){
     if(f4Scoped&&sourceBoundHarmlessRemark(clause))continue;
     if(index===0&&(sourceBoundPoliteLead(clause)||/^(?:hi|hello|hey|good (?:morning|afternoon|evening)|你好|您好|哈囉|哈啰|嗨)$/iu.test(normal(clause))))continue;
@@ -1820,8 +1871,13 @@ function extendedSourceBoundRequirementAddition(
     if(!named.length&&!counted.length){
       if(!facts.length||!safeCustomerDisplayText(clause)||Array.from(tokenSpans.values()).some(s=>overlap(s,q)))return null;
       if(f4Scoped){
-        const proof=sourceBoundF4ContextClauseProof(input.text,clause,frame,
-          facts.map(s=>({index:s.index,start:s.start-q.start,end:s.end-q.start})),priorLabels);
+        const assigned=facts.map(s=>({index:s.index,start:s.start-q.start,end:s.end-q.start}));
+        const originalProof=sourceBoundF4ContextClauseProof(input.text,clause,frame,assigned,priorLabels);
+        // Keep every existing admitted outcome. The refined frame changes
+        // demand allocation only; the same authority still decides all vetoes.
+        const proof=originalProof==="UNSAFE"&&refinedF4ProofFrame
+          ?sourceBoundF4ContextClauseProof(input.text,clause,refinedF4ProofFrame,assigned,priorLabels)
+          :originalProof;
         if(proof==="UNSAFE")return null;
         for(const fact of facts){
           if(admittedIndices.has(fact.index)||unprovenIndices.has(fact.index))return null;
@@ -1871,6 +1927,18 @@ function extendedSourceBoundRequirementAddition(
         return local.every(b=>d.subject_refs.filter(ref=>ref===b.proposed.entity_ref||ref===b.entity_id).length===1)?[di]:[];
       });
       if(matching.length===1)actionDemands.add(matching[0]);
+      else if(!matching.length&&refinedF4ProofFrame&&frame.demands?.length===1&&
+        frame.demands[0].source_type==="unknown"){
+        // The unique composed affirmative action above plus the complete
+        // exact partition proves this action, not the model's unknown label.
+        // Keep the original demand label and require its exact local refs.
+        const localDemands=refinedF4ProofFrame.demands!.filter(d=>{
+          const ds=locate(d.source_quote);
+          return !!ds&&within(q,ds)&&d.subject_refs.length===local.length&&
+            local.every(b=>d.subject_refs.filter(ref=>ref===b.proposed.entity_ref||ref===b.entity_id).length===1);
+        });
+        if(localDemands.length===1)actionDemands.add(0);
+      }
     }
   }
   if(f4Scoped){
@@ -7233,6 +7301,7 @@ export async function runCommerceStateRuntime(
     if(f4Exact?.merchant_quotes.length)return {authority:"CURRENT_KB_REQUIRED",reply:null,
       revision:readback.revision,persist_result:"success",reason:"reading_add_context_mixed_committed",
       source_owned_add_context_facts:admittedFacts,source_owned_add_merchant_quotes:f4Exact.merchant_quotes,
+      source_owned_add_context_reply:reply,
       route:"commerce_kb_required"};
     return {authority:"CONVERSATION_STATE",reply,revision:readback.revision,persist_result:"success",
       ...(admittedFacts?{source_owned_add_context_facts:admittedFacts}:{}),
@@ -7627,12 +7696,75 @@ export async function runCommerceStateRuntime(
     return { ...base, authority: "CONVERSATION_STATE", reason: "read_only_transaction_summary_resolved", state_path: "commerce.authoritative_projection", reply: buildTransactionSummary(state, language), route: "commerce_transaction_summary" };
   }
 
+  const mixedReadback=decision.authority==="CURRENT_KB_REQUIRED"
+    ?await verifiedPlainMixedAddReadback(db,runtimeInput,recapOriginalText,persisted):null;
   return {
     ...base,
+    ...(mixedReadback??{}),
     authority: decision.authority === "CURRENT_KB_REQUIRED" ? "CURRENT_KB_REQUIRED" : decision.authority,
     reply: null,
     route: "commerce_kb_required",
   };
+}
+
+/** Read-only proof of an independently committed, plain mixed ADD.
+ * Reuse the exact customer projection and existing source-bound addition
+ * proof. This never changes the writer, state, merchant lookup or source. */
+async function verifiedPlainMixedAddReadback(
+  db:CommerceStateDbClient,input:CommerceRuntimeInput,originalText:string,
+  persisted:Awaited<ReturnType<typeof persistCommerceTurn>>,
+):Promise<{source_owned_add_context_reply:string;source_owned_add_merchant_quotes:string[]}|null>{
+  const f=input.semantic_frame;
+  if(!f||f.operation!=="ADD_ITEM"||f.intent!=="mixed_customer_and_merchant_facts"||
+    f.customer_facts?.length||isF4AddBackgroundFrame(f)||f.confidence<.72||
+    f.ambiguity.is_ambiguous||f.additive||f.customer_correction||f.explicit_negations.length||
+    !f.entities.length||!f.demands?.length||
+    ![f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].every(v=>v==="none"||v==="unknown")||
+    persisted.result!=="success"||persisted.revision!==persisted.previous_revision+1)return null;
+  const customer=f.demands.filter(d=>["general","unknown"].includes(d.source_type)&&!d.requested_facts.length);
+  const merchant=f.demands.filter(d=>["product","policy"].includes(d.source_type)&&d.requested_facts.length>0);
+  if(!customer.length||!merchant.length||customer.length+merchant.length!==f.demands.length||
+    f.demands.some(d=>d.ambiguity.is_ambiguous||d.customer_correction||d.explicit_negations.length||
+      new Set(d.subject_refs).size!==d.subject_refs.length)||
+    customer.some(d=>Object.keys(d.constraints).length)||
+    merchant.some(d=>!sourceBoundInformationSeeking(d.source_quote)&&!/[?？]/u.test(d.source_quote))||
+    f.requested_facts.some(k=>!merchant.some(d=>d.requested_facts.includes(k))))return null;
+  const partition=f4ExactMixedDemandPartition(originalText,f.demands.map(d=>({quote:d.source_quote,merchant:merchant.includes(d)})));
+  if(!partition)return null;
+  const projection:CommerceSemanticFrame={...f,intent:"customer_requirement",requested_facts:[],demands:customer};
+  const sources=await verifiedQuantitySources(db,input,persisted.state,input.source_message_id);
+  if(!sources||sources.find(r=>r.id===input.source_message_id)?.content!==originalText)return null;
+  const checked=sourceBoundRequirementAddition({...input,text:partition.text.trimEnd(),semantic_frame:projection,
+    history:sources.map(r=>({...r,role:"visitor"}))},persisted.previous_state,persisted.previous_revision);
+  if(checked?.kind!=="handled"||!checked.bindings.length||checked.bindings.length!==f.entities.length||
+    checked.bindings.some(b=>b.previous))return null;
+  let actual:LoadedCommerceState;
+  try{actual=await loadCommerceState(db,input.conversation_id,input.company_id,true);}catch{return null;}
+  if(actual.revision!==persisted.revision||canonicalF4State(actual.state)!==canonicalF4State(persisted.state)||
+    canonicalF4State(b2JourneyTransactionBoundary(actual.state))!==canonicalF4State(b2JourneyTransactionBoundary(persisted.previous_state)))return null;
+  const ids=new Set(checked.bindings.map(b=>b.entity_id));
+  if(ids.size!==checked.bindings.length||
+    canonicalF4State(actual.state.entities.filter(e=>!ids.has(e.entity_id)))!==canonicalF4State(persisted.previous_state.entities))return null;
+  const labels:string[]=[];
+  for(const b of checked.bindings){
+    const matches=actual.state.entities.filter(e=>e.entity_id===b.entity_id),target=matches[0];
+    const label=target&&customerOwnedDisplayLabel(target);
+    if(matches.length!==1||!target||!label||target.status!=="tentative"||
+      target.provenance.source_type!=="customer"||target.provenance.source_message_id!==input.source_message_id||
+      label!==safeCustomerDisplayText(b.proposed.name,b.entity_id)||target.quantity!==b.quantity||
+      (target.attributes.unit??null)!==b.unit)return null;
+    if(b.quantity!==null){
+      if(!b.evidence||b.evidence.kind!=="literal"||canonicalF4State(target.quantity_evidence)!==canonicalF4State(b.evidence)||
+        !verifyCommerceQuantityEvidence(target,{...input,revision:actual.revision},sources))return null;
+      labels.push(label+": "+b.quantity+" "+b.unit);
+    }else{
+      if(b.evidence||target.quantity_evidence)return null;
+      labels.push(label);
+    }
+  }
+  const reply=(input.language==="en"?"I've noted your requirements: ":input.language==="zh-CN"?"已记录你的需求：":"已記錄你的需求：")+
+    labels.join(input.language==="en"?"; ":"；")+(input.language==="en"?".":"。");
+  return {source_owned_add_context_reply:reply,source_owned_add_merchant_quotes:merchant.map(d=>d.source_quote)};
 }
 
 /** Extend only the reply-admission proof for an already bound ADD. This never

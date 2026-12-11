@@ -5420,6 +5420,7 @@ async function orchestrationGenerateReply(
 
   let _c3SourceOwnedMutationCommitted = false;
   let _f4MixedContextCommitted=false;
+  let _mixedCommittedAddReply:string|null=null;
   // ===== AI-ABC-C3: canonical bounded long-conversation memory =====
   // The source visitor turn is already durable and A3 has resolved canonical
   // commerce state. Memory is committed now so it cannot become commerce
@@ -5482,7 +5483,13 @@ async function orchestrationGenerateReply(
           _a3Commerce.source_owned_add_merchant_quotes?.length&&_c3CommerceSnapshot&&
           _c3CommerceSnapshot.company_id===_criticalE2ExpectedTenantId&&_c3CommerceSnapshot.conversation_id===conversation_id&&
           _c3CommerceSnapshot.source_message_id===_h1SourceMessageId&&_c3CommerceSnapshot.revision===_a3Commerce.revision);
-        if(_f4MixedContextCommitted&&_a3SemanticFrame){
+        const _mixedAddReadback=Boolean(!commerceReadError&&!_explicitHandoffRequested&&
+          _semanticPrepared?.recovery.source_verified===true&&_a3Commerce?.authority==="CURRENT_KB_REQUIRED"&&
+          _a3Commerce.persist_result==="success"&&_a3Commerce.source_owned_add_context_reply?.trim()&&
+          _a3Commerce.source_owned_add_merchant_quotes?.length&&_c3CommerceSnapshot&&
+          _c3CommerceSnapshot.company_id===_criticalE2ExpectedTenantId&&_c3CommerceSnapshot.conversation_id===conversation_id&&
+          _c3CommerceSnapshot.source_message_id===_h1SourceMessageId&&_c3CommerceSnapshot.revision===_a3Commerce.revision);
+        if((_f4MixedContextCommitted||_mixedAddReadback)&&_a3SemanticFrame){
           const quotes=_a3Commerce!.source_owned_add_merchant_quotes!;
           const merchant=_a3SemanticFrame.demands?.filter(d=>quotes.includes(d.source_quote))??[];
           const customer=_a3SemanticFrame.demands?.filter(d=>!quotes.includes(d.source_quote)&&["general","unknown"].includes(d.source_type)&&!d.requested_facts.length)??[];
@@ -5494,6 +5501,7 @@ async function orchestrationGenerateReply(
           // Canonical request changes only after the exact mixed writer/readback proof.
           _semanticRequestQuestion=quotes.join("; ");
           _mixedRequest=true;
+          if(_mixedAddReadback)_mixedCommittedAddReply=_a3Commerce!.source_owned_add_context_reply!;
         }
         if (_c3SourceOwnedMutationCommitted) {
           Object.assign(_customerRequestDecision,{kind:"other",continuation:false,
@@ -5933,6 +5941,19 @@ async function orchestrationGenerateReply(
     mixed_customer_fact_resolution:{contract:"source-bound-mixed-quantity-v1",demand_id:_mixedResolvedDemandId,
       source_message_id:_h1SourceMessageId,fact_type:"quantity",commerce_state_revision:_c3CommerceSnapshot?.revision??null},
   } : {};
+  // The committed customer ACK is independent of model/KB authority. Only
+  // compose it on the original mixed route and retain B2's revision fence.
+  const _mixedAddAck=(_mixedRequest&&!_explicitHandoffRequested&&_mixedCommittedAddReply&&_c3CommerceSnapshot&&
+    _a3Commerce?.persist_result==="success"&&_c3CommerceSnapshot.revision===_a3Commerce.revision)
+    ?_mixedCommittedAddReply:null;
+  const _mixedAddAckMetadata=_mixedAddAck&&_c3CommerceSnapshot?{
+    commerce_state_revision:_c3CommerceSnapshot.revision,
+    commerce_state_persist_result:"success",
+    commerce_state_path:"commerce.authoritative_projection",
+    commerce_state_readback_proof:buildB2AuthoritativeReadbackProof(_c3CommerceSnapshot.state,"commerce.authoritative_projection"),
+  }:{};
+  const appendCommittedMixedAdd=(merchantReply:string):string=>
+    _mixedAddAck&&!merchantReply.includes(_mixedAddAck)?merchantReply.trimEnd()+"\n"+_mixedAddAck:merchantReply;
   const _c3R1Verified = Boolean(!_mixedRequest&&!_explicitHandoffRequested&&
     !_currentFactualRequest?.transaction_required&&
     hasAttestedUnlabelledCustomerRecall(_c3RecallInput,_c3Recall.decision));
@@ -7261,15 +7282,16 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
   // Only the existing no-current-evidence admission and R1 checks may reach
   // this partial reply. B2 still revalidates the exact Commerce revision.
   const persistMixedQuantityEvidenceGap = async (trace:Record<string,unknown>):Promise<Response|null> => {
-    if (!_mixedVerifiedQuantity?.reply || !_canPersistBoundedNoCurrentEvidence) return null;
+    if ((!_mixedVerifiedQuantity?.reply&&!_mixedAddAck) || !_canPersistBoundedNoCurrentEvidence) return null;
     const unknown = _visitorLang==="en"
       ? "I could not verify the current merchant information requested; I will not substitute a historical value."
       : _visitorLang==="zh-CN"
       ? "另一个问题涉及的商户现行资料暂未核实，不能用旧资料代替。"
       : "另一個問題涉及的商戶現行資料暫未核實，不能用舊資料代替。";
+    const mixedReply=appendCommittedMixedAdd(_mixedVerifiedQuantity?.reply?_mixedVerifiedQuantity.reply+"\n"+unknown:unknown);
     const committed = await commitAiReplyWithControlGate(
-      supabaseAdmin,conversation_id,source_message_id,_mixedVerifiedQuantity.reply+"\n"+unknown,
-      {...trace,..._mixedVerifiedQuantity.metadata,..._mixedResolutionMetadata,response_route:"mixed_customer_guidance",
+      supabaseAdmin,conversation_id,source_message_id,mixedReply,
+      {...trace,...(_mixedVerifiedQuantity?.metadata??{}),..._mixedResolutionMetadata,..._mixedAddAckMetadata,response_route:"mixed_customer_guidance",
         unresolved_fact_fields:(_currentFactualRequest?.demands??[]).filter(d=>d.id!==_mixedResolvedDemandId).map(d=>d.id),
         service_action:"partial_answer",knowledge_state:"no_match",grounding_state:"no_current_evidence",
         factual_grounding_required:true,historical_evidence_promoted:false,
@@ -7280,7 +7302,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
         return new Response(JSON.stringify({success:true,skipped:committed.result}),{headers:{...corsHeaders,"Content-Type":"application/json"}});
       return new Response(JSON.stringify({success:false,error:"mixed_quantity_partial_commit_"+committed.result}),{status:409,headers:{...corsHeaders,"Content-Type":"application/json"}});
     }
-    return new Response(JSON.stringify({success:true,reply:_mixedVerifiedQuantity.reply+"\n"+unknown,
+    return new Response(JSON.stringify({success:true,reply:mixedReply,
       response_route:"mixed_customer_guidance",grounding_state:"no_current_evidence",
       no_answer:false,handoff_required:false,idempotent:committed.idempotent}),{headers:{...corsHeaders,"Content-Type":"application/json"}});
   };
@@ -8418,6 +8440,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
         _customerGuidanceInstruction,
       _effectiveRequirementsBlock,
       _mixedGuidanceInstruction,
+      _mixedAddAck ? "[MIXED_COMMITTED_REQUIREMENTS] The server has independently verified and will acknowledge the recorded customer requirements separately. Answer only the requested merchant facts from eligible current evidence; never claim a new order, transaction or customer-state change. [/MIXED_COMMITTED_REQUIREMENTS]" : "",
       _mixedVerifiedQuantity?.reply ? "[VERIFIED_CUSTOMER_RECALL]"+JSON.stringify(_mixedVerifiedQuantity.reply)+" Answer this customer-owned fact separately; it is not merchant evidence. [/VERIFIED_CUSTOMER_RECALL]" : "",
         _emotionReplyStrategyBlock,
         buildMaskedContextBlock(customerContext, opaqueCustomerRef),
@@ -8554,7 +8577,11 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
           _w2PresentationLocale === "zh-TW" ? "我找到相關資料，但這次未能可靠核實回答；不代表資料不存在。" :
           "我搵到相關資料，但今次未能可靠核實回答；呢個唔代表資料不存在。")
         : GROUNDING_RECOVERY_WORDING[_visitorLang] ?? GROUNDING_RECOVERY_WORDING.en;
-      const partial = !_priorGroundedTransform && !_mixedRequest && _factualEvidenceBundle && _currentFactualRequest &&
+      const mixedMerchantRecovery=Boolean(_mixedAddAck&&_currentFactualRequest?.demands.length&&
+        _currentFactualRequest.demands.every(d=>["product","policy"].includes(d.source_type)&&
+          _a3Commerce?.source_owned_add_merchant_quotes?.some(q=>q.normalize("NFKC").trim()===d.source_quote.normalize("NFKC").trim()))&&
+        !_currentFactualRequest.transaction_required);
+      const partial = !_priorGroundedTransform && (!_mixedRequest||mixedMerchantRecovery) && _factualEvidenceBundle && _currentFactualRequest &&
           _generationCompanyId && source_message_id && _canonicalKbTenantId
         ? resolveSourceRecordedPartialRecovery(_factualEvidenceBundle,_currentFactualRequest,{
           language:_visitorLang,companyId:_generationCompanyId,sourceMessageId:source_message_id,expectedTenantId:_canonicalKbTenantId,groundingRejection:llm.grounding_rejection,
@@ -8586,9 +8613,10 @@ source_error_code:llm.code,
         supabaseAdmin,
         conversation_id,
         source_message_id,
-        partial?.reply ?? (_mixedVerifiedQuantity?.reply ? _mixedVerifiedQuantity.reply+"\n"+(unverifiedReply ?? clarificationReply) : unverifiedReply ?? clarificationReply),
+        appendCommittedMixedAdd(partial?.reply ?? (_mixedVerifiedQuantity?.reply ? _mixedVerifiedQuantity.reply+"\n"+(unverifiedReply ?? clarificationReply) : unverifiedReply ?? clarificationReply)),
         {
           ...recoveryTrace,
+          ..._mixedAddAckMetadata,
           ...(_mixedVerifiedQuantity && !partial ? {..._mixedVerifiedQuantity.metadata,..._mixedResolutionMetadata} : {}),
           ...(!partial && humanSupportOffer ? {human_support_offer:humanSupportOffer} : {}),
           ...(partial ? {...partial.citation_metadata,recorded_kb_facts:partial.recorded_facts,
@@ -8604,8 +8632,8 @@ source_error_code:llm.code,
       // clarification. Human control, supersession and unknown outcomes never retry.
       if (partial && !committed.ok && committed.result === "b2_block") {
         responseRoute = "grounding_recovery_clarification";
-        committed = await commitAiReplyWithControlGate(supabaseAdmin,conversation_id,source_message_id,unverifiedReply ?? clarificationReply,{
-          ...recoveryTrace,...(humanSupportOffer ? {human_support_offer:humanSupportOffer} : {}),response_route:responseRoute,handoff_required:false,factual_grounding_required:false,
+        committed = await commitAiReplyWithControlGate(supabaseAdmin,conversation_id,source_message_id,appendCommittedMixedAdd(unverifiedReply ?? clarificationReply),{
+          ...recoveryTrace,..._mixedAddAckMetadata,...(humanSupportOffer ? {human_support_offer:humanSupportOffer} : {}),response_route:responseRoute,handoff_required:false,factual_grounding_required:false,
           unresolved_fact_fields:unresolved,partial_recovery_b2_rejection:safeB2FailureCode(committed.b2_code),
         });
       }
@@ -8678,7 +8706,7 @@ source_error_code:llm.code,
     );
   }
 
-  let aiReplyContent = llm.text;
+  let aiReplyContent = appendCommittedMixedAdd(llm.text);
 
   const citationMetaBase = _priorGroundedTransform
     ? buildInheritedTransformCitationMetadata(_priorGroundedTransform)
@@ -8746,7 +8774,7 @@ source_error_code:llm.code,
   }
   const finalReplyMetadata = _customerGuidance
     ? { ...citationMeta, response_route: "customer_guidance", factual_grounding_required: false }
-    : _mixedRequest ? { ...citationMeta, response_route:"mixed_customer_guidance",
+    : _mixedRequest ? { ...citationMeta, ..._mixedAddAckMetadata,response_route:"mixed_customer_guidance",
         factual_grounding_required:true, merchant_evidence_unavailable:_mixedEvidenceUnavailable }
     : citationMeta;
   const trustedPriceClaims = _factualEvidenceBundle && _currentFactualRequest && llm.grounding_verification &&
