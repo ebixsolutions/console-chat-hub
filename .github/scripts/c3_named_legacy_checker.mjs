@@ -281,7 +281,7 @@ function verifyControlMaps(contents,baseProfile,baseGate){
 
 // P1 diagnostic-only continuation. Never adjudicates a named exception on an
 // unapproved functional head. The original strict modes below are unchanged.
-const P1_POLICY_SHA256="b36da6b8590cfae301a3f84814bd1e44dfbcced730dc84ead4d9f6879cdc5cfc";
+const P1_POLICY_SHA256="19da6f1f7c68a225d7d353b19c3fd6c4866ce82045f2dde7dfc199141e8d52ca";
 const P1_BASE="f1e67f96d764944c6ee6c7ec097b3eeaded2ccf5";
 const P1_MISMATCH="C3_NAMED_LEGACY_FAIL: approved CI exact-path scope mismatch";
 function p1RunnerEnv(env,head,job){
