@@ -3,7 +3,7 @@ import {selectCanonicalGrounding, fullContentSubjectMatch, deriveCurrentGroundin
 import {customerOptionSpecifications, hasUnboundSourceOwnedOptionSpecification, optionSpecificationMatches,
   type CurrentFactualRequest, type CurrentFactualDemand} from "./current-factual-request.ts";
 import {literalFactualSubject} from "./conversation-semantic-contract.ts";
-import type {KBDocumentCandidate, KBFullChunk} from "./kb-client.ts";
+import type {KBDocumentCandidate, KBFullChunk, KBLLMContextEvidence} from "./kb-client.ts";
 import {buildCitationMetadata} from "./citation-lineage.ts";
 import {currentKbSellingPrice, exactKbModelIds, resolveCanonicalKbDirectAnswer} from "./canonical-kb-direct-answer.ts";
 import {priorCustomerIdentity} from "./current-factual-request.ts";
@@ -94,10 +94,19 @@ function sourceExplicitlySupportsApplicability(source:FactualEvidenceSource,dema
 
 /** Source provenance still uses the existing authority gate. A merchant policy
  * is a candidate for applicability review, not an exact-SKU fact or an order. */
+// Order is request.demands order. No evidence, identifiers or text leave this selector.
+export type PriorDiagnostic = {
+  prior_identity_matched: boolean | null;
+  prior_evidence_retained: boolean | null;
+};
+
 export function selectFactualEvidence(
   documents: KBDocumentCandidate[], request: CurrentFactualRequest,
   options: CanonicalGroundingOptions,
+  diagnostics?: PriorDiagnostic[],
 ): FactualEvidenceBundle {
+  // Never expose a partial result on an early error.
+  const observations = diagnostics ? new Map<CurrentFactualDemand, Set<KBLLMContextEvidence>>() : undefined;
   const empty = selectCanonicalGrounding([], options);
   if (!empty.ok) return empty;
   if (request.interpretation_source !== "semantic_demands" || request.demands.length > 12 || documents.length > 10) {
@@ -186,6 +195,9 @@ export function selectFactualEvidence(
     } else {
       for (const subject of demand.subjects) {
         const prior = priorCustomerIdentity(demand,subject);
+        const matches = observations && demand.source_type === "product" && demand.subjects.length === 1
+          ? new Set<KBLLMContextEvidence>() : undefined;
+        if (matches) observations?.set(demand, matches);
         const selected = selectCanonicalGrounding(documents, {...base, evidenceScope: undefined,
           expectedSubject: subject, currentTurnText: subject + " " + demand.source_quote,
           subjectIdentityProof: demand.source_type === "product" && demand.subjects.length === 1 ? {
@@ -193,7 +205,7 @@ export function selectFactualEvidence(
               .filter((value): value is string => typeof value === "string"),
             sourceQuote: demand.source_quote, originalQuestion: request.original_question, priorCustomerQuote: prior,
           } : undefined,
-          semanticFactDescriptions: demand.requested_facts, requireSubjectSupport: true});
+          semanticFactDescriptions: demand.requested_facts, requireSubjectSupport: true}, matches);
         if (!selected.ok) return selected;
         if (!selected.document) coverage.missing_reasons.push("subject_evidence_missing");
         if (!primary.document && selected.catalogue_options?.length) primary = selected;
@@ -269,6 +281,21 @@ export function selectFactualEvidence(
   }
   const grounding: GroundingEvidence = {version: "grounding-evidence-1", items, demands, selection_limited: limited};
   if (!validGroundingEvidence(grounding)) return {ok: false, error: "KB_DOCUMENT_EVIDENCE_MISMATCH"};
+  if (diagnostics && observations) {
+    for (const demand of request.demands) {
+      const hits = observations.get(demand);
+      if (!hits || request.demands.some(other => other !== demand && other.id === demand.id)) {
+        diagnostics.push({prior_identity_matched:null, prior_evidence_retained:null});
+        continue;
+      }
+      // A matching loser, a different demand or a dropped budget entry cannot claim retention.
+      const retained = hits.size > 0 && sources.some(source =>
+        source.demand_ids.includes(demand.id) && source.selection.evidence.some(hit =>
+          hits.has(hit) && items.some(item => item.demand_ids.includes(demand.id) &&
+            item.document_id === hit.document_id && item.chunk_id === hit.chunk_id && item.content === hit.content)));
+      diagnostics.push({prior_identity_matched:hits.size > 0, prior_evidence_retained:retained});
+    }
+  }
   return {ok: true, primary, sources, grounding, chunks: [...selectedChunks.values()]};
 }
 

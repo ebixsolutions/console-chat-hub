@@ -484,7 +484,8 @@ function sourceOwnedTypedIdentityMatch(subject: string | undefined,
  * This never grants tenant, publication, currentness or answer authority.
  */
 function sourceOwnedRecordIdentityMatch(subject: string | undefined,
-  proof: CanonicalGroundingOptions["subjectIdentityProof"], evidence: KBLLMContextEvidence[]): boolean {
+  proof: CanonicalGroundingOptions["subjectIdentityProof"], evidence: KBLLMContextEvidence[],
+  priorMatches?: Set<KBLLMContextEvidence>): boolean {
   if (!subject || !proof || proof.identifiers.length !== 0) return false;
   const q = subjectMatchNorm(subject), quote = subjectMatchNorm(proof.sourceQuote);
   const original = subjectMatchNorm(proof.originalQuestion);
@@ -517,8 +518,11 @@ function sourceOwnedRecordIdentityMatch(subject: string | undefined,
     // the labelled model and brand rather than name a competing product.
     if (record.names.some(name => !fullContentSubjectWordMatch(name, model) ||
         ![...aliases].some(alias => fullContentSubjectWordMatch(name, alias)))) return false;
-    return [...aliases].some(alias => q === alias + " " + model || q === model + " " + alias ||
+    const matched = [...aliases].some(alias => q === alias + " " + model || q === model + " " + alias ||
       /^\p{Script=Han}+$/u.test(alias) && (q === alias + model || q === model + alias));
+    // Observe the completed record check only when the current quote was insufficient.
+    if (matched && !present) priorMatches?.add(item);
+    return matched;
   });
 }
 
@@ -608,6 +612,7 @@ function extractStructuredClaims(
 export function selectCanonicalGrounding(
   documents: KBDocumentCandidate[],
   options: CanonicalGroundingOptions = {},
+  priorMatches?: Set<KBLLMContextEvidence>,
 ): CanonicalGroundingResult {
   const minScore = Number.isFinite(options.minScore)
     ? Number(options.minScore)
@@ -751,7 +756,7 @@ export function selectCanonicalGrounding(
         Boolean(item.chunk_id) && chunks.some(chunk => chunk.chunk_type === "full_content" &&
           chunk.chunk_id === item.chunk_id && chunk.content === item.content) &&
         (sourceOwnedTypedIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item]) ||
-          sourceOwnedRecordIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item]))) : [];
+          sourceOwnedRecordIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item], priorMatches))) : [];
     const subjectSupported = originalSubjectSupported || typedIdentityEvidence.length > 0;
     if (!candidateScope && options.expectedSubject && !subjectSupported) continue;
 

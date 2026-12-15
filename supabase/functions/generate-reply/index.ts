@@ -92,7 +92,7 @@ import {
 import { productKbSemanticContract } from "../_shared/product-kb-semantic-contract.ts";
 import { hasCurrentFactualReadHint, isSourceBoundOperationFailureRequest, renderR2PolicyEvidenceClarification, resolveCurrentFactualRequest, type CurrentFactualRequest } from "../_shared/current-factual-request.ts";
 import { buildCurrentFactualRequestPrompt, currentFactualFollowupContext, currentFactualRequestContext, currentFactualRequestReceipt, renderUnverifiedFactualNextStep } from "../_shared/factual-request-context.ts";
-import {selectFactualEvidence, buildFactualCitationMetadata, canUseSingleDemandDirectAnswer, resolveSourceRecordedPartialRecovery, type FactualEvidenceBundle} from "../_shared/factual-evidence-selection.ts";
+import {selectFactualEvidence, buildFactualCitationMetadata, canUseSingleDemandDirectAnswer, resolveSourceRecordedPartialRecovery, type PriorDiagnostic, type FactualEvidenceBundle} from "../_shared/factual-evidence-selection.ts";
 import {buildGroundingEvidencePrompt, type GroundingEvidence} from "../_shared/grounding-evidence.ts";
 import {buildFactualKbPriceClaims} from "../_shared/factual-kb-price-proof.ts";
 import { DecisionContextLimitError } from "../_shared/bounded-decision-context.ts";
@@ -683,6 +683,15 @@ async function loadSourceVisitorMessage(
   };
 }
 
+// The handler creates a fresh admin client per request. Attach diagnostics only to
+// its protected B2 snapshot, never to business metadata, prompts or public traces.
+const priorDiagnostics = new WeakMap<object, PriorDiagnostic[]>();
+function priorTrialEnabled(conversationId: string): boolean {
+  try {
+    return !!conversationId && Deno.env.get("C3_PRIOR_DIAGNOSTIC_TICKET") === conversationId;
+  } catch { return false; }
+}
+
 function widgetLiveTestPreActivationActor(
   metadataSource: unknown,
 ): KBPreActivationActor | undefined {
@@ -781,6 +790,8 @@ async function executeB2RpcPersistence<T>(
   if (result.snapshot?.company_id) await writeProtectedPipelineEvidence(supabaseAdmin,{
     company_id:result.snapshot.company_id,conversation_id:input.conversation_id,source_message_id:input.source_message_id,
   },"b2_verdict",{candidate:input.proposed_response,decision:result.decision,
+    ...(priorDiagnostics.has(supabaseAdmin) && priorTrialEnabled(input.conversation_id)
+      ? {prior_selection:priorDiagnostics.get(supabaseAdmin)} : {}),
     state_revision:result.snapshot.commerce_state_revision,committed:result.committed,
     matched_path:result.decision.detail??null,matched_span:result.decision.context_request?.request_text??"NOT_CAPTURED",
     context_request:result.decision.context_request??null,state_source_message_id:result.snapshot.commerce_state_source_message_id});
@@ -7624,8 +7635,11 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
         requiresCurrentKb: true,
         targetChanged: _c1CurrentTarget.target_changed,
       };
+    const priorRows: PriorDiagnostic[] | undefined =
+      priorTrialEnabled(conversation_id) && widgetLiveTestPreActivationActor(conversation.metadata_source)
+        ? [] : undefined;
     const _demandSelection = _currentFactualRequest?.interpretation_source === "semantic_demands"
-      ? selectFactualEvidence(ragResult.documents ?? [], _currentFactualRequest, _groundingOptions) : null;
+      ? selectFactualEvidence(ragResult.documents ?? [], _currentFactualRequest, _groundingOptions, priorRows) : null;
     if (_demandSelection?.ok) _factualEvidenceBundle = _demandSelection;
     const _groundingSelection = _demandSelection
       ? _demandSelection.ok ? _demandSelection.primary : _demandSelection
@@ -7648,6 +7662,9 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
     );
     const usableChunks = _jurisdictionSupported ? _scoreUsableChunks : [];
     if (!_jurisdictionSupported) _factualEvidenceBundle = null;
+    if (priorRows?.length && _factualEvidenceBundle && _jurisdictionSupported) {
+      priorDiagnostics.set(supabaseAdmin, priorRows);
+    }
     const traceMetadata = {
       rag_api_status: "success",
       kb_request_contract: _kbRequestContract,
