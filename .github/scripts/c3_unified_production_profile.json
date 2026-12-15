@@ -1745,7 +1745,7 @@
     "supabase/functions/_shared/commerce-semantic-adapter.ts": "24da996d4f93c321df8fc42e494390d1c27ba6b34f6480ad1906db03fd6e5458",
     "supabase/functions/_shared/commerce-subject-resolution.ts": "d189686f264ca0a8011e2a3d4d490e94908a27ed0e720cd9d2c7974267b3cca7",
     "supabase/functions/_shared/conversation-recall.ts": "b09551dc6a5d7f6e93916edb2c1d50d9485235fba8ed3e1671346b3624f1aa18",
-    "supabase/functions/generate-reply/index.ts": "cb15e9a7970616358f00a5e9b0cb674f62922b4528074d0a86ac19d1d1fe7819",
+    "supabase/functions/generate-reply/index.ts": "2c1f741a54ae1699e98078856a375dcfc14eaabc1fda928c23bb2ac95c70a649",
     "supabase/functions/_shared/conversation-service-planner.ts": "bc930c8e90824f2cb75fb7a9b6883f2aede57b18cf5d5906aa828e83baec6c51",
     "tests/task1-director/quantity-source-scope.test.mjs": "600e817e687554f8fb60716026784c07b7284ec265ffec6b39e646d0eee27102",
     "supabase/functions/_shared/conversation-recall.test.ts": "c04f3d7f87fbb3396e93ac8437fa514ff92ab289f2831465dc0118b578e72a72",
@@ -1856,8 +1856,8 @@
     "supabase/functions/_shared/uat-execution-contract.ts": "aaf1d685417adde466fc9768c16e8518d051c3a98b61ea923f303adc6a099f89",
     "supabase/functions/_shared/ce-provider-response.test.ts": "00e0f514b9f70bdfb5161cfe77202faf183b924060d27ad45d90c6874e449296",
     "tests/uat-runtime/contract.test.ts": "0943c0cada2634ce8bc6eb516fc640f77b0b51d8c8f907f9e4596583299e1ca2",
-    "supabase/functions/_shared/canonical-grounding.ts": "d12113941caac53dae4261392641781edcc7147886d2d205e1cba264fce92e4d",
-    "supabase/functions/_shared/factual-evidence-selection.ts": "118e6254ef73f467d9b3d0c5ac795e9534e1279c535190cd64b09f6259ae9c00",
+    "supabase/functions/_shared/canonical-grounding.ts": "49bb254b051b5ecedce65a92955e10dbb90ffa00ff822b2f3538e3241f0381ac",
+    "supabase/functions/_shared/factual-evidence-selection.ts": "c5fbbcd9140ca9b00773fef55d03cc8b61f0b384aa07f6e937688c23ea13ebc4",
     "tests/uat-runtime/native-compatibility.ts": "e6813a9e122aca59c027ad8f8625079a36a52bf95806e55e33bdbe05b17ab1e8"
   },
   "authorized_task3c_t06_turn2_source_sha256": {
