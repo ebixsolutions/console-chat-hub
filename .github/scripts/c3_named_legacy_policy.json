@@ -1,8 +1,8 @@
 {
   "schema_version": 3,
   "mode": "OWNER_APPROVED_EFFECTIVE",
-  "functional_head": "e2b50c8dcdd3543ee08e8e31ad835d99c16c8d4e",
-  "functional_tree": "e6c7d3f107f1f9ba8925320d73e6be31c17b568f",
+  "functional_head": "37d4dfc432ce34a4fc5916454479d0b2988aa617",
+  "functional_tree": "f62d154e22b658b4e4c9c60e8ddb7bb185e5db57",
   "baseline_native_head": "eaaf48d5ed6a73f0392053250a20b408f4f8f6d5",
   "baseline_run": 48505060888,
   "baseline_job": 149011111749,
@@ -13,7 +13,7 @@
   "historical_approval": {"owner_receipt_sha":"a6eb1423bb7f8590e4aefb50d70682165d13a49e","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"012b1769aaafe7c710f30686d06c9d669178c55c","functional_ci_run_id":45596191823,"supervisor_review_receipt_sha":"2e0346af4925ec009ea5744f4584917135bb55c9","reviewed_payload_digest":"2551d1c74ba5f936a514c0f590ae4544f9c0a4153861e8f4635bcbe0ca2e62fb"},
   "baseline_isolated_job": 149014816827,
   "fingerprint_disposition": {"P1-LEGACY-09":"Supervisor a9b6abaf","P1-LEGACY-12":"Supervisor a9b6abaf","P1-LEGACY-19":"Owner amendment 7e86281cd83b51662689eda0c7d8a2f91ec4f6aa; Supervisor cf81d945a73354661c612efc8581e3b14b258f13; Director 6c06728fd3dcf1ea0b78ce0110cdcfbaadc7d3e2; official run 46592484291 attempt1 (FAILURE retained). Intended ID22 industry-neutral wording only. Old error_sha256 d046dbc8db243857f55ee21a793509935e720eea8b0a0c6452cca4f2ea413bc6; actual 523442a66662d36ebf25905e4b3f2653fcd632b2f57cd25a9394b2a31e022109; registration2788:6 and sites42:17,2834:3 unchanged; raw FAIL retained, counted_as_pass=false. Other19 fingerprints unchanged."},
-  "approval": {"owner_receipt_sha":"6a13785fbedc6066df73d1fe4ffb96d57d98de9a","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"e2b50c8dcdd3543ee08e8e31ad835d99c16c8d4e","functional_ci_run_id":49472930501,"supervisor_review_receipt_sha":"a25fbbcb54e3e8dbd686281823aec4f8b64ca75a","reviewed_payload_digest":"a1b0a650e8b64f45f9a7fc46700c3ae04ae371e1fcb9abee0ab17abb4d64a906","functional_ci_provenance":{"source_commit":"d076c7792df98887b0a986e0182fdf43006833ff","conclusion":"FAILURE","purpose":"provenance only","is_A_evidence":false,"A_official_run":null,"exception":"Owner one-time CAS REPIN4 equivalence only. Supervisor independent checks, final B verification and actual B CI 4/4 SUCCESS required."}},
+  "approval": {"owner_receipt_sha":"aabe2eb242ed8da445ba17eb1797affc49cfc9d7","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"37d4dfc432ce34a4fc5916454479d0b2988aa617","functional_ci_run_id":null,"supervisor_review_receipt_sha":"db120fba46dbaf49fcc7d3979c6f9c1fb59fcfea","reviewed_payload_digest":"b64cd1dc6356847f8dcc830019d6b7234de91b7c5b3c926fd6b4355daf8ddf41","functional_ci_provenance":{"source_commit":"37d4dfc432ce34a4fc5916454479d0b2988aa617","conclusion":"NOT_RUN","purpose":"Local repin and six fingerprint decisions only. Supervisor reviewed diagnostic tree, not the final repin. No CI identity or exception granted."}},
   "existing_owner_named_ids": [
     "P1-LEGACY-10",
     "P1-LEGACY-11",
@@ -108,7 +108,7 @@
       "fingerprint": {
         "registration": "1305:6",
         "sites": ["49:21","1308:3"],
-        "error_sha256": "be31de4630b02c5c19d9c695db655f552bb4e9f0d6fae0c5ac362fa042dec0d5"
+        "error_sha256": "9361d692aa8175aa45d5aed8856d11cc6b92e28fcbcb12e25db378f47fc54077"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -157,7 +157,7 @@
       "fingerprint": {
         "registration": "1484:6",
         "sites": ["49:21","1496:5"],
-        "error_sha256": "c8eae3cec73c24dafc5453871a4c2acf934c24ad7c8f9605103add1e3765d461"
+        "error_sha256": "5c690012d92de37b3ac2ee84b0cc1d5a2fa55b99815dd292f54be5bc16523cb4"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -196,7 +196,7 @@
       "fingerprint": {
         "registration": "1579:6",
         "sites": ["49:21","1592:5"],
-        "error_sha256": "71726c59e4d93faf660948f5e0405a313b005f7c2ee5cc1c9046926513c9c372"
+        "error_sha256": "e401d7d22b382357b0df9db6b0a7549dd80631533caa9d276bf9732482514fe0"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -223,7 +223,7 @@
       "fingerprint": {
         "registration": "1657:6",
         "sites": ["49:21","1668:5"],
-        "error_sha256": "c8eae3cec73c24dafc5453871a4c2acf934c24ad7c8f9605103add1e3765d461"
+        "error_sha256": "5c690012d92de37b3ac2ee84b0cc1d5a2fa55b99815dd292f54be5bc16523cb4"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -365,7 +365,7 @@
       "fingerprint": {
         "registration": "1729:6",
         "sites": ["49:21","1738:3"],
-        "error_sha256": "d03f0d1e4d10a4cc62de5346d32af630c699512d29d8bd267b5863f87ecb8e30"
+        "error_sha256": "ec3de38960160340d67700fc04071e9c3b4917b6b255b3c06f5296c33d530393"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -1438,7 +1438,7 @@
       "fingerprint": {
         "registration": "2204:6",
         "sites": ["49:21","2223:3"],
-        "error_sha256": "895b5b5f59e20f62a44ed2790fd1331ff8b1965d5b17c46aaf87002d4b212bda"
+        "error_sha256": "fd9094d1b02f815df058cfcc37ea447029d17a58eef44fe541e35ed0708078a8"
       },
       "review": "SUPERVISOR_AGREED_CONDITIONAL",
       "twins": [
@@ -15582,7 +15582,7 @@
     "isolated-recall"
   ],
   "final_functional_identity": {"head":"7b78ed9d917ba78f537def6fe7133da3a9c02ae5","tree":"7f2212c6f1dd7b5a7ff1e473902503078b4544c7","parent":"cfdad6056c1c07f0045a54b4c827d3aa1f3cc6f6","status":"LOCAL_NATIVE_F5_EXACT_FUNCTIONAL_BASE__OFFICIAL_CI_PENDING"},
-  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",".github/scripts/c3_named_legacy_checker.mjs":"7cc05f16e85ae878ad6dee39a51405b11605bc8aed4cb5070128ba76ae0898b6",".github/scripts/c3_named_legacy_policy.json":"eda091a357e798449506e562d10cb91779204796f219f95618d6c487edb3031c",".github/scripts/c3_unified_production_profile.json":"856a094b3157482fbdc92fd7158fad83e1d7e24f0ee216ad9ffed4432d28947f",".github/scripts/c3_unified_production_source_gate.mjs":"0b443661e783bb2996e5fde69feb0aa79f097d006b279002e0b51ab5ffbe51ef",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
+  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",".github/scripts/c3_named_legacy_checker.mjs":"7cc05f16e85ae878ad6dee39a51405b11605bc8aed4cb5070128ba76ae0898b6",".github/scripts/c3_named_legacy_policy.json":"1d0d9ef9c5c4576d5fcb4327969f6a264dd57ba41520be72c7df3bd578ffaaca",".github/scripts/c3_unified_production_profile.json":"7fff6de7837525f69150f5a660658aaa30d8bf6c570cb1561ac8a98ac26682e7",".github/scripts/c3_unified_production_source_gate.mjs":"3814974b6fe14c7ed0687e43ce47b7e8f0ed92d65510d01ec6bf5f1a180afb21",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
   "review_payload_locations": {
     ".github/scripts/c3_named_legacy_checker.mjs": "checker.streams.review.mjs",
     ".github/scripts/c3_named_legacy_policy.json": "policy.streams.review.json",
