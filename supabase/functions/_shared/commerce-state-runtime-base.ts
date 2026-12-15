@@ -5739,6 +5739,17 @@ async function verifiedQuantitySources(db:CommerceStateDbClient,input:Pick<Comme
   }catch{return null;}
 }
 
+/** Retain the original byte comparison, including array and key order.
+ * Intent, focus, industry, metadata/provenance, constraints and lifecycle
+ * are durable Commerce inputs. Locale is presentation for those facts.
+ * Never mutate the previous snapshot or strip locale from an actual write. */
+export function hasCommerceBusinessDelta(previous: ConversationCommerceState, next: ConversationCommerceState): boolean {
+  const before = JSON.stringify(previous);
+  if (JSON.stringify(next) === before) return false;
+  return next.language === previous.language ||
+    JSON.stringify({...next, language: previous.language}) !== before;
+}
+
 export async function persistCommerceTurn(
   db: CommerceStateDbClient,
   input: CommerceRuntimeInput,
@@ -5832,7 +5843,9 @@ export async function persistCommerceTurn(
     // A conversational turn that does not alter the canonical commerce state
     // has no mutation receipt by design. Preserve revision and provenance, and
     // let the B2 readback contract prove the authoritative no-op.
-    if (JSON.stringify(next) === JSON.stringify(previous)) {
+    // Response locale can accompany a business update, but cannot authorize
+    // a Commerce revision on its own. Compare inside the CAS retry loop.
+    if (!hasCommerceBusinessDelta(previous, next)) {
       return {
         previous_state: previous,
         state: previous,

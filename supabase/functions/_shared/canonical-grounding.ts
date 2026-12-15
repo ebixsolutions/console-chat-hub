@@ -20,7 +20,7 @@ export interface CanonicalGroundingOptions {
   /** Server-resolved same-ticket subject, independently required in fresh evidence. */
   expectedSubject?: string;
   /** Internal proof from one typed product demand; never a wire/KB field. */
-  subjectIdentityProof?: {identifiers: string[]; sourceQuote: string; originalQuestion: string};
+  subjectIdentityProof?: {identifiers: string[]; sourceQuote: string; originalQuestion: string; priorCustomerQuote?: string};
   minScore?: number;
   policyOnly?: boolean;
   requirePublished?: boolean;
@@ -476,6 +476,52 @@ function sourceOwnedTypedIdentityMatch(subject: string | undefined,
     evidence.some(item => identifiers.every(id => fullContentSubjectWordMatch(item.content, id)));
 }
 
+/** A literal customer product identity can be a source-owned brand plus model
+ * even when the model did not populate a separate typed constraint. The
+ * complete subject must be proved by a single unambiguous product record.
+ * A bilingual brand field contributes only whole script groups, not fuzzy
+ * tokens, generated aliases, titles, summaries or a partial model match.
+ * This never grants tenant, publication, currentness or answer authority.
+ */
+function sourceOwnedRecordIdentityMatch(subject: string | undefined,
+  proof: CanonicalGroundingOptions["subjectIdentityProof"], evidence: KBLLMContextEvidence[]): boolean {
+  if (!subject || !proof || proof.identifiers.length !== 0) return false;
+  const q = subjectMatchNorm(subject), quote = subjectMatchNorm(proof.sourceQuote);
+  const original = subjectMatchNorm(proof.originalQuestion);
+  if (!q || !quote || !original.includes(quote)) return false;
+  const present=fullContentSubjectWordMatch(quote,q) && fullContentSubjectWordMatch(original,q);
+  if (!present && (!proof.priorCustomerQuote ||
+      !fullContentSubjectWordMatch(subjectMatchNorm(proof.priorCustomerQuote),q))) return false;
+  return evidence.some(item => {
+    const record = parseKbProductRecord(item.content);
+    if (record.ambiguous || record.models.length !== 1) return false;
+    const model = subjectMatchNorm(record.models[0]);
+    if (!model || !fullContentSubjectWordMatch(q, model)) return false;
+    const fields = record.fields.filter(field =>
+      /^(?:brand|manufacturer|品牌|製造商|制造商)$/iu.test(kbProductFieldKey(field.key)));
+    if (fields.length !== 1) return false;
+    const brand = subjectMatchNorm(fields[0].value);
+    if (!brand || brand.length > 160 || /[<>|;；\r\n]/u.test(fields[0].value)) return false;
+    const aliases = new Set([brand]);
+    const parts = brand.split(" ");
+    const scripts = parts.map(part => /^\p{Script=Han}+$/u.test(part) ? "han" :
+      /^[\p{Script=Latin}\p{M}\p{N}.'’&-]+$/u.test(part) && /\p{Script=Latin}/u.test(part) ? "latin" : null);
+    if (scripts.every(Boolean)) {
+      const boundary = scripts.findIndex(script => script !== scripts[0]);
+      if (boundary > 0 && scripts.slice(boundary).every(script => script === scripts[boundary])) {
+        aliases.add(parts.slice(0, boundary).join(" "));
+        aliases.add(parts.slice(boundary).join(" "));
+      }
+    }
+    // If the record also names the product, its identity must corroborate
+    // the labelled model and brand rather than name a competing product.
+    if (record.names.some(name => !fullContentSubjectWordMatch(name, model) ||
+        ![...aliases].some(alias => fullContentSubjectWordMatch(name, alias)))) return false;
+    return [...aliases].some(alias => q === alias + " " + model || q === model + " " + alias ||
+      /^\p{Script=Han}+$/u.test(alias) && (q === alias + model || q === model + alias));
+  });
+}
+
 export function fullContentSubjectMatch(subject: string, document: KBDocumentCandidate, explicitSubject = true): boolean {
   const norm = subjectMatchNorm;
   const q = norm(subject);
@@ -704,7 +750,8 @@ export function selectCanonicalGrounding(
       options.requireSubjectSupport === true ? evidence.filter(item =>
         Boolean(item.chunk_id) && chunks.some(chunk => chunk.chunk_type === "full_content" &&
           chunk.chunk_id === item.chunk_id && chunk.content === item.content) &&
-        sourceOwnedTypedIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item])) : [];
+        (sourceOwnedTypedIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item]) ||
+          sourceOwnedRecordIdentityMatch(options.expectedSubject, options.subjectIdentityProof, [item]))) : [];
     const subjectSupported = originalSubjectSupported || typedIdentityEvidence.length > 0;
     if (!candidateScope && options.expectedSubject && !subjectSupported) continue;
 

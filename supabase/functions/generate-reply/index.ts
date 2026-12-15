@@ -200,7 +200,7 @@ import {
 import { isEvidenceOnlyCustomerFactUpdate } from "../_shared/commerce-fact-evidence.ts";
 import { isF4AddBackgroundFrame, isCurrentRequirementsRecap } from "../_shared/commerce-state-authority.ts";
 import { prepareSemanticRequest, type PreparedSemanticRequest } from "../_shared/prepare-semantic-request.ts";
-import { hasEmptyNonBusinessReadingShape, isSourceBoundSocialAcknowledgement, type CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
+import { isVerifiedCustomerContext, priceScopeForResponse, hasEmptyNonBusinessReadingShape, isSourceBoundSocialAcknowledgement, type CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
 import {
   buildBoundedConversationContext,
   type CanonicalConversationMemory,
@@ -5067,6 +5067,17 @@ async function orchestrationGenerateReply(
     ? {kind:"other" as const,continuation:false,general_request:null,merchant_request:null,
       latest_requirements:_h1LastMsg,semantic_demands:_a3SemanticFrame!.demands}
     : resolveCustomerRequestDecision(_semanticRequestQuestion,_a3SemanticFrame,_semanticRoutingHistory,_s2MixedQuantityInput?.question);
+  // Resolve prior guidance, active clarification, mixed and merchant scope
+  // first. Only an unclaimed context statement needs the explicit empty
+  // array to prevent the legacy factual parser inventing a lookup.
+  if (_customerRequestDecision.kind === "other" && !_customerRequestDecision.continuation &&
+      _customerRequestDecision.semantic_demands === undefined &&
+      !_customerRequestDecision.general_request && !_customerRequestDecision.merchant_request &&
+      isVerifiedCustomerContext(_a3SemanticFrame, Boolean(_criticalE2ExpectedTenantId &&
+        _h1SourceMessageId && _semanticPrepared?.recovery.source_verified &&
+        !_explicitHandoffRequested && !requiresCurrentMerchantEvidence(classifyNaturalCustomerIntent(_h1LastMsg))))) {
+    _customerRequestDecision.semantic_demands = [];
+  }
   if(_criticalE2ExpectedTenantId&&_h1SourceMessageId)await writeProtectedPipelineEvidence(supabaseAdmin,{
     company_id:_criticalE2ExpectedTenantId,conversation_id,source_message_id:_h1SourceMessageId,
   },"knowledge_ownership_routing",{decision:_customerRequestDecision.kind,
@@ -8365,6 +8376,8 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
     latestHandoffReason,
     conversation.assigned_agent_id ?? null,
   );
+  const priceScopeInstruction = priceScopeForResponse(
+    _currentFactualRequest?.requested_facts, Boolean(_factualEvidenceBundle));
   let finalSystemPrompt = _priorGroundedTransform
     ? buildPriorGroundedTransformGenerationSystem(_priorGroundedTransform)
     : [
@@ -8381,7 +8394,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
       _emotionReplyStrategyBlock,
       buildMaskedContextBlock(customerContext, opaqueCustomerRef),
       buildRagBlock(ragResult),
-      _factualFollowupPrompt,
+      _factualFollowupPrompt, priceScopeInstruction,
       "[FACT_ANSWER_SCOPE] Treat model topic/requested-fact labels as descriptions, not authoritative taxonomy or evidence. Answer the customer's requested facet using the selected full-content E* evidence. If it supports only part of the question, give that useful supported part and identify only the specific missing detail. Do not claim no information exists when applicable facts are present. Missing version/currentness remains unknown; never infer whole-program or government-wide coverage from a limited service document. [/FACT_ANSWER_SCOPE]",
     ].filter((s) => s && s.length > 0).join("\n\n");
   const { data: newestMessages } = await supabaseAdmin
@@ -8445,7 +8458,7 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
         _emotionReplyStrategyBlock,
         buildMaskedContextBlock(customerContext, opaqueCustomerRef),
         buildRagBlock(ragResult),
-        _factualFollowupPrompt,
+        _factualFollowupPrompt, priceScopeInstruction,
         "[FACT_ANSWER_SCOPE] Model fact labels are descriptions, not authoritative taxonomy. Answer supported parts of the requested facet from full-content E* evidence first, and identify only specific unsupported details. Never turn partial evidence into a blanket no-information claim or infer currentness, version or whole-program coverage. [/FACT_ANSWER_SCOPE]",
       ],
       memory_part: _c3MemoryContext,

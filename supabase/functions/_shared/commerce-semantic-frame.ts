@@ -1997,4 +1997,18 @@ const CUSTOMER_FACT_EVIDENCE_INSTRUCTION = "For ADD_ITEM customer_facts only, th
   CUSTOMER_FACT_REGISTRY_KEY_GUIDANCE + " ";
 export const COMMERCE_SEMANTIC_SYSTEM_PROMPT = CUSTOMER_FACT_EVIDENCE_INSTRUCTION + SEMANTIC_INTERPRETER_SYSTEM +
   COMMERCE_SEMANTIC_PROVIDER_INSTRUCTIONS_V8 +
+  " Separate the speaker's own requirements from independent questions about the merchant. A product mentioned as the object of a list change is not a request for product facts. For an addition use ADD_ITEM with the sourced quantity and resolve references against the unique prior customer subject, even after an unanswered merchant query. For a correction use UPDATE_ITEM on the existing item, never a new item or a lookup for the new value. If the referent is ambiguous leave it unresolved. Preserve separately asked merchant questions. " +
+  " Context statements attach customer facts to the relevant item without asking for merchant data. Recall of multiple customer-provided fields uses customer_fact_recall, ASK_FACT and one general demand containing the requested fields. For a follow-up attribute read, keep the precise requested attribute. A pointer is not a product name: use the prior verified referent, never a sentence fragment as its identity. " +
   "\nFor corrections to a requirement, cancel only the superseded field value, never the item: use UPDATE_ITEM with the new constraint values encoded in constraints and customer_correction=true. Output budget 4096 tokens; emit only current-turn facts/entities, never placeholder customer facts or copied state. Do not include reasoning.";
+
+export function isVerifiedCustomerContext(frame: CommerceSemanticFrame | null | undefined, admitted: boolean): boolean {
+  return !!(admitted && frame && frame.confidence >= .72 && !frame.ambiguity.is_ambiguous &&
+    frame.demands?.length === 0 && !frame.requested_facts.length && frame.customer_facts?.length &&
+    ["UPDATE_ITEM", "NO_STATE_CHANGE"].includes(frame.operation));
+}
+
+export function priceScopeForResponse(facts: readonly string[] | undefined, hasEvidence: boolean): string {
+  return hasEvidence && facts?.includes("price")
+    ? "For a listed price give its source, currency and scope. Include installation or service exclusions or separate fees only when explicitly supported by the same product record. Never infer an exclusion from silence. State that the latest merchant quotation governs the final amount. Do not guarantee a listing."
+    : "";
+}

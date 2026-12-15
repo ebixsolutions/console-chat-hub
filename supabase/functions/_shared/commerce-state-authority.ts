@@ -633,6 +633,22 @@ export function resolveCustomerRequestDecision(question:string, semantic: {
       // such as "don't want a noisy product; what options are available?".
       return !!facet && object.replace(facet[0], "").trim() === "";
     });
+    // Typed recall has its own pre-projection reader (partition, temporal,
+    // identity). Only an unclassified, subject-free multi-field recall
+    // needs protection from the fallback merchant promotion below.
+    // This changes no accepted frame and authorizes neither a fact nor a write.
+    const only=semantic.demands.length===1 && demands.length===1 ? demands[0] : undefined;
+    if (only && only.source_type==="general" && !excluded.length &&
+        semantic.confidence>=.72 && !semantic.ambiguity.is_ambiguous &&
+        !only.ambiguity.is_ambiguous && !only.customer_correction && !semantic.additive &&
+        !only.explicit_negations.length && !semantic.customer_facts?.length &&
+        normalize(only.source_quote)===normalize(text) && !classifyHandoffIntent(text).explicit_request &&
+        (semantic.operation==="ASK_FACT" || semantic.operation==="NO_STATE_CHANGE") &&
+        semantic.intent==="unknown" &&
+        only.requested_facts.length>1 && !only.subject_refs.length &&
+        !MERCHANT_FACT_REQUEST.test(text) && isReadOnlyMemoryOrCurrentStateRecall(text,semantic)) {
+      return {...empty,semantic_demands:[only]};
+    }
     const priorGuidance=history.slice(0,12).some(row=>row.role==="assistant" &&
       (row.metadata as Record<string,unknown>|undefined)?.response_route==="customer_guidance");
     const customerContinuation=priorGuidance && semantic.operation==="UPDATE_ITEM" &&

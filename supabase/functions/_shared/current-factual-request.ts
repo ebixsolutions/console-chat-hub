@@ -20,6 +20,14 @@ import { sameCanonicalJson } from "./canonical-json.ts";
 import { DecisionContextLimitError, mergeDecisionContext, normalizeDecisionContext, type DecisionValue } from "./bounded-decision-context.ts";
 
 export type FactualDemandSourceType = "product" | "policy" | "transaction" | "general" | "unknown";
+// Process-local, non-serializable locator. Only a unique, previously
+// bound customer quote may establish a product identity across turns.
+const priorLocator = new WeakMap<CurrentFactualDemand,{subject:string;source:string;quote:string}>();
+export function priorCustomerIdentity(d:CurrentFactualDemand, subject:string):string|undefined {
+  const b=priorLocator.get(d);
+  return b && b.subject===subject && d.subject_source_message_ids.length===1 &&
+    d.subject_source_message_ids[0]===b.source ? b.quote : undefined;
+}
 export interface CurrentFactualDemand {
   id: string;
   question: string;
@@ -1414,6 +1422,18 @@ function resolveSemanticDemands(input: ResolveCurrentFactualRequestInput, propos
     };
     // Explicit protected-writer access only. JSON prompts, query serialization,
     // object spreads and public metadata must not inherit diagnostic details.
+    if (quoteBound && !unresolved && !ambiguity.is_ambiguous && !demand.customer_correction &&
+        !demand.explicit_negations.length && demand.source_type==="product" && located.length===1 &&
+        input.trusted_company_id && input.source_message_id && !TOPIC_BOUNDARY.test(sourceQuote)) {
+      const b=located[0];
+      if(!b.current && b.source_message_id && b.source_message_id!==input.source_message_id &&
+         b.customer_text && literalFactualSubject(b.customer_text,[b.subject]) &&
+         !explicitlyNegatesSubject(b.customer_text,b.subject) &&
+         input.history?.some(row=>row.id===b.source_message_id && CUSTOMER.has(String(row.role??"").toLowerCase()) &&
+           clean(row.content)===b.customer_text)) {
+        priorLocator.set(result,{subject:b.subject,source:b.source_message_id,quote:b.customer_text});
+      }
+    }
     Object.defineProperty(result, "subject_resolution_evidence", {value:{
       proposed_ref_count:refs.length,bound_ref_count:subjects.length,
       source_quote_bound:quoteBound,source_wording_fallback:sourceFallback,

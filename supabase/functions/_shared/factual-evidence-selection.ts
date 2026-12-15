@@ -6,6 +6,7 @@ import {literalFactualSubject} from "./conversation-semantic-contract.ts";
 import type {KBDocumentCandidate, KBFullChunk} from "./kb-client.ts";
 import {buildCitationMetadata} from "./citation-lineage.ts";
 import {currentKbSellingPrice, exactKbModelIds, resolveCanonicalKbDirectAnswer} from "./canonical-kb-direct-answer.ts";
+import {priorCustomerIdentity} from "./current-factual-request.ts";
 import {kbProductFieldKey, kbProductRecordPrice, kbProductRecordStock, normalizeCatalogueCode, parseKbProductRecord} from "./kb-product-record.ts";
 import {GROUNDING_EVIDENCE_LIMITS, groundingEvidenceText, validGroundingEvidence,
   type GroundingEvidence, type GroundingEvidenceItem, type GroundingDemand, type GroundingDemandResolution,
@@ -184,12 +185,13 @@ export function selectFactualEvidence(
       }
     } else {
       for (const subject of demand.subjects) {
+        const prior = priorCustomerIdentity(demand,subject);
         const selected = selectCanonicalGrounding(documents, {...base, evidenceScope: undefined,
           expectedSubject: subject, currentTurnText: subject + " " + demand.source_quote,
           subjectIdentityProof: demand.source_type === "product" && demand.subjects.length === 1 ? {
             identifiers: [demand.constraints.model, demand.constraints.sku, demand.constraints.spu]
               .filter((value): value is string => typeof value === "string"),
-            sourceQuote: demand.source_quote, originalQuestion: request.original_question,
+            sourceQuote: demand.source_quote, originalQuestion: request.original_question, priorCustomerQuote: prior,
           } : undefined,
           semanticFactDescriptions: demand.requested_facts, requireSubjectSupport: true});
         if (!selected.ok) return selected;
