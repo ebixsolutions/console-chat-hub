@@ -1736,6 +1736,7 @@
     "tests/section15/human-service-routing.test.mjs": "663b58b2b65f7e9b8570b9b7d9338e6572b853a7837f02248ce6c28133c6f3fe"
   },
   "authorized_task3c_d4_no_industry_sha256": {
+    "tests/quality95/retained-failures.test.ts": "c3f82f6c5a03634715650390b6cc9577d3794f6dbcb4d31576b29bddae05dad6",
     "supabase/functions/_shared/conversation-long-memory.test.ts": "2bb9024d4c592cb0ec230c21eca5dd8c629b2449a12b0c931e92878edc07795d",
     "supabase/functions/_shared/commerce-state-authority.ts": "1b201a55140492b27c8a9f281ec52312a4dc5802c734e2cd7bb2cc1a6f8e78f5",
     "supabase/functions/_shared/commerce-state-runtime-base.ts": "80c42be30f24757abe58f5deb420c6cca87e3b391a86dd31a124fef8c572eabd",

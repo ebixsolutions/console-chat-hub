@@ -438,6 +438,8 @@ Deno.test("Commerce read errors cannot masquerade as a fresh empty state", async
 });
 Deno.test("failed Commerce CAS cannot produce an authoritative customer acknowledgement", async () => {
   const state = createEmptyConversationCommerceState();
+  const initial = JSON.stringify(state);
+  const attempts: Array<{ fn: string; payload: any }> = [];
   const db: any = {
     from: () => ({
       select: () => ({
@@ -449,15 +451,50 @@ Deno.test("failed Commerce CAS cannot produce an authoritative customer acknowle
         }),
       }),
     }),
-    rpc: async () => ({ data: null, error: { message: "transport" } }),
+    rpc: async (fn: string, payload: any) => {
+      attempts.push({ fn, payload });
+      return { data: null, error: { message: "transport" } };
+    },
   };
-  const outcome = await runCommerceStateRuntime(db, {
+  const input = {
     conversation_id: "isolated",
     company_id: "company",
     source_message_id: "first",
     text: cohort.short.turns[0],
     language: "zh-TW",
-  });
+  } as const;
+  const unchanged = await runCommerceStateRuntime(db, input);
+  assert(
+    attempts.slice().length === 0 && unchanged?.persist_result === "no_semantic_change" &&
+      unchanged.revision === 0 && unchanged.reply === null && JSON.stringify(state) === initial,
+    "locale alone must not write or acknowledge",
+  );
+
+  // Give the same turn the grounded research frame already exercised above.
+  const frame = normalizeCommerceSemanticFrame({
+    operation: "ASK_FACT",
+    confidence: 0.9,
+    entities: [{
+      name: "冷氣",
+      kind: "physical_product",
+      category_hint: "air_conditioner",
+      confidence: 0.9,
+      attributes: { customer_window_style: "窗口式" },
+    }],
+    requested_facts: ["selection_criteria"],
+  })!;
+  const outcome = await runCommerceStateRuntime(db, { ...input, semantic_frame: frame });
+  const attempt = attempts[0];
+  assert(
+    attempts.length === 1 && attempt.fn === "upsert_conversation_commerce_state_v1" &&
+      attempt.payload.p_expected_revision === 0 &&
+      attempt.payload.p_conversation_id === input.conversation_id &&
+      attempt.payload.p_company_id === input.company_id &&
+      attempt.payload.p_source_message_id === input.source_message_id &&
+      attempt.payload.p_state.entities.length > 0,
+    "failed-CAS probe must actually attempt the scoped business write once",
+  );
+  assert(outcome?.revision === 0 && JSON.stringify(state) === initial, "failed write changed authority");
   assert(
     outcome?.persist_result === "rpc_transport_error" && outcome.reply === null,
     "uncommitted state used as authority",
