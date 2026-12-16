@@ -103,7 +103,7 @@ export async function prepareRemoteRetrieval(
     // operator evidence offline, not a fictional retrieval_only remote route.
     // No remote I/O occurs here; the single original RAG POST follows only
     // after this opaque permit is consumed by accountedModelFetch.
-    const attestation=await verifyQueryEmbeddingEvidence(permitted.evidence,credential);
+    const attestation=await verifyQueryEmbeddingEvidence(permitted.evidence,credential,permitted.managedScope);
     if(!verifyOriginalPreviewKBRemoteProof(originalPermit,permitted.runtime,attestation))throw new ModelAccountingError("UAT_REMOTE_BOUND_UNVERIFIED");
     return {};
   }

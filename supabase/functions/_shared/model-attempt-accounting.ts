@@ -49,7 +49,7 @@ export async function sha256(value: string): Promise<string> {
 /** Optional, separately approved server permission. B-O alone never grants KB.
  * A permission is inert until the existing remote proof matches the exact
  * request and reviewed runtime. No configuration is installed by this module. */
-type Scope = {company:string;actor:string;channel:string;tenant:string;endpoint:string;request:string;runtime:string;authorization:string;authorizationKey:string;expires:number;verified:boolean;used:boolean;evidence?:QueryEmbeddingEvidence;attestation?:QueryEmbeddingAttestation;livePolicy?:LiveMetadataPolicy;liveSession?:object;apiPolicy?:RagApiPolicy;ragKeys?:string};
+type Scope = {managedRevision?:number;company:string;actor:string;channel:string;tenant:string;endpoint:string;request:string;runtime:string;authorization:string;authorizationKey:string;expires:number;verified:boolean;used:boolean;evidence?:QueryEmbeddingEvidence;attestation?:QueryEmbeddingAttestation;livePolicy?:LiveMetadataPolicy;liveSession?:object;apiPolicy?:RagApiPolicy;ragKeys?:string};
 const permits=new WeakMap<object,Scope>();
 const inboxDispatched=new WeakMap<object,Set<string>>();
 const inboxGrounded=new WeakMap<object,{authorization:string;expires:number}>();
@@ -85,9 +85,9 @@ export async function authorizeOriginalPreviewKB(db:any,meta:{companyId:string|n
   const token={};permits.set(token,{company:meta.companyId,actor,channel,tenant,endpoint,request:meta.request,runtime:matches[0].remote_mode===RAG_API_MODE?RAG_API_MODE:matches[0].remote_mode===LIVE_METADATA_MODE?LIVE_METADATA_MODE:matches[0].remote_runtime_sha256,authorization:Deno.env.get("ORIGINAL_WIDGET_PREVIEW_KB_AUTHORIZATION")!,authorizationKey:"ORIGINAL_WIDGET_PREVIEW_KB_AUTHORIZATION",expires:Date.now()+60000,verified:false,used:false,...(matches[0].remote_mode===RAG_API_MODE?{apiPolicy:ragApiPolicy(matches[0])!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:matches[0].remote_mode===LIVE_METADATA_MODE?{livePolicy:liveMetadataPolicy(matches[0])!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:matches[0].remote_mode==="query_embedding_attested_v1"?{evidence:queryEmbeddingEvidence(matches[0])!}:{})});return token;
 }
 
-export function originalPreviewKBRemoteScope(permit:object|undefined,company:string|null,tenant:string,url:string,request:string|undefined):{runtime:string;evidence?:QueryEmbeddingEvidence;livePolicy?:LiveMetadataPolicy;apiPolicy?:RagApiPolicy}|null {
+export function originalPreviewKBRemoteScope(permit:object|undefined,company:string|null,tenant:string,url:string,request:string|undefined):{managedScope?:{actor:string;company:string;channel:string;tenant:string;endpoint:string};runtime:string;evidence?:QueryEmbeddingEvidence;livePolicy?:LiveMetadataPolicy;apiPolicy?:RagApiPolicy}|null {
   const s=permit && permits.get(permit);
-  return s && !s.used && s.expires>Date.now() && s.company===company && s.tenant===tenant && s.endpoint===url && s.request===request ? {runtime:s.runtime,evidence:s.evidence,livePolicy:s.livePolicy,apiPolicy:s.apiPolicy} : null;
+  return s && !s.used && s.expires>Date.now() && s.company===company && s.tenant===tenant && s.endpoint===url && s.request===request ? {...(s.managedRevision!==undefined ? {managedScope:{actor:s.actor,company:s.company,channel:s.channel,tenant:s.tenant,endpoint:s.endpoint}} : {}),runtime:s.runtime,evidence:s.evidence,livePolicy:s.livePolicy,apiPolicy:s.apiPolicy} : null;
 }
 /** Paid request admission only; source authority is checked after the actual
  * authenticated RAG response. This never attests remote runtime or cost. */
@@ -129,7 +129,14 @@ export function consumeOriginalPreviewKBPermit(permit:object|undefined):boolean 
   const s=permit && permits.get(permit);if(!s || s.used || !s.verified || s.expires<=Date.now() || Deno.env.get(s.authorizationKey)!==s.authorization)return false;
   if((s.apiPolicy || s.livePolicy) && !currentPermitEvidence(s))return false;
   if(s.evidence && (!currentPermitEvidence(s) || !s.attestation || s.attestation.expires*1000<=Date.now()))return false;
-  try {if(String(JSON.parse(Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON")??"null")?.[s.company])!==s.tenant)return false;}catch{return false;}
+  if(s.managedRevision!==undefined){
+    // Only an individually granted, signed, revalidated Inbox read. The
+    // legacy env map cannot authenticate a Vault revision.
+    if(s.authorizationKey!=="AUTHENTICATED_INBOX_KB_AUTHORIZATION" || !s.evidence ||
+       !s.attestation || !Number.isSafeInteger(s.managedRevision) || s.managedRevision<1)return false;
+  } else {
+    try {if(String(JSON.parse(Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON")??"null")?.[s.company])!==s.tenant)return false;}catch{return false;}
+  }
   s.used=true;return true;
 }
 
@@ -137,20 +144,23 @@ export function consumeOriginalPreviewKBPermit(permit:object|undefined):boolean 
  * ownership. Evidence is verified by the same remote guard before any RAG I/O. */
 async function inboxBinding(db:AccountingRpc,meta:ModelAttempt,checked?:InboxIdentity):Promise<any> {
   const a=checked ?? await authenticatedInboxIdentity(db,meta.legacyAuthority,meta.companyId,meta.conversationId);
-  let g:any,map:any;try {g=JSON.parse(Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")??"null");map=JSON.parse(Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON")??"null");}catch{throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");}
+  let g:any,map:any;try {g=JSON.parse(Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")??"null");if(!a.managed)map=JSON.parse(Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON")??"null");}catch{throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");}
   if(![1,2,3].includes(g?.version) || Object.keys(g).some(k=>!["version","bindings"].includes(k)) || !Array.isArray(g.bindings) || g.bindings.length>20)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
-  const matches=g.bindings.filter((b:any)=>b?.actor_id===a.actor && b.company_id===a.company && b.channel_id===a.channel && b.tenant_id===String(map?.[a.company]) && b.endpoint===endpoint &&
+  const matches=g.bindings.filter((b:any)=>b?.actor_id===a.actor && b.company_id===a.company && b.channel_id===a.channel && b.tenant_id===(a.managed?.tenant ?? String(map?.[a.company])) && b.endpoint===endpoint &&
     Array.isArray(b.operations) && b.operations.length>0 && b.operations.every((o:any)=>["knowledge","policy"].includes(o)) && b.operations.includes(a.operation) && b.provider==="singapore-kb" && b.purpose==="kb_embedding" && typeof b.allow_assist==="boolean" &&
     (!Object.hasOwn(b,"allow_semantic_context") || typeof b.allow_semantic_context==="boolean") &&
     (b.remote_mode===RAG_API_MODE?g.version===3 && a.actor===FRANKIE_KB_SCOPE.actor && a.company===FRANKIE_KB_SCOPE.company && a.channel===FRANKIE_KB_SCOPE.channel && b.tenant_id===FRANKIE_KB_SCOPE.tenant && !!ragApiPolicy(b):b.remote_mode!==LIVE_METADATA_MODE?!!queryEmbeddingEvidence(b):g.version>=2 && a.actor===FRANKIE_KB_SCOPE.actor && a.company===FRANKIE_KB_SCOPE.company && a.channel===FRANKIE_KB_SCOPE.channel && b.tenant_id===FRANKIE_KB_SCOPE.tenant && !!liveMetadataPolicy(b)) &&
     Object.keys(b).every(k=>["actor_id","company_id","channel_id","tenant_id","endpoint","operations","provider","purpose","allow_assist","allow_semantic_context","remote_mode","allow_remote_embedding","remote_runtime_sha256","deployment_evidence_sha256","embedding_config_sha256","lineage_evidence_sha256","attestation_payload","attestation_signature","evidence_reference","rag_api_contract","accepted_remote_risk"].includes(k)));
   if(matches.length!==1)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
-  return {...matches[0],_grant_version:g.version,_live:matches[0].remote_mode===LIVE_METADATA_MODE,_api:matches[0].remote_mode===RAG_API_MODE};
+  if(a.managed && (a.operation!=="knowledge" || meta.provider!=="singapore-kb" ||
+     matches[0].remote_mode===LIVE_METADATA_MODE || matches[0].remote_mode===RAG_API_MODE ||
+     !queryEmbeddingEvidence(matches[0])))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
+  return {...matches[0],...(a.managed ? {_managedRevision:a.managed.revision} : {}),_grant_version:g.version,_live:matches[0].remote_mode===LIVE_METADATA_MODE,_api:matches[0].remote_mode===RAG_API_MODE};
 }
 async function authorizeInboxKB(db:AccountingRpc,meta:ModelAttempt,url:string,init:RequestInit,b:any):Promise<OriginalPreviewKBPermit> {
   if((b._live || b._api) && (!validLiveRagCredential(init,b.tenant_id) || Object.keys(b).some(k=>!["_grant_version","_live","_api","actor_id","company_id","channel_id","tenant_id","endpoint","provider","purpose","operations","allow_assist","allow_semantic_context","remote_mode","allow_remote_embedding",...(b._api?["rag_api_contract","accepted_remote_risk"]:["evidence_reference"])].includes(k))))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");let r:any;try{r=JSON.parse(meta.request);}catch{throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");}
   if(meta.provider!=="singapore-kb" || meta.purpose!=="kb_embedding" || meta.slot!=="context-search" || meta.attempt!==1 || url!==endpoint || init.method!=="POST" || String(init.body)!==meta.request || new TextEncoder().encode(meta.request).length>8192 || typeof r.query!=="string" || !r.query.trim() || new TextEncoder().encode(r.query).length>2048 || String(r.company_id)!==b.tenant_id || !Number.isSafeInteger(r.company_id) || Object.keys(r).some(k=>!["query","company_id","candidate_top_k","max_documents","max_summary_chunks","max_full_content_chunks","score_threshold"].includes(k)) || !Number.isInteger(r.candidate_top_k) || r.candidate_top_k<1 || r.candidate_top_k>50 || r.max_documents!==10 || r.max_summary_chunks!==1 || r.max_full_content_chunks!==3 || r.score_threshold!==0.6)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
-  const token={};permits.set(token,{company:meta.companyId!,actor:b.actor_id,channel:b.channel_id,tenant:b.tenant_id,endpoint,request:meta.request,runtime:b._api?RAG_API_MODE:b._live?LIVE_METADATA_MODE:b.remote_runtime_sha256,authorization:Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")!,authorizationKey:"AUTHENTICATED_INBOX_KB_AUTHORIZATION",expires:Date.now()+60000,verified:false,used:false,...(b._api?{apiPolicy:ragApiPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:b._live?{livePolicy:liveMetadataPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:{evidence:queryEmbeddingEvidence(b)!})});return token;
+  const token={};permits.set(token,{managedRevision:b._managedRevision,company:meta.companyId!,actor:b.actor_id,channel:b.channel_id,tenant:b.tenant_id,endpoint,request:meta.request,runtime:b._api?RAG_API_MODE:b._live?LIVE_METADATA_MODE:b.remote_runtime_sha256,authorization:Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")!,authorizationKey:"AUTHENTICATED_INBOX_KB_AUTHORIZATION",expires:Date.now()+60000,verified:false,used:false,...(b._api?{apiPolicy:ragApiPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:b._live?{livePolicy:liveMetadataPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:{evidence:queryEmbeddingEvidence(b)!})});return token;
 }
 /** A separate, default-denied interpretation permission. This never grants
  * merchant evidence or the post-KB answer permission. The current configured
@@ -265,6 +275,8 @@ export async function accountedModelFetch(
   if(mode==="authenticated_inbox") {
     if(inboxSemanticGrant!==undefined)await recheckInboxSemanticSource(db,meta,preparedInit.signal);
     const currentBinding=await inboxBinding(db,meta);
+    if(kbPermit && (permits.get(kbPermit)?.managedRevision!==currentBinding._managedRevision ||
+       permits.get(kbPermit)?.tenant!==currentBinding.tenant_id))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
     if(inboxSemanticGrant!==undefined) {
       if(currentBinding.allow_assist!==true || currentBinding.allow_semantic_context!==true ||
         Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")!==inboxSemanticGrant || inboxSemanticExpires<=Date.now())

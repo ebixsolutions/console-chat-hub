@@ -9404,7 +9404,7 @@ async function callKBAdapter(
     { query: userMessage, top_k: 5 },
     scope,
     endpointCfg,
-    { timeoutMs: 15000, signal, uatContext: { conversationId: _conversation_id, operationId: `kb:generate-reply:${sourceMessageId ?? _conversation_id}:${crypto.randomUUID()}`, sourceMessageId } },
+    { timeoutMs: scope.managedBinding && scope.managedPreview ? undefined : 15000, signal, uatContext: { conversationId: _conversation_id, operationId: `kb:generate-reply:${sourceMessageId ?? _conversation_id}:${crypto.randomUUID()}`, sourceMessageId } },
   );
   if (!result.success) {
 return { success: false, no_answer: true, retrieval_quality: "failed",

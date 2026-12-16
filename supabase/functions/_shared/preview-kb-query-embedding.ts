@@ -20,7 +20,8 @@ export type QueryEmbeddingEvidence = {
   attestation_signature: string;
 };
 type Document = {document_id:string;version_id:string;chunks:Array<{chunk_id:string;chunk_type:string;content_sha256:string}>};
-export type QueryEmbeddingAttestation = typeof FRANKIE_KB_SCOPE & {
+type EmbeddingScope = Readonly<Record<keyof typeof FRANKIE_KB_SCOPE,string>>;
+export type QueryEmbeddingAttestation = EmbeddingScope & {
   protocol:"original-preview-query-embedding-v1";runtime_sha256:string;
   deployment_evidence_sha256:string;embedding_config_sha256:string;lineage_evidence_sha256:string;
   observed_at:number;expires:number;
@@ -67,14 +68,16 @@ export function queryEmbeddingEvidence(binding:any):QueryEmbeddingEvidence|null 
 
 /** Signature uses the existing server-bound tenant credential. Browser flags,
  * locally copied ZIP hashes and unsigned operator claims cannot satisfy this. */
-export async function verifyQueryEmbeddingEvidence(e:QueryEmbeddingEvidence,credential:string):Promise<QueryEmbeddingAttestation> {
+export async function verifyQueryEmbeddingEvidence(e:QueryEmbeddingEvidence,credential:string,expected:EmbeddingScope=FRANKIE_KB_SCOPE):Promise<QueryEmbeddingAttestation> {
   if(!credential || !queryEmbeddingEvidence({...e,allow_remote_embedding:true}))return deny();
   const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(credential),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
   if(!await crypto.subtle.verify("HMAC",key,new Uint8Array(e.attestation_signature.match(/../g)!.map(v=>parseInt(v,16))),new TextEncoder().encode(e.attestation_payload)))return deny();
   let a:QueryEmbeddingAttestation;try {a=JSON.parse(e.attestation_payload);}catch{return deny();}
   const keys=[...Object.keys(FRANKIE_KB_SCOPE),"protocol","runtime_sha256","deployment_evidence_sha256","embedding_config_sha256","lineage_evidence_sha256","observed_at","expires","deployment_pinned_until_expiry","lineage_pinned_until_expiry","query_embedding_calls","embedding_retries","generation_calls","ingestion_allowed","reindex_allowed","max_query_bytes","documents"];
   if(!object(a) || Object.keys(a).some(k=>!keys.includes(k)) ||
-    Object.entries(FRANKIE_KB_SCOPE).some(([k,v])=>a[k as keyof QueryEmbeddingAttestation]!==v) ||
+    expected.endpoint!==FRANKIE_KB_SCOPE.endpoint ||
+    (Object.keys(FRANKIE_KB_SCOPE) as (keyof EmbeddingScope)[]).some(k=>
+      typeof expected[k]!=="string" || !expected[k] || a[k]!==expected[k]) ||
     a.protocol!=="original-preview-query-embedding-v1" || !active(a) ||
     a.runtime_sha256!==e.remote_runtime_sha256 || a.deployment_evidence_sha256!==e.deployment_evidence_sha256 || a.embedding_config_sha256!==e.embedding_config_sha256 || a.lineage_evidence_sha256!==e.lineage_evidence_sha256 ||
     a.deployment_pinned_until_expiry!==true || a.lineage_pinned_until_expiry!==true ||

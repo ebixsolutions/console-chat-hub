@@ -88,6 +88,7 @@ export interface KBResolvedScope {
   singaporeTenantId: string;
   /** Only set by an active verified Company UUID -> tenant DB binding. */
   managedBinding?: boolean;
+  managedPreview?: boolean;
   legacyAuthority?: object;
 }
 export interface KBFullChunk {
@@ -233,6 +234,11 @@ const SINGAPORE_KB_DEFAULT_BASE_URL =
   "https://py.ebixmall.com/py-knowledge-base";
 const SINGAPORE_RAG_PATH = "/api/v1/rag/context-search";
 const KB_DEFAULT_TIMEOUT_MS = 12000;
+// One transport only. Admission, outer cancellation and the 75s generation
+// deadline remain independent. No client-supplied timeout or tenant switch.
+export function kbTransportWindow(scope: KBResolvedScope, requested?: number): number {
+  return requested ?? (scope.managedBinding && scope.managedPreview ? 24_000 : KB_DEFAULT_TIMEOUT_MS);
+}
 const KB_MAX_DOCUMENT_CANDIDATES = 10;
 const PREACTIVATION_ROLES = new Set(["admin", "supervisor"]);
 const UUID_RE =
@@ -548,6 +554,8 @@ export async function resolveTenantScope(
         aiCompanyId: String(company.id),
         singaporeTenantId,
         ...(managedBinding ? { managedBinding: true } : {}),
+        ...(managedBinding && conv.metadata_source?.execution_class==="authenticated_managed_preview"
+          ? { managedPreview: true } : {}),
       },
     };
   }
@@ -674,6 +682,7 @@ export async function fetchKBRag(
     max_full_content_chunks: 3,
     score_threshold: 0.6,
   });
+  const transportMs = kbTransportWindow(scope, opts?.timeoutMs);
   const admissionBudget = createKBRequestBudget(KB_ADMISSION_TIMEOUT_MS, opts?.signal);
   let credential: KBCredential;
   try { credential = await admissionBudget.run(async () => endpointCfg.localProjectAuth
@@ -766,7 +775,7 @@ const result = await fetch(input, init);
       // Only now, after final valid permission and permit checks, does the
       // actual transport receive its unchanged allowance.
       dispatched = true;
-      admissionBudget.reset(opts?.timeoutMs ?? KB_DEFAULT_TIMEOUT_MS);
+      admissionBudget.reset(transportMs);
     },async function accountingHeaders(admittedMode,originalPermit){
       finishAdmission();
       phase="remote_preparation";
@@ -918,7 +927,7 @@ const normalizedReceipt=await captureKBRawEvidence(requestBody,rawResponseBody,r
   try { return await admissionBudget.run(operation); }
   catch (error) {
     if (!admissionBudget.signal.aborted) throw error;
-    diagnostic.event(phase, "abort", {timeout_ms:dispatched ? opts?.timeoutMs ?? KB_DEFAULT_TIMEOUT_MS : KB_ADMISSION_TIMEOUT_MS});
+    diagnostic.event(phase, "abort", {timeout_ms:dispatched ? transportMs : KB_ADMISSION_TIMEOUT_MS});
     return {success:false,chunks:[],citations:[],documents:[],error_code:"KB_TIMEOUT",failure:executionFailure("LLM_TIMEOUT",{stage:"timeout"})};
   } finally { admissionBudget.dispose(); }
 

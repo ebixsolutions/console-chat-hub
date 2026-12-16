@@ -198,22 +198,6 @@ function buildTrustedRetrievalQuery(
   return { query: semantic.query.slice(0, MAX_QUERY_LENGTH), currentRequest: latest, mode: "auto_context" };
 }
 
-function parseTenantMap(): Record<string, string> | null {
-  const raw = Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON");
-  if (!raw) return {};
-  try {
-    const obj = JSON.parse(raw);
-    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
-      if (!isUuid(k) || typeof v !== "string" || !v.trim()) return null;
-      out[k] = v.trim();
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
 async function resolveStandaloneScope(
   admin: QueryDbClient,
   userId: string,
@@ -225,14 +209,9 @@ async function resolveStandaloneScope(
     const active = await requireActiveCompany(admin, ids[0]);
     if (active === null) return { ok: false, status: 500, error: "kb_tenant_unresolved" };
     if (!active) return { ok: false, status: 403, error: "company_inactive" };
-    const map = parseTenantMap();
-    if (map === null) return { ok: false, status: 500, error: "kb_tenant_mapping_invalid" };
-    const tenant = map[ids[0]];
-    if (!tenant) return { ok: false, status: 503, error: "kb_tenant_unresolved" };
-    return {
-      ok: true,
-      scope: { mode: "canonical", aiCompanyId: ids[0], singaporeTenantId: tenant },
-    };
+    // Canonical Inbox search requires a persisted ticket even for a single
+    // active company. Never consult the legacy map for this rejected request.
+    throw Object.assign(new Error("INBOX_CONVERSATION_REQUIRED"),{code:"INBOX_CONVERSATION_REQUIRED"});
   }
   const roles = await loadGlobalRoles(admin, userId);
   if (!roles) return { ok: false, status: 500, error: "role_lookup_failed" };

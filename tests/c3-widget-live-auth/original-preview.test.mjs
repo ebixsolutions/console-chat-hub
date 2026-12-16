@@ -6,8 +6,8 @@ import test from 'node:test';import assert from 'node:assert/strict';import {bui
 // Actual wrapper + signed persisted authority + paid-dispatch boundary. Only
 // Auth/DB/Widget transport/provider are isolated adapters. Never Hosted PASS.
 const f={};globalThis.Deno={env:{get:k=>f.env?.[k]},serve(){}};
-const out=await build({stdin:{contents:`export {kbErrorFamily,knowledgeFailureState} from './supabase/functions/_shared/kb-error-contract.ts'; export {createWidgetLiveHandler} from './supabase/functions/widget-live-ai-test/index.ts'; export * from './supabase/functions/_shared/original-widget-preview.ts'; export {authenticatedInboxAuthority,trustedDispatchScope} from './supabase/functions/_shared/uat-execution-contract.ts'; export {accountedModelFetch,authorizeOriginalPreviewKB,consumeOriginalPreviewKBPermit} from './supabase/functions/_shared/model-attempt-accounting.ts'; export {prepareRemoteRetrieval,signRemote} from './supabase/functions/_shared/remote-model-accounting.ts'; export {selectCanonicalGrounding,deriveCurrentGroundingTarget} from './supabase/functions/_shared/canonical-grounding.ts'; export {createKBStageDiagnostics,fetchKBRag,resolveTenantScope,resolveKBEndpoint} from './supabase/functions/_shared/kb-client.ts';`,resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'sdk-transport-only',setup(b){if(process.env.C3_KB_ADMISSION_SOURCE_REF)b.onLoad({filter:/supabase\/functions\/_shared\/(kb-client|model-attempt-accounting|remote-model-accounting)\.ts$/},a=>({contents:execFileSync('git',['show',process.env.C3_KB_ADMISSION_SOURCE_REF+':'+a.path.slice(process.cwd().length+1)],{encoding:'utf8'}),loader:'ts'}));b.onResolve({filter:/^https:\/\/esm.sh\//},a=>({path:a.path,namespace:'sdk'}));b.onLoad({filter:/.*/,namespace:'sdk'},()=>({contents:'export const createClient=(url,key)=>globalThis.__c3KbClient(url,key);'}));}}]});
-const {kbErrorFamily,knowledgeFailureState,createWidgetLiveHandler,ORIGINAL_PREVIEW_AUTHORIZATION,ORIGINAL_PREVIEW_ACCOUNTS,signOriginalPreview,verifyOriginalPreview,verifyManagedPreview,MANAGED_PREVIEW_CLASS,authenticatedInboxAuthority,trustedDispatchScope,accountedModelFetch,authorizeOriginalPreviewKB,consumeOriginalPreviewKBPermit,createKBStageDiagnostics,fetchKBRag,resolveTenantScope,resolveKBEndpoint,selectCanonicalGrounding,deriveCurrentGroundingTarget,prepareRemoteRetrieval,signRemote}=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].text).toString('base64'));
+const out=await build({stdin:{contents:`export {createKBRequestBudget,kbErrorFamily,knowledgeFailureState} from './supabase/functions/_shared/kb-error-contract.ts'; export {createWidgetLiveHandler} from './supabase/functions/widget-live-ai-test/index.ts'; export * from './supabase/functions/_shared/original-widget-preview.ts'; export {authenticatedInboxAuthority,trustedDispatchScope} from './supabase/functions/_shared/uat-execution-contract.ts'; export {accountedModelFetch,authorizeOriginalPreviewKB,consumeOriginalPreviewKBPermit} from './supabase/functions/_shared/model-attempt-accounting.ts'; export {prepareRemoteRetrieval,signRemote} from './supabase/functions/_shared/remote-model-accounting.ts'; export {selectCanonicalGrounding,deriveCurrentGroundingTarget} from './supabase/functions/_shared/canonical-grounding.ts'; export {kbTransportWindow,createKBStageDiagnostics,fetchKBRag,resolveTenantScope,resolveKBEndpoint} from './supabase/functions/_shared/kb-client.ts';`,resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm',plugins:[{name:'sdk-transport-only',setup(b){if(process.env.C3_KB_ADMISSION_SOURCE_REF)b.onLoad({filter:/supabase\/functions\/_shared\/(kb-client|model-attempt-accounting|remote-model-accounting)\.ts$/},a=>({contents:execFileSync('git',['show',process.env.C3_KB_ADMISSION_SOURCE_REF+':'+a.path.slice(process.cwd().length+1)],{encoding:'utf8'}),loader:'ts'}));b.onResolve({filter:/^https:\/\/esm.sh\//},a=>({path:a.path,namespace:'sdk'}));b.onLoad({filter:/.*/,namespace:'sdk'},()=>({contents:'export const createClient=(url,key)=>globalThis.__c3KbClient(url,key);'}));}}]});
+const {createKBRequestBudget,kbErrorFamily,knowledgeFailureState,createWidgetLiveHandler,ORIGINAL_PREVIEW_AUTHORIZATION,ORIGINAL_PREVIEW_ACCOUNTS,signOriginalPreview,verifyOriginalPreview,verifyManagedPreview,MANAGED_PREVIEW_CLASS,authenticatedInboxAuthority,trustedDispatchScope,accountedModelFetch,authorizeOriginalPreviewKB,consumeOriginalPreviewKBPermit,kbTransportWindow,createKBStageDiagnostics,fetchKBRag,resolveTenantScope,resolveKBEndpoint,selectCanonicalGrounding,deriveCurrentGroundingTarget,prepareRemoteRetrieval,signRemote}=await import('data:text/javascript;base64,'+Buffer.from(out.outputFiles[0].text).toString('base64'));
 const realFetch=globalThis.fetch;const realKbClient=globalThis.__c3KbClient;test.after(()=>{globalThis.fetch=realFetch;if(realKbClient===undefined)delete globalThis.__c3KbClient;else globalThis.__c3KbClient=realKbClient;});
 const body=JSON.stringify({contents:[{role:'user',parts:[{text:'Compare options for my business.'}]}],generationConfig:{maxOutputTokens:2048}});
 const semanticConfigBundle=await build({stdin:{contents:"export {COMMERCE_SEMANTIC_PROVIDER_SCHEMA,COMMERCE_SEMANTIC_SYSTEM_PROMPT} from './supabase/functions/_shared/commerce-semantic-frame.ts'; export {buildVertexGenerationConfig} from './supabase/functions/_shared/vertex-generation-config.ts';",resolveDir:process.cwd()},bundle:true,write:false,platform:'node',format:'esm'});
@@ -1594,6 +1594,11 @@ test("managed Preview: authenticated own Company/Channel binding, signed send an
  assert.equal(legacy.data.delivery_receipt.client_message_id,messageId);
  assert.equal(f.provider,1);
  assert.equal(f.rows.conversations.length,1);
+ f.rows.user_roles=[{user_id:f.user.id,role:'admin'}];
+ const admit=()=>authenticatedInboxAuthority(f.db,f.user.id,account.company,c.id,'knowledge');
+ const token=await admit();
+ assert.equal(await trustedDispatchScope(f.db,account.company,c.id,token),'authenticated_inbox');
+ await assert.rejects(()=>authenticatedInboxAuthority(f.db,f.user.id,account.company,c.id,'policy'));
  const base=structuredClone(c);
  const restore=()=>{
   Object.assign(c,structuredClone(base));
@@ -1613,7 +1618,19 @@ test("managed Preview: authenticated own Company/Channel binding, signed send an
    ()=>{f.rows.company_membership[0].role="agent"},
    ()=>{f.rows.channel_config[0].is_active=false},
    ()=>{f.rows.visitor_session[0].visitor_metadata.owner_user_id=crypto.randomUUID()}
- ]){restore();mutate();await assert.rejects(()=>trustedDispatchScope(f.db,account.company,c.id));}
+ ]){restore();mutate();await assert.rejects(()=>trustedDispatchScope(f.db,account.company,c.id));
+    await assert.rejects(admit);
+    await assert.rejects(()=>trustedDispatchScope(f.db,account.company,c.id,token));
+ }
+ restore();
+ c.metadata_source.original_preview_authority={};
+ await assert.rejects(admit);
+ restore();
+ delete c.metadata_source.managed_preview_authority;
+ await assert.rejects(admit);
+ restore();
+ c.metadata_source={};
+ await assert.rejects(()=>trustedDispatchScope(f.db,account.company,c.id,token));
  restore();
 });
 test("managed Preview: missing/revoked binding and tenant spoof never authorize",async()=>{
@@ -1765,4 +1782,82 @@ for(const mode of ['verified','invalid-memory-hash','changed-source-quantity'])t
   assert.equal(JSON.stringify([f.rows.messages,f.rows.conversation_commerce_state,f.rows.conversation_memory_state,x.c]),snapshot);
   console.log('P1_R3_ASSIST_PARTITION|'+JSON.stringify({mode,status:result.status,semantic:x.modelKinds().semantic,answer:x.modelKinds().answer,kb:x.posts(),rpc:f.rpc.length}));
  }finally{globalThis.fetch=realFetch;}
+});
+
+test('KB49 transport window only applies to managed Preview and preserves explicit callers',()=>{
+ const managed={managedPreview:true,managedBinding:true};
+ assert.equal(kbTransportWindow(managed),24000);
+ for(const scope of [{},{managedBinding:true},{managedPreview:true}])assert.equal(kbTransportWindow(scope),12000);
+ assert.equal(kbTransportWindow(managed,500),500);
+});
+
+test('managed Inbox signed grant without legacy env map, denied on wrong scope, missing grant or changed revision',async()=>{
+ const x=await embeddingFixture();
+ const b=JSON.parse(f.env.ORIGINAL_WIDGET_PREVIEW_KB_AUTHORIZATION).bindings[0];
+ const account={email:'admin@example.test',company:crypto.randomUUID(),channel:crypto.randomUUID()};
+ setup(account);
+ f.rows.company_kb_tenant_binding=[{company_id:account.company,kb_tenant_id:'49',is_active:true,revision:1,api_key_secret_ref:crypto.randomUUID()}];
+ f.rows.user_roles=[{user_id:f.user.id,role:'admin'}];
+ const sent=await request({action:'original_preview_send',client_message_id:crypto.randomUUID(),query:'How long is this skirt?'});
+ assert.equal(sent.status,200);
+ const c=f.rows.conversations[0];
+ const auth=await authenticatedInboxAuthority(f.db,f.user.id,account.company,c.id,'knowledge');
+ const body=JSON.stringify({...JSON.parse(x.request),company_id:49});
+ const grant=async (tenant='49',actor=f.user.id)=>{
+  const payload=JSON.stringify({...JSON.parse(b.attestation_payload),actor,company:account.company,channel:account.channel,tenant});
+  const binding={...b,actor_id:f.user.id,company_id:account.company,channel_id:account.channel,tenant_id:tenant,
+    operations:['knowledge'],allow_assist:false,attestation_payload:payload,attestation_signature:await signRemote(payload,x.secret)};
+  f.env.AUTHENTICATED_INBOX_KB_AUTHORIZATION=JSON.stringify({version:1,bindings:[binding]});
+ };
+ delete f.env.KB_SINGAPORE_TENANT_MAP_JSON;
+ delete f.env.AUTHENTICATED_INBOX_KB_AUTHORIZATION;
+ const call=(revoke=false)=>accountedModelFetch(f.db,{...x.meta,companyId:account.company,conversationId:c.id,
+  operationId:'kb:'+crypto.randomUUID(),request:body,legacyAuthority:auth},x.endpoint,{method:'POST',body},x.upstream,undefined,
+  async(mode,permit)=>{
+   const h=await prepareRemoteRetrieval(account.company,'49',x.secret,x.endpoint,x.upstream,undefined,'kb',body,mode,permit);
+   if(revoke)f.rows.company_kb_tenant_binding[0].revision++;
+   return h;
+  });
+ await assert.rejects(call);
+ await grant('34');await assert.rejects(call);
+ await grant('49',crypto.randomUUID());await assert.rejects(call);
+ await grant();await assert.rejects(()=>call(true));
+ assert.equal(x.posts(),0);
+ f.rows.company_kb_tenant_binding[0].revision=1;
+ assert.equal((await call()).status,200);
+ assert.equal(x.posts(),1);
+});
+
+test('managed transport: delayed response, cancellation and hard stop without retry',async t=>{
+ t.mock.timers.enable({apis:['setTimeout','Date'],now:100000});
+ const windowMs=kbTransportWindow({managedBinding:true,managedPreview:true});
+ for(const [delay,parentAbort] of [[16000,false],[25000,false],[16000,true]]){
+  const parent=new AbortController(), budget=createKBRequestBudget(12000,parent.signal);
+  let posts=0;
+  try {
+   const operation=budget.run(async()=>{
+    budget.reset(windowMs);posts++;
+    return await new Promise(resolve=>setTimeout(()=>resolve('response'),delay));
+   });
+   await Promise.resolve();
+   t.mock.timers.tick(15001);
+   assert.equal(budget.signal.aborted,false);
+   if(parentAbort)parent.abort();
+   t.mock.timers.tick(delay-15001);
+   if(parentAbort || delay>windowMs)await assert.rejects(operation);
+   else assert.equal(await operation,'response');
+   assert.equal(posts,1);
+  }finally{budget.dispose();}
+ }
+});
+
+test('standalone without legacy env mapping requires a ticket before lookup',async()=>{
+ const x=await setupInbox();
+ delete f.env.KB_SINGAPORE_TENANT_MAP_JSON;
+ const missing=await knowledgeHandler(new Request('https://isolated.invalid',{method:'POST',
+  headers:{Authorization:'Bearer isolated',Origin:'https://console-chat-hub.lovable.app','Content-Type':'application/json'},
+  body:JSON.stringify({query:'How long is this skirt?'})}));
+ assert.equal(missing.status,403);
+ assert.equal((await missing.json()).failure.code,'INBOX_CONVERSATION_REQUIRED');
+ assert.equal(x.posts(),0);
 });

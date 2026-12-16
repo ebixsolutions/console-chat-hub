@@ -42,7 +42,14 @@ const compiled = await build({
         if (module.endsWith('/PageStates')) {
           return { contents: 'export const LoadingState = () => null; export const PermissionDenied = () => null;' };
         }
-        return { contents: `
+        // Bundle the real pure validator and its schema without loading server handlers.
+        const source = fs.readFileSync('src/lib/api/kbBinding.service.ts', 'utf8');
+        const schema = source.slice(source.indexOf('const bootstrapInput ='), source.indexOf('export const bootstrapKBDevCompanyFn'));
+        const primitives = source.match(/^const (?:email|uuid) = .*;$/gm).join('\n');
+        return { loader: 'ts', resolveDir: process.cwd(), contents: `
+          import { z } from "zod";
+          ${primitives}
+          ${schema}
           const f = globalThis.__kbBindingSaveRuntime;
           export const isKBDevHost = (host, enabled) => enabled && host === f.host;
           export const kbDevBindingService = {

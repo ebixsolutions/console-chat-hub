@@ -44,13 +44,13 @@ export async function legacyPreactivationAuthority(db: {from:(table:string)=>any
  * or serialized object can reconstruct this capability. Reading a human-owned
  * ticket never enables the automatic reply path or changes its human state. */
 export type InboxOperation = "knowledge" | "policy" | "translate" | "grammar" | "suggest_reply" | "knowledge_helper" | "handoff_context";
-export type InboxIdentity = {actor:string;company:string;conversation:string;channel:string;operation:InboxOperation;expires:number};
+export type InboxIdentity = {actor:string;company:string;conversation:string;channel:string;operation:InboxOperation;expires:number;managed?:{tenant:string;revision:number}};
 const inboxAuthorities = new WeakMap<object,InboxIdentity>();
 export async function authenticatedInboxAuthority(db:Db,actor:string,company:string,conversation:string,operation:InboxOperation):Promise<object> {
   if(!["knowledge","policy","translate","grammar","suggest_reply","knowledge_helper","handoff_context"].includes(operation) || ![actor,company,conversation].every(v=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v)))throw new UatDenied("INBOX_AUTHORITY_DENIED");
   const token={},identity={actor,company,conversation,operation,channel:"",expires:Date.now()+120000};
   inboxAuthorities.set(token,identity);
-  try {const checked=await authenticatedInboxIdentity(db,token,company,conversation);identity.channel=checked.channel;return token;}
+  try {const checked=await authenticatedInboxIdentity(db,token,company,conversation);inboxAuthorities.set(token,checked);return token;}
   catch(error){inboxAuthorities.delete(token);throw error;}
 }
 export async function authenticatedInboxIdentity(db:Db,authority:object|undefined,company:string|null,conversation:string|null):Promise<InboxIdentity> {
@@ -76,10 +76,24 @@ export async function authenticatedInboxIdentity(db:Db,authority:object|undefine
     if(agent.error || !agent.data?.id || agent.data.status!=="active" || !elevated && (a.operation!=="policy" || membership.data.role!=="agent" || c.assigned_agent_id!==agent.data.id))throw new UatDenied("INBOX_AUTHORITY_DENIED");
   }
   if(m?.synthetic===true || m?.source==="c3_uat_widget")throw new UatDenied("INBOX_SYNTHETIC_SCOPE_DENIED");
-  if((m?.widget_live_test===true || m?.source==="widget_live_test") && !await verifyOriginalPreview(db,c,undefined,false))throw new UatDenied("INBOX_AUTHORITY_DENIED");
+  // A preview receipt is not an Inbox grant. Only its authenticated owner can
+  // use the existing knowledge operation, with a fresh check before each I/O.
+  let managed: InboxIdentity["managed"];
+  if(m?.execution_class===MANAGED_PREVIEW_CLASS || m?.managed_preview_authority!=null) {
+    if(m.execution_class!==MANAGED_PREVIEW_CLASS || m.original_preview_authority!=null ||
+       a.operation!=="knowledge" || m.owner_user_id!==a.actor || !await verifyManagedPreview(db,c))
+      throw new UatDenied("INBOX_AUTHORITY_DENIED");
+    const receipt=m.managed_preview_authority;
+    managed={tenant:receipt.tenant,revision:receipt.revision};
+  } else if(m?.widget_live_test===true || m?.source==="widget_live_test" ||
+            m?.execution_class==="authenticated_admin_preview" || m?.original_preview_authority!=null) {
+    if(!await verifyOriginalPreview(db,c,undefined,false))throw new UatDenied("INBOX_AUTHORITY_DENIED");
+  }
+  if(a.channel && (managed?.tenant!==a.managed?.tenant || managed?.revision!==a.managed?.revision))
+    throw new UatDenied("INBOX_AUTHORITY_DENIED");
   const channel=await db.from("channel_config").select("id,company_id,is_active").eq("id",c.channel_config_id).eq("company_id",a.company).maybeSingle();
   if(channel.error || channel.data?.id!==c.channel_config_id || channel.data.company_id!==a.company || channel.data.is_active!==true || a.channel && a.channel!==c.channel_config_id)throw new UatDenied("INBOX_AUTHORITY_DENIED");
-  return {...a,channel:c.channel_config_id};
+  return {...a,channel:c.channel_config_id,...(managed ? {managed} : {})};
 }
 /** Identity comes from service-side persistence and existing authenticated caller scopes.
  * The fixed Director synthetic company never falls through to legacy dispatch.
