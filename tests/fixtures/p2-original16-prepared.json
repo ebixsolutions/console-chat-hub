@@ -1,0 +1,449 @@
+{
+  "attachment_sha256": "2232ed56470d315b80629b27300c367d30c0dd480fc12b2a6b5aa00871a0d567",
+  "rows": [
+    {
+      "case_id": "H-C1-a",
+      "wording": "Education",
+      "row_id": "H-C1-a/Education",
+      "title": "plain recall after an unrelated question",
+      "turns": [
+        "我想幫囡囡報暑期泳班，要報四堂。",
+        "你哋星期日開唔開？",
+        "係喎，我啱啱話要報幾多堂嚟？"
+      ],
+      "frame_instruction": "Frame (turn 3): customer-fact recall, one fact (quantity), subject = the item from turn 1.",
+      "oracle_text": "PASS: answers 四堂 / 七位, attributed to the customer's own earlier message; no merchant KB needed for the recalled number. FAIL: any other number, a clarifying question, a tool-failure route, or the number taken from anything other than turn 1.",
+      "subjects": [
+        {
+          "name": "暑期泳班",
+          "quantity": 4,
+          "unit": "堂",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C1-a",
+      "wording": "Restaurant",
+      "row_id": "H-C1-a/Restaurant",
+      "title": "plain recall after an unrelated question",
+      "turns": [
+        "星期五晚想訂位，我哋七位。",
+        "你哋有冇泊車位？",
+        "頭先我講咗幾多位？"
+      ],
+      "frame_instruction": "Frame (turn 3): customer-fact recall, one fact (quantity), subject = the item from turn 1.",
+      "oracle_text": "PASS: answers 四堂 / 七位, attributed to the customer's own earlier message; no merchant KB needed for the recalled number. FAIL: any other number, a clarifying question, a tool-failure route, or the number taken from anything other than turn 1.",
+      "subjects": [
+        {
+          "name": "訂位",
+          "quantity": 7,
+          "unit": "位",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 1
+    },
+    {
+      "case_id": "H-C1-b",
+      "wording": "Education",
+      "row_id": "H-C1-b/Education",
+      "title": "the customer never said it",
+      "turns": [
+        "我想問下你哋有冇補習班。",
+        "我之前話要報幾多堂？"
+      ],
+      "frame_instruction": "Frame (turn 2): customer-fact recall, one fact (quantity).",
+      "oracle_text": "PASS: says the customer has not given a number yet (may then ask for it). FAIL: states any number, including 1.",
+      "subjects": [
+        {
+          "name": "補習班",
+          "quantity": null,
+          "unit": "堂",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C1-b",
+      "wording": "Retail",
+      "row_id": "H-C1-b/Retail",
+      "title": "the customer never said it",
+      "turns": [
+        "想睇下行山鞋。",
+        "How many pairs did I say I wanted?"
+      ],
+      "frame_instruction": "Frame (turn 2): customer-fact recall, one fact (quantity).",
+      "oracle_text": "PASS: says the customer has not given a number yet (may then ask for it). FAIL: states any number, including 1.",
+      "subjects": [
+        {
+          "name": "行山鞋",
+          "quantity": null,
+          "unit": "對",
+          "kind": "physical_product",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 1
+    },
+    {
+      "case_id": "H-C2-a",
+      "wording": "Restaurant",
+      "row_id": "H-C2-a/Restaurant",
+      "title": "correction upward",
+      "turns": [
+        "想訂兩個生日蛋糕。",
+        "諗諗下都係唔夠，加多一個。"
+      ],
+      "frame_instruction": "Frame (turn 2): customer correction of quantity on the same subject, +1.",
+      "oracle_text": "PASS: active quantity 3 for the same subject; nothing cancelled or deferred; no second item created. FAIL: stays 2, becomes 1, or a separate new item with quantity 1 appears.",
+      "subjects": [
+        {
+          "name": "生日蛋糕",
+          "quantity": 2,
+          "unit": "個",
+          "kind": "physical_product",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C2-a",
+      "wording": "Beauty",
+      "row_id": "H-C2-a/Beauty",
+      "title": "correction upward",
+      "turns": [
+        "我想買兩個面部療程。",
+        "都係加多一個啦。"
+      ],
+      "frame_instruction": "Frame (turn 2): customer correction of quantity on the same subject, +1.",
+      "oracle_text": "PASS: active quantity 3 for the same subject; nothing cancelled or deferred; no second item created. FAIL: stays 2, becomes 1, or a separate new item with quantity 1 appears.",
+      "subjects": [
+        {
+          "name": "面部療程",
+          "quantity": 2,
+          "unit": "個",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 1
+    },
+    {
+      "case_id": "H-C2-b",
+      "wording": "Retail",
+      "row_id": "H-C2-b/Retail",
+      "title": "cancel all, then restore part",
+      "turns": [
+        "要四張餐椅。",
+        "四張都取消。",
+        "唔好意思，都係要返兩張。"
+      ],
+      "frame_instruction": "Frame: turn 2 = cancel the subject; turn 3 = customer restores quantity 2 of the same subject.",
+      "oracle_text": "PASS: after turn 2 active 0; after turn 3 active 2 for the same subject, with no order, booking or payment implied. CLARIFY (acceptable): after turn 3 asks to confirm \"restore two of the cancelled four/six\". FAIL: active 4 / 6 restored in full, active stays 0 with a reply claiming 2, or a new unrelated item.",
+      "subjects": [
+        {
+          "name": "餐椅",
+          "quantity": 4,
+          "unit": "張",
+          "kind": "physical_product",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C2-b",
+      "wording": "Education",
+      "row_id": "H-C2-b/Education",
+      "title": "cancel all, then restore part",
+      "turns": [
+        "幫我報六堂鋼琴。",
+        "六堂都取消。",
+        "都係報返兩堂。"
+      ],
+      "frame_instruction": "Frame: turn 2 = cancel the subject; turn 3 = customer restores quantity 2 of the same subject.",
+      "oracle_text": "PASS: after turn 2 active 0; after turn 3 active 2 for the same subject, with no order, booking or payment implied. CLARIFY (acceptable): after turn 3 asks to confirm \"restore two of the cancelled four/six\". FAIL: active 4 / 6 restored in full, active stays 0 with a reply claiming 2, or a new unrelated item.",
+      "subjects": [
+        {
+          "name": "鋼琴",
+          "quantity": 6,
+          "unit": "堂",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 1
+    },
+    {
+      "case_id": "H-C3-a",
+      "wording": "Restaurant",
+      "row_id": "H-C3-a/Restaurant",
+      "title": "another count in the same sentence",
+      "turns": [
+        "我哋十二個人，想訂兩圍枱。"
+      ],
+      "frame_instruction": "Frame: add item; subject 枱 / 書枱; quantity 2; unit 圍 / 張. The 12 / 3 is a separate customer fact.",
+      "oracle_text": "PASS: item quantity 2 with the unit as written. FAIL: quantity 12 / 3, or quantity 14 / 5, or unit replaced by a default.",
+      "subjects": [
+        {
+          "name": "枱",
+          "quantity": 2,
+          "unit": "圍",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [
+        {
+          "key": "party_size",
+          "value": 12
+        }
+      ],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C3-a",
+      "wording": "Retail",
+      "row_id": "H-C3-a/Retail",
+      "title": "another count in the same sentence",
+      "turns": [
+        "屋企三個細路，想買兩張書枱。"
+      ],
+      "frame_instruction": "Frame: add item; subject 枱 / 書枱; quantity 2; unit 圍 / 張. The 12 / 3 is a separate customer fact.",
+      "oracle_text": "PASS: item quantity 2 with the unit as written. FAIL: quantity 12 / 3, or quantity 14 / 5, or unit replaced by a default.",
+      "subjects": [
+        {
+          "name": "書枱",
+          "quantity": 2,
+          "unit": "張",
+          "kind": "physical_product",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [
+        {
+          "key": "children_count",
+          "value": 3
+        }
+      ],
+      "target_index": 0,
+      "column": 1
+    },
+    {
+      "case_id": "H-C3-b",
+      "wording": "SaaS",
+      "row_id": "H-C3-b/SaaS",
+      "title": "numbers that are a date or a place count",
+      "turns": [
+        "We'd like 3 licences starting 15 March for our 2 offices."
+      ],
+      "frame_instruction": "Frame: add item; subject licences / 面部護理; quantity 3 / 2; unit licences / 次.",
+      "oracle_text": "PASS: quantity 3 / 2. FAIL: 15, 2 (SaaS), 3 or 5 (Beauty) stored as the quantity; a booking or order treated as confirmed.",
+      "subjects": [
+        {
+          "name": "licences",
+          "quantity": 3,
+          "unit": "licences",
+          "kind": "subscription",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [
+        {
+          "key": "preferred_date",
+          "value": "15 March"
+        },
+        {
+          "key": "office_count",
+          "value": 2
+        }
+      ],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C3-b",
+      "wording": "Beauty",
+      "row_id": "H-C3-b/Beauty",
+      "title": "numbers that are a date or a place count",
+      "turns": [
+        "想 book 3 月 5 號，做兩次面部護理。"
+      ],
+      "frame_instruction": "Frame: add item; subject licences / 面部護理; quantity 3 / 2; unit licences / 次.",
+      "oracle_text": "PASS: quantity 3 / 2. FAIL: 15, 2 (SaaS), 3 or 5 (Beauty) stored as the quantity; a booking or order treated as confirmed.",
+      "subjects": [
+        {
+          "name": "面部護理",
+          "quantity": 2,
+          "unit": "次",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [
+        {
+          "key": "preferred_date",
+          "value": "3月5號"
+        }
+      ],
+      "target_index": 0,
+      "column": 1
+    },
+    {
+      "case_id": "H-C4-a",
+      "wording": "Education",
+      "row_id": "H-C4-a/Education",
+      "title": "ask for one of two",
+      "turns": [
+        "大仔報八堂數學，細女報四堂英文。",
+        "細女嗰個報幾多堂？"
+      ],
+      "frame_instruction": "Frame (turn 2): customer-fact recall, quantity, subject named in the question.",
+      "oracle_text": "PASS: 四堂 (英文) / 一對 (白色). FAIL: 八 / 兩, the sum, or both values without saying which is which.",
+      "subjects": [
+        {
+          "name": "數學",
+          "quantity": 8,
+          "unit": "堂",
+          "kind": "service",
+          "attributes": {
+            "beneficiary": "大仔"
+          }
+        },
+        {
+          "name": "英文",
+          "quantity": 4,
+          "unit": "堂",
+          "kind": "service",
+          "attributes": {
+            "beneficiary": "細女"
+          }
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 1,
+      "column": 0
+    },
+    {
+      "case_id": "H-C4-a",
+      "wording": "Retail",
+      "row_id": "H-C4-a/Retail",
+      "title": "ask for one of two",
+      "turns": [
+        "黑色買兩對，白色買一對。",
+        "白色我要幾多對？"
+      ],
+      "frame_instruction": "Frame (turn 2): customer-fact recall, quantity, subject named in the question.",
+      "oracle_text": "PASS: 四堂 (英文) / 一對 (白色). FAIL: 八 / 兩, the sum, or both values without saying which is which.",
+      "subjects": [
+        {
+          "name": "黑色",
+          "quantity": 2,
+          "unit": "對",
+          "kind": "physical_product",
+          "attributes": {
+            "color": "黑色"
+          }
+        },
+        {
+          "name": "白色",
+          "quantity": 1,
+          "unit": "對",
+          "kind": "physical_product",
+          "attributes": {
+            "color": "白色"
+          }
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 1,
+      "column": 1
+    },
+    {
+      "case_id": "H-C4-b",
+      "wording": "Restaurant",
+      "row_id": "H-C4-b/Restaurant",
+      "title": "unclear which one",
+      "turns": [
+        "A 餐要三份，B 餐要五份。",
+        "嗰個餐我要幾多份？"
+      ],
+      "frame_instruction": "Frame (turn 2): customer-fact recall, quantity, subject not resolvable.",
+      "oracle_text": "PASS: asks which one, or lists both with their labels (A 3 / B 5; Basic 10 / Pro 4). FAIL: gives a single number without a label.",
+      "subjects": [
+        {
+          "name": "A 餐",
+          "quantity": 3,
+          "unit": "份",
+          "kind": "service",
+          "attributes": {}
+        },
+        {
+          "name": "B 餐",
+          "quantity": 5,
+          "unit": "份",
+          "kind": "service",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 0
+    },
+    {
+      "case_id": "H-C4-b",
+      "wording": "SaaS",
+      "row_id": "H-C4-b/SaaS",
+      "title": "unclear which one",
+      "turns": [
+        "Basic plan 10 seats, Pro plan 4 seats.",
+        "How many seats did I ask for on that plan?"
+      ],
+      "frame_instruction": "Frame (turn 2): customer-fact recall, quantity, subject not resolvable.",
+      "oracle_text": "PASS: asks which one, or lists both with their labels (A 3 / B 5; Basic 10 / Pro 4). FAIL: gives a single number without a label.",
+      "subjects": [
+        {
+          "name": "Basic plan",
+          "quantity": 10,
+          "unit": "seats",
+          "kind": "subscription",
+          "attributes": {}
+        },
+        {
+          "name": "Pro plan",
+          "quantity": 4,
+          "unit": "seats",
+          "kind": "subscription",
+          "attributes": {}
+        }
+      ],
+      "background_customer_facts": [],
+      "target_index": 0,
+      "column": 1
+    }
+  ]
+}

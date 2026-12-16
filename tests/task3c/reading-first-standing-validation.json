@@ -1,0 +1,75 @@
+{
+  "scope": "Same original P2 standing validation; observation remains non-gating diagnostics, all67 rows mandatory execution; no new Gate/Task/Round.",
+  "unchanged_baselines": {
+    "original16": 16,
+    "parity_pairs": 8,
+    "original_reading": 40,
+    "handler": 690,
+    "native_pass": 1597,
+    "native_original_fail": 17,
+    "isolated_pass": 1539,
+    "isolated_original_fail": 20,
+    "legacy_distinct_errors": 20
+  },
+  "tests": {
+    "reading-first-runtime": [
+      "$DENO",
+      "test",
+      "--config",
+      "$DENO_RUNTIME_CONFIG",
+      "--no-lock",
+      "--cached-only",
+      "--allow-read",
+      "--deny-net",
+      "tests/task3c/reading-first-runtime.test.ts"
+    ],
+    "reading-first-l1": [
+      "$DENO",
+      "test",
+      "--config",
+      "$DENO_RUNTIME_CONFIG",
+      "--no-lock",
+      "--cached-only",
+      "--allow-read",
+      "--deny-net",
+      "tests/task3c/reading-first-l1.test.ts"
+    ],
+    "observation": [
+      "$NODE",
+      "tests/task1-director/p1-observation-runner.mjs"
+    ],
+    "observation-controls": [
+      "$NODE",
+      "--test",
+      "tests/task1-director/p1-observation-business-assertions.test.mjs"
+    ],
+    "reading-first-exact-unit-span": [
+      "$DENO",
+      "test",
+      "--config",
+      "$DENO_RUNTIME_CONFIG",
+      "--no-lock",
+      "--cached-only",
+      "--allow-read",
+      "--deny-net",
+      "tests/task3c/reading-first-exact-unit-span.test.ts"
+    ]
+  },
+  "retained_checks": [
+    "original16-fixed-harness-and8-parity",
+    "full-handler690",
+    "approved-policy-native-and-isolated",
+    "all20-full-error-fingerprints37-occurrences",
+    "source-chain159",
+    "semantic226",
+    "factual155",
+    "build",
+    "typescript",
+    "genuine-pinned-deno-active-consumers-and-changed-TS",
+    "source-gate",
+    "line284-and-identical107-working-maps",
+    "git-diff-check",
+    "exact-tree-reconstruction",
+    "exact-written-unit-and-raw-source-spans-positive-and-negative"
+  ]
+}
