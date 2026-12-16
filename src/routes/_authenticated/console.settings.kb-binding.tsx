@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useCurrentRole } from "@/hooks/useCurrentRole";
 import { LoadingState, PermissionDenied } from "@/components/console/PageStates";
-import { isKBDevHost, kbDevBindingService, type KBDevBinding } from "@/lib/api/kbBinding.service";
+import { bootstrapFieldIssue, isKBDevHost, kbDevBindingService, type KBDevBinding } from "@/lib/api/kbBinding.service";
 
 export const Route = createFileRoute("/_authenticated/console/settings/kb-binding")({
   component: KBDevBindingPage,
@@ -189,7 +189,7 @@ function KBDevBindingPage() {
     setSuccess(null);
     try {
       const result = await kbDevBindingService.invite({
-        company_id: current.company_id,
+        company_id: current.company_id, writer_check: current.writer_check,
         email: email.trim().toLowerCase(),
         role: inviteRole,
       });
@@ -212,7 +212,7 @@ function KBDevBindingPage() {
     setAction("linking"); setError(null); setSuccess(null);
     try {
       const result = await kbDevBindingService.createOrLinkTestAccount({
-        company_id: current.company_id, email: email.trim().toLowerCase(),
+        company_id: current.company_id, writer_check: current.writer_check, email: email.trim().toLowerCase(),
         role: inviteRole, ...(testPassword ? { password: testPassword } : {}),
       });
       if (!result.ok) { setError(result.error); return; }
@@ -231,16 +231,25 @@ function KBDevBindingPage() {
     }
   };
   const bootstrapTenant = async () => {
-    if (action || !email.trim() || !/^[1-9]\d{0,15}$/.test(newTenant) ||
-        newKey.length < 16 || newCompanyName.trim().length < 3) return;
-    setAction("bootstrapping"); setError(null); setSuccess(null); setCreatedScope(null);
+    if (action) return;
+    setError(null); setSuccess(null); setCreatedScope(null);
+    if (!globalThis.crypto?.randomUUID) {
+      setError("Secure request ID unavailable. No request sent."); return;
+    }
+    const input = {
+      email: email.trim().toLowerCase(), company_name: newCompanyName.trim(),
+      writer_check: current?.writer_check,
+      kb_tenant_id: newTenant, api_key: newKey, request_id: crypto.randomUUID(),
+      ...(testPassword ? { password: testPassword } : {}),
+    };
+    const issue = bootstrapFieldIssue(input);
+    if (issue) { setError(issue); return; }
+    if (!current?.writer_ready || !current.writer_check) {
+      setError("Server admin check has not passed. Reload live identity before creating a company."); return;
+    }
+    setAction("bootstrapping");
     try {
-      const request_id = crypto.randomUUID();
-      const result = await kbDevBindingService.bootstrapDevTenant({
-        email: email.trim().toLowerCase(), company_name: newCompanyName.trim(),
-        kb_tenant_id: newTenant, api_key: newKey, request_id,
-        ...(testPassword ? { password: testPassword } : {}),
-      });
+      const result = await kbDevBindingService.bootstrapDevTenant(input);
       if (!result.ok) { setError(result.error); return; }
       if (!result.data.is_active || !result.data.has_key ||
           result.data.kb_tenant_id !== newTenant) {
@@ -340,7 +349,7 @@ function KBDevBindingPage() {
               <option value="admin">Admin</option><option value="supervisor">Supervisor</option>
               <option value="agent">CS / Agent</option><option value="qa">QA</option>
             </select>
-            <button type="button" disabled={phase !== "ready" || !current.writer_ready || Boolean(action) || !email.trim() || !current.channels_ready} onClick={() => void invite()}>
+            <button type="button" disabled={phase !== "ready" || !current.writer_ready || Boolean(action) || !current.writer_check || !email.trim() || !current.channels_ready} onClick={() => void invite()}>
               {action === "inviting" ? "Sending authorized invite…" : "Invite new account and grant same-Company role"}
             </button>
             <p style={{ color: "#64748b", fontSize: 12 }}>
@@ -349,12 +358,12 @@ function KBDevBindingPage() {
               can use a test password without receiving email when authorized.
               A different KB tenant must use the separate Company section below.
             </p>
-            <label htmlFor="kb-test-password">Test login password (only for a NEW mock Auth login; never reveal again)</label>
+            <label htmlFor="kb-test-password">Test login password (12–128 characters for a NEW mock Auth login; never reveal again)</label>
             <input id="kb-test-password" style={fieldStyle} type="password"
               value={testPassword} onChange={(e) => setTestPassword(e.target.value)}
               placeholder="Leave blank for an already-existing Auth user" autoComplete="new-password" />
             <button type="button"
-              disabled={phase !== "ready" || !current.writer_ready || Boolean(action) || !email.trim() || !current.channels_ready}
+              disabled={phase !== "ready" || !current.writer_ready || Boolean(action) || !current.writer_check || !email.trim() || !current.channels_ready}
               onClick={() => void createOrLink()}>
               {action === "linking" ? "Verifying account and Company…" :
                 "Create / link test account in THIS Company (no invitation email)"}
@@ -442,10 +451,10 @@ function KBDevBindingPage() {
             Auth user is a separate external step and is reported if incomplete.
             Only the original authorized development Owner may bootstrap tenants.
           </p>
+          {!current?.writer_ready && <p>Server admin unavailable. Reload live identity after the owner enables provisioning.</p>}
+          {error && <p role="status" style={{ color: "#b91c1c" }}>{error}</p>}
           <button type="button"
-            disabled={Boolean(action) || !email.trim() ||
-              newCompanyName.trim().length < 3 || !/^[1-9]\d{0,15}$/.test(newTenant) ||
-              newKey.length < 16}
+            disabled={Boolean(action) || phase !== "ready" || !current?.writer_ready || !current.writer_check}
             onClick={() => void bootstrapTenant()}>
             {action === "bootstrapping" ? "Provisioning protected tenant…" :
               "Create independent Company + Admin + Widget + KB binding"}

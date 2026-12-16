@@ -20,6 +20,7 @@ export type KBDevBinding = {
   revision: number;
   has_key: boolean;
   writer_ready: boolean;
+  writer_check?: string;
   binding_write_eligible: boolean;
   writer_status: "ready" | "server_credential_unavailable" | "credential_not_authorized";
   channels_ready: boolean;
@@ -67,32 +68,33 @@ function devAllowed(): boolean {
 async function bindingServerCredential(): Promise<string> {
   if (typeof window !== "undefined") throw new Error("kb_admin_server_only");
   const value = process.env.C3_KB_BINDING_ADMIN_KEY;
-  if (typeof value === "string" && value.length > 16) return value;
-
-  // This runtime-specific dynamic import is intentionally optional: local
-  // Node/Nitro environments do not have cloudflare:workers. In Workers, the
-  // platform-provided env is the canonical source of encrypted bindings.
+  const flag = process.env.C3_KB_BINDING_INVITES_ENABLED;
+  let bindings: Record<string, unknown> | undefined;
   try {
-    // @ts-ignore -- runtime-only built-in module, absent from Node typings
     const workerModuleId: string = "cloudflare:workers";
     const worker = await import(/* @vite-ignore */ workerModuleId);
-    const bindings: Record<string, unknown> = worker.env ?? {};
-    for (const name of [
-      "C3_KB_BINDING_ADMIN_KEY",
-    ]) {
-      const candidate = bindings[name];
-      if (typeof candidate === "string" && candidate.length > 16) {
-        return candidate;
-      }
+    bindings = worker.env ?? {};
+  } catch (error) {
+    // Accept only a missing runtime module on Node. Other failures stay closed.
+    const code = (error as { code?: string } | null)?.code;
+    if (globalThis.navigator?.userAgent === "Cloudflare-Workers" || !process.versions?.node ||
+        (code !== "ERR_UNSUPPORTED_ESM_URL_SCHEME" && code !== "ERR_MODULE_NOT_FOUND")) {
+      throw new Error("kb_admin_config_unavailable");
     }
-  } catch {
-    // Do not reveal any platform exception, secret name availability or value.
   }
+  const name = "C3_KB_BINDING_ADMIN_KEY";
+  const candidate = bindings ? bindings[name] : value;
+  // If Worker bindings exist, deletion there must override stale process.env.
+  if (value !== process.env.C3_KB_BINDING_ADMIN_KEY || flag !== process.env.C3_KB_BINDING_INVITES_ENABLED ||
+      (bindings && (bindings.C3_KB_BINDING_INVITES_ENABLED !== flag ||
+        (value !== undefined && value !== candidate)))) throw new Error("kb_admin_config_changed");
+  if (typeof candidate === "string" && candidate.length > 16) return candidate;
   throw new Error("kb_admin_server_credential_unavailable");
 }
 
-async function kbBindingAdminClient(): Promise<any> {
+async function kbBindingAdminClient() {
   if (typeof window !== "undefined") throw new Error("kb_admin_server_only");
+  const flag = process.env.C3_KB_BINDING_INVITES_ENABLED;
   const secret = await bindingServerCredential();
   const { createClient } = await import("@supabase/supabase-js");
   const { resolveAuthoritativeSupabaseBinding, assertAuthoritativeSupabaseRuntime } =
@@ -101,9 +103,54 @@ async function kbBindingAdminClient(): Promise<any> {
     url: process.env.SUPABASE_URL, projectId: process.env.SUPABASE_PROJECT_ID,
   });
   assertAuthoritativeSupabaseRuntime(authority.url, authority.projectId);
-  return createClient(authority.url, secret, {
+  const admin = createClient(authority.url, secret, {
     auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
   });
+  // Request-local consistency only. This never replaces identity, scope or live probes.
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
+  const request = getRequest();
+  if (!request) throw new Error("kb_admin_request_unavailable");
+  const origin = new URL(request.url).origin;
+  const payload = (actor: string, company: string, issued: string) => encoder.encode(JSON.stringify([
+    "kb-dev-writer-v1", origin, authority.url, authority.projectId, actor, company, flag, issued,
+  ]));
+  const stable = () => flag === process.env.C3_KB_BINDING_INVITES_ENABLED && devAllowed();
+  return {
+    admin, stable,
+    async issue(actor: string, company: string) {
+      const issued = String(Date.now());
+      const bytes = await crypto.subtle.sign("HMAC", key, payload(actor, company, issued));
+      return issued + "." + Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+    },
+    async matches(actor: string, company: string, check?: string) {
+      if (!check || !/^[0-9]{13}\.[a-f0-9]{64}$/.test(check)) return false;
+      const [issued, hex] = check.split(".");
+      const age = Date.now() - Number(issued);
+      if (age < 0 || age > 600_000 || !stable()) return false;
+      const signature = Uint8Array.from(hex.match(/../g)!, pair => parseInt(pair, 16));
+      return crypto.subtle.verify("HMAC", key, signature, payload(actor, company, issued));
+    },
+  };
+}
+
+const configChanged = "Server configuration changed, expired or unavailable. No account changes sent. Reload live identity.";
+
+async function checkedAdmin(actor: string, company: string, check?: string) {
+  if (!check) return null;
+  try {
+    const supabaseAdmin = await kbBindingAdminClient();
+    if (!await supabaseAdmin.matches(actor, company, check)) return null;
+    const { admin } = supabaseAdmin;
+    const owner = await admin.auth.admin.getUserById(actor);
+    if (owner.error || owner.data.user?.id !== actor) return null;
+    const probe = await admin.from("company_kb_tenant_binding")
+      .select("company_id").in("company_id", [company]).limit(1);
+    return !probe.error && supabaseAdmin.stable() ? admin : null;
+  } catch {
+    return null;
+  }
 }
 
 async function ownAdminCompanies(context: { supabase: any; userId: string }): Promise<Result<Array<{ id: string; display_name: string; channels_ready: boolean }>>> {
@@ -150,6 +197,7 @@ export const listKBDevBindingsFn = createServerFn({ method: "GET" })
     if (memberError) return { ok: false, error: "membership_read_failed" };
     const userIds = [...new Set<string>((members ?? []).map((m: any) => String(m.user_id)))].slice(0, 100);
     const emails = new Map<string, string | null>();
+    const checks = new Map<string, string>();
     let writerReady = false;
     let writerStatus: KBDevBinding["writer_status"] = "server_credential_unavailable";
     // An OPTIONAL server-side capability probe. A key is considered usable
@@ -157,7 +205,7 @@ export const listKBDevBindingsFn = createServerFn({ method: "GET" })
     // authenticated actor and the existing binding table can be read.
     // A failed probe must never block legitimate, RLS-scoped metadata reads.
     try {
-      const admin = await kbBindingAdminClient();
+      const { admin, issue, stable } = await kbBindingAdminClient();
       writerStatus = "credential_not_authorized";
       const { data: owner, error: ownerError } =
         await admin.auth.admin.getUserById(String(context.userId));
@@ -165,6 +213,8 @@ export const listKBDevBindingsFn = createServerFn({ method: "GET" })
         const { error: writerError } = await admin.from("company_kb_tenant_binding")
           .select("company_id").in("company_id", ids).limit(1);
         if (!writerError) {
+          for (const id of ids) checks.set(id, await issue(String(context.userId), id));
+          if (!stable()) throw new Error("kb_admin_config_changed");
           writerReady = true;
           writerStatus = "ready";
           await Promise.all(userIds.map(async (id) => {
@@ -204,6 +254,7 @@ export const listKBDevBindingsFn = createServerFn({ method: "GET" })
         // An inactive row might also have one; do NOT claim its key is absent.
         has_key: b?.is_active === true, writer_ready: writerReady,
         writer_status: writerStatus,
+        ...(writerReady ? { writer_check: checks.get(co.id) } : {}),
         binding_write_eligible: selfEligible.has(co.id),
         updated_at: b?.updated_at ?? null,
         channels_ready: co.channels_ready,
@@ -268,7 +319,9 @@ export const saveKBDevBindingFn = createServerFn({ method: "POST" })
     } };
   });
 
-const inviteInput = z.object({ company_id: uuid, email, role: roles }).strict();
+const inviteInput = z.object({
+  writer_check: z.string().max(100).optional(),
+  company_id: uuid, email, role: roles }).strict();
 export const inviteKBDevTesterFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth]).inputValidator(inviteInput)
   .handler(async ({ context, data }): Promise<Result<{ invited: boolean }>> => {
@@ -283,7 +336,8 @@ export const inviteKBDevTesterFn = createServerFn({ method: "POST" })
     // granting the canonical role + active same-Company membership. Only this
     // server-issued Auth UID enters the RPC; clients cannot supply a target UID.
     // An invite alone is never reported as a usable account.
-    const supabaseAdmin = await kbBindingAdminClient();
+    const supabaseAdmin = await checkedAdmin(String(context.userId), data.company_id, data.writer_check);
+    if (!supabaseAdmin) return { ok: false, error: configChanged };
     const { data: invited, error } = await supabaseAdmin.auth.admin.inviteUserByEmail(data.email.trim().toLowerCase());
     if (error || !invited.user?.id ||
         invited.user.email?.toLowerCase() !== data.email.trim().toLowerCase()) {
@@ -371,6 +425,7 @@ async function findExactDevAuth(admin: any, address: string) {
 // The ORIGINAL Frankie Director actor is not added to a second Company, which
 // would otherwise break legacy getCurrentCompanyRoles()'s exactly-one invariant.
 const bootstrapInput = z.object({
+  writer_check: z.string().max(100).optional(),
   email,
   company_name: z.string().trim().min(3).max(80),
   kb_tenant_id: z.string().regex(/^[1-9][0-9]{0,15}$/),
@@ -379,6 +434,29 @@ const bootstrapInput = z.object({
   request_id: uuid,
 }).strict();
 
+// The original server schema stays authoritative. Return only field identifiers,
+// never validation inputs or provider messages (which may include credentials).
+export function bootstrapFieldIssue(input: unknown): string | null {
+  const parsed = bootstrapInput.safeParse(input);
+  if (!parsed.success) {
+    switch (parsed.error.issues[0]?.path[0]) {
+      case "email": return "Section 1: enter a valid email address (maximum 254 characters).";
+      case "password": return "Section 1: use 12–128 characters for a new login password. Leave blank only for existing Auth users.";
+      case "company_name": return "Section 3: use 3–80 characters for the company name.";
+      case "kb_tenant_id": return "Section 3: enter a positive KB ID of up to 16 digits without leading zeros.";
+      case "api_key": return "Section 3: enter a Singapore KB key of 16–4096 characters.";
+      default: return "Invalid setup request. No request sent. Reload the page.";
+    }
+  }
+  const { api_key, company_name } = parsed.data;
+  if (api_key !== api_key.trim() || /[\p{Cc}]/u.test(api_key) ||
+      /^(?:sb_secret_|sb_publishable_)/i.test(api_key)) {
+    return "Section 3: use only the Singapore KB key, without surrounding spaces or control characters. Do not use Supabase keys.";
+  }
+  if (/[\p{Cc}]/u.test(company_name)) return "Section 3: remove control characters from the company name.";
+  return null;
+}
+
 export const bootstrapKBDevCompanyFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth]).inputValidator(bootstrapInput)
   .handler(async ({ context, data }): Promise<Result<{
@@ -386,6 +464,8 @@ export const bootstrapKBDevCompanyFn = createServerFn({ method: "POST" })
     kb_tenant_id: string; has_key: boolean; is_active: boolean;
     revision: number; idempotent_replay: boolean; auth_created: boolean;
   }>> => {
+    const issue = bootstrapFieldIssue(data);
+    if (issue) return { ok: false, error: issue };
     if (!devAllowed()) return { ok: false, error: "development_binding_disabled" };
     // Temporary exact owner identity for original PRIVATE project, not a
     // platform-wide ability granted to any Company's Admin or test email.
@@ -399,7 +479,8 @@ export const bootstrapKBDevCompanyFn = createServerFn({ method: "POST" })
     }
     let authCreated = false;
     try {
-      const supabaseAdmin = await kbBindingAdminClient();
+      const supabaseAdmin = await checkedAdmin(String(context.userId), "3d6e17b5-ec79-4f75-aa7f-eaa824ff8493", data.writer_check);
+      if (!supabaseAdmin) return { ok: false, error: configChanged };
       let account = await findExactDevAuth(supabaseAdmin, data.email);
       if (!account) {
         if (!data.password ||
@@ -459,6 +540,7 @@ export const bootstrapKBDevCompanyFn = createServerFn({ method: "POST" })
 // Additional users in an EXISTING Company share its KB tenant. Use the
 // original atomic same-Company role/membership RPC; no new Company is needed.
 const testAccountInput = z.object({
+  writer_check: z.string().max(100).optional(),
   company_id: uuid, email, role: roles,
   password: z.string().min(12).max(128).optional(),
 }).strict();
@@ -478,7 +560,8 @@ export const createOrLinkKBDevTestAccountFn = createServerFn({ method: "POST" })
     }
     let authCreated = false;
     try {
-      const supabaseAdmin = await kbBindingAdminClient();
+      const supabaseAdmin = await checkedAdmin(String(context.userId), data.company_id, data.writer_check);
+      if (!supabaseAdmin) return { ok: false, error: configChanged };
       let target = await findExactDevAuth(supabaseAdmin, data.email);
       if (!target) {
         if (!data.password) return { ok: false, error: "test_password_required_for_new_auth" };

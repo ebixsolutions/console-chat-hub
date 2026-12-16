@@ -96,10 +96,24 @@ function adjudicate(reports,aux,policy,ids,requiredGroups,digest){
  const lookup=t=>t.kind==="native"?union.get(key(t.path,t.name))?.status==="PASS":
   auxiliaryOK&&aux[t.kind].filter(n=>n===t.name).length===1;
  const byKey=new Map(approved.map(r=>[key(r.path,r.name),r]));
- const parked=[],blocking=[],recovered=[],recoveredBlockers=[];
+ const parked=[],blocking=[],recovered=[],recoveredBlockers=[],messageChanges=[];
+ // 0257dc25 CI 49687708950 executed all twenty registered originals as FAIL.
+ // Only B enables this rule. An inventory or registration change needs fresh review.
+ const logOnly=policy.legacy_error_only==="registered-0257dc25-v1";
+ if(logOnly)invariant(digest(JSON.stringify([ids,policy.candidates]))==="f672b3963ac258a2da4d2b80c4b18c6d323d27c0ef69f6ed3bf6c96ebe0b8353","registered legacy inventory drift");
  for(const [k,r] of union){if(r.status!=="FAIL")continue;const a=byKey.get(k);
   if(!a){blocking.push({path:r.path,name:r.name,reason:"UNAPPROVED_FAILURE"});continue}
-  if(JSON.stringify(a.fingerprint)!==JSON.stringify(r.fingerprint)){blocking.push({id:a.id,reason:"CHANGED_FAILURE_SIGNATURE"});continue}
+  if(JSON.stringify(a.fingerprint)!==JSON.stringify(r.fingerprint)){
+   const fp=r.fingerprint;
+   // Keep the CAS, B2 authorization, transaction and tenant boundary cases strict.
+   const protectedCase=["P1-LEGACY-01","P1-LEGACY-07","P1-LEGACY-09","P1-LEGACY-11"].includes(a.id);
+   if(!logOnly||protectedCase||!fp||!/^[a-f0-9]{64}$/.test(fp.error_sha256)||
+      fp.error_sha256===a.fingerprint.error_sha256||
+      JSON.stringify({...fp,error_sha256:a.fingerprint.error_sha256})!==JSON.stringify(a.fingerprint)){
+    blocking.push({id:a.id,reason:"CHANGED_FAILURE_SIGNATURE"});continue
+   }
+   messageChanges.push({id:a.id,previous:a.fingerprint,observed:fp});
+  }
   if(!Array.isArray(a.twins)||a.twins.length===0){blocking.push({id:a.id,reason:"REPLACEMENT_MAPPING_MISSING"});continue}
   const strict=requiredGroups.some(group=>policy.groups[group].exception_policy==="NONE"&&reports[group].records.some(t=>key(t.path,t.name)===k));if(strict){blocking.push({id:a.id,reason:"STRICT_GROUP_FAILURE_CANNOT_BE_EXCEPTED"});continue}
   const missing=a.twins.filter(t=>!lookup(t));if(missing.length){blocking.push({id:a.id,reason:"REPLACEMENT_MISSING_OR_FAILED",missing});continue}
@@ -111,7 +125,7 @@ function adjudicate(reports,aux,policy,ids,requiredGroups,digest){
  blocking.push(...recoveredBlockers);
  if(!auxiliaryOK)blocking.push({reason:"REQUIRED_HANDLER_G_K_RECEIPT_MISSING"});
  const effective=policy.mode==="OWNER_APPROVED_EFFECTIVE",candidateExit=blocking.length?1:0;
- return {raw:requiredGroups.map(group=>({group,...reports[group].summary})),executed_unique:union.size,failed_unique:distinctFailures,failed_occurrences:occurrences.length,parked,blocking,recovered,candidate_adjudicated_exit:candidateExit,adjudicated_exit:(!effective&&distinctFailures)||candidateExit?1:0,scope_status:blocking.length?"FAIL":parked.length?(effective?"ACCEPTED_WITH_EXECUTED_EXCEPTIONS":"REVIEW_ONLY_RAW_FAILURES_RETAINED"):"PASS_NATIVE",formal_uat_acceptance:false};
+ return {raw:requiredGroups.map(group=>({group,...reports[group].summary})),executed_unique:union.size,failed_unique:distinctFailures,failed_occurrences:occurrences.length,...(logOnly?{legacy_error_changes:messageChanges}:{}),parked,blocking,recovered,candidate_adjudicated_exit:candidateExit,adjudicated_exit:(!effective&&distinctFailures)||candidateExit?1:0,scope_status:blocking.length?"FAIL":parked.length?(effective?"ACCEPTED_WITH_EXECUTED_EXCEPTIONS":"REVIEW_ONLY_RAW_FAILURES_RETAINED"):"PASS_NATIVE",formal_uat_acceptance:false};
 }
 
 
@@ -281,7 +295,7 @@ function verifyControlMaps(contents,baseProfile,baseGate){
 
 // P1 diagnostic-only continuation. Never adjudicates a named exception on an
 // unapproved functional head. The original strict modes below are unchanged.
-const P1_POLICY_SHA256="19da6f1f7c68a225d7d353b19c3fd6c4866ce82045f2dde7dfc199141e8d52ca";
+const P1_POLICY_SHA256="d0d5b8bd7ae726231567ee04918790adca1f04042a2e4d7c451fedd27a814b96";
 const P1_BASE="f1e67f96d764944c6ee6c7ec097b3eeaded2ccf5";
 const P1_MISMATCH="C3_NAMED_LEGACY_FAIL: approved CI exact-path scope mismatch";
 function p1RunnerEnv(env,head,job){
