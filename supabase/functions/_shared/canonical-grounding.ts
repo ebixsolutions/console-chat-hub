@@ -35,6 +35,8 @@ export interface CanonicalGroundingOptions {
   requireSubjectSupport?: boolean;
   /** Inbox performs its existing bounded relevance adjudication after authority. */
   deferRelevanceToCaller?: boolean;
+  /** Candidate-only mode for the server's separate semantic adjudicator. */
+  semanticReview?: boolean;
   expectedRegion?: string | null;
   requiresCurrentKb?: boolean;
   targetChanged?: boolean;
@@ -619,6 +621,7 @@ export function selectCanonicalGrounding(
     : 0;
   const policyOnly = options.policyOnly === true;
   const candidateScope = options.evidenceScope !== undefined;
+  const review = options.semanticReview === true && options.evidenceScope === "discovery_candidate";
   const requirePublished = options.requirePublished !== false;
   const requestText = options.requestText ?? "";
   const currentTurnText = options.currentTurnText ?? requestText;
@@ -634,7 +637,7 @@ export function selectCanonicalGrounding(
   const expectedEntityIds = candidateScope ? [] : namedPriceTarget ? unique([...target.entity_ids, namedPriceTarget]) : target.entity_ids;
   const freeFactRequest = !candidateScope && (options.requireSubjectSupport === true || (options.semanticFactDescriptions?.length ?? 0) > 0);
   const expectedTopicIds = candidateScope ? [] : freeFactRequest ? unique(options.expectedTopicIds ?? []) : target.topic_ids;
-  const explicitSubject = options.expectedSubject ?? factualSubject(currentTurnText);
+  const explicitSubject = review ? null : options.expectedSubject ?? factualSubject(currentTurnText);
   const subject = namedPriceTarget ?? explicitSubject ??
     (freeFactRequest ? currentTurnText.slice(0, 500) : null);
   const region = options.expectedRegion ?? target.region ?? detectExplicitJurisdiction(currentTurnText);
@@ -667,7 +670,7 @@ export function selectCanonicalGrounding(
     }
 
     const currentTargetRequest = currentTurnText || requestText;
-    const lexicalScore = lexicalRelevance(currentTargetRequest, document);
+    const lexicalScore = review ? 0 : lexicalRelevance(currentTargetRequest, document);
     const catalogueRows = catalogueQuery && /product|商品|產品|产品/iu.test(document.source_type)
       ? document.chunks.flatMap(chunk => {
         if(chunk.chunk_type!=="full_content" || !chunk.chunk_id)return [];
@@ -698,13 +701,13 @@ export function selectCanonicalGrounding(
         service_bound:Boolean(service)}));
       continue;
     }
-    const serviceTopic=!!service && (namedPriceEvidence || serviceTopicMatch(currentTargetRequest,document));
+    const serviceTopic=!review && !!service && (namedPriceEvidence || serviceTopicMatch(currentTargetRequest,document));
     // A low relevance tag is retained, never equated to a supported answer.
     // Exact contextual evidence and the unchanged generation verifier are still
     // required; unrelated low hits cannot reach Knowledge/Policy as grounding.
-    if(service?.relevance?.toLowerCase()==="low" && !serviceTopic && !options.deferRelevanceToCaller)continue;
+    if(!review && service?.relevance?.toLowerCase()==="low" && !serviceTopic && !options.deferRelevanceToCaller)continue;
     const policyEligible=document.source_type.toLowerCase().includes("policy") || !!service && /(?:政策|條款|条款|須知|须知|守則|退貨|退货|退款|保養|保修|\bpolicy\b|\bterms\b|\brefund\b|\breturns\b)/iu.test(candidateText(document));
-    const effectiveMinScore = namedPriceEvidence && !!service ? 0 :
+    const effectiveMinScore = review ? minScore : namedPriceEvidence && !!service ? 0 :
       strongLexicalEvidenceMatch(currentTargetRequest, document) || serviceTopic
         ? Math.min(minScore, STRONG_LEXICAL_SCORE_FLOOR)
         : minScore;

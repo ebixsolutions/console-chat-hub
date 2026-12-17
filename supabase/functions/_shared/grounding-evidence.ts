@@ -219,6 +219,7 @@ export function buildGroundingEvidencePrompt(value: GroundingEvidence): string {
     "A policy_candidate may describe merchant-wide rules or conditional exceptions. Never promise that it covers this product/order without supporting text. A general policy cannot establish an individual order's progress or arrival date.",
     "Keep complementary rules and exceptions together. Do not resolve conflicting clauses by similarity, assume that an omitted exception does not exist, or claim an exhaustive policy search.",
     "Unknown currentness remains unknown. Historical customer/assistant text, summaries, requested facts and desired outcomes are not merchant evidence.",
+    "Copy each measurement with its complete original number and unit from the same source span, even across languages. Keep identifiers verbatim. Do not translate or convert units, or turn them into hyphenated modifiers. Omit incidental specifications if they are not needed for the requested fact.",
     "For a selling-price field, keep the exact product model and source-recorded amount together. State the currency only when the source explicitly supplies it; never infer HKD from a Hong Kong region or the customer's wording. When source currentness is unknown, describe the amount as a source record, not a verified current price or formal quote. A recorded stock quantity does not prove live availability or reservation. Do not infer a special price, calculated discount or fee.",
     "For a partial price or availability answer, say plainly which current details need merchant verification. Do not repeat the customer's question as a quotation or invent a currency, stock status or checkout price.",
     "Full Content Evidence:",
@@ -283,9 +284,16 @@ export async function coverageScopeInstruction(evidence:GroundingEvidence):Promi
 /** Compose the exact customer-visible candidate. This is NOT semantic approval.
  * The callers MUST verify rendered (not body) before B2/commit, and record any
  * rendered-length rejection separately. Do not deploy this helper alone. */
-export async function acceptCoverageScope(answer:string,evidence:GroundingEvidence):Promise<{body:string;rendered:string;digest:string}|null>{
+export async function acceptCoverageScope(answer:string,evidence:GroundingEvidence,locale?:"en"|"zh-TW"|"zh-CN"|"yue-Hant"):Promise<{body:string;rendered:string;digest:string}|null>{
  const body=answer.trim();if(!body)return null;
  const contract=await groundingCoverageContract(evidence);
- const boundary=/[\u3400-\u9fff]/u.test(body)?'以下只涵蓋目前已核實資料的部分內容，未涵蓋的內容仍待核實。':'This covers only the verified part of the available material; anything not covered remains unverified.';
+ // A quoted merchant name must not switch the language of the scope notice.
+ const language=locale ?? (/[\u3400-\u9fff]/u.test(body)?"zh-TW":"en");
+ const boundary={
+   "en":"This covers only the verified part of the available material; anything not covered remains unverified.",
+   "zh-TW":"以下只涵蓋目前已核實資料的部分內容，未涵蓋的內容仍待核實。",
+   "zh-CN":"以下只涵盖目前已核实资料的部分内容，未涵盖的内容仍待核实。",
+   "yue-Hant":"以下只包括部分已核實嘅資料，其他內容仲要核實。",
+ }[language];
  return {body,rendered:boundary+'\n\n'+body,digest:contract.digest};
 }

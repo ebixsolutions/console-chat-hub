@@ -596,6 +596,17 @@ function semanticDemandConstraints(input: ResolveCurrentFactualRequestInput,
       delete inherited[key];
     }
   }
+  // For a standalone subjectless policy, do not forward model-supplied
+  // conditions absent from the visitor's literal text. Keep the query itself.
+  if (!optionConstraints && !subjects.length && demand.source_type==="policy" &&
+      input.request_decision?.kind==="merchant_facts" && !input.request_decision.continuation &&
+      clean(input.question)===clean(demand.source_quote) && !demand.subject_refs.length) {
+    const quote=norm(demand.source_quote);
+    const bound=(v:DecisionValue):boolean=>Array.isArray(v)?v.every(bound):
+      v!==null&&typeof v==="object"?Object.values(v).every(bound):
+      v!==null && !!norm(String(v)) && quote.includes(norm(String(v)));
+    return mergeDecisionContext(inherited,Object.fromEntries(Object.entries(demand.constraints).filter(([,v])=>bound(v))));
+  }
   return mergeDecisionContext(inherited, optionConstraints ?? demand.constraints);
 }
 
@@ -1170,7 +1181,21 @@ function independentSourceQuestion(input: ResolveCurrentFactualRequestInput, dem
     policyFacets.length === 1 && policyFacets[0] === "policy" &&
     f.requested_facts.length > 0 && f.requested_facts.every(isExistingPolicyFacet) &&
     demand.requested_facts.length > 0 && demand.requested_facts.every(isExistingPolicyFacet);
-  const nominalOnly = /^[^?？!！。]{2,60}[?？]$/u.test(quote) && !sourceBoundSubjectlessPolicy &&
+  // A complete, independently resolved policy with a literal scope need
+  // not use a particular interrogative or language. The final sourceValue
+  // check below still binds every condition to the current customer text.
+  const scopedPolicy = f.operation==="ASK_FACT" && f.intent==="merchant_fact_query" &&
+    f.confidence>=.72 && demand.source_type==="policy" && f.demands?.length===1 &&
+    quote===full && clean(demand.question)===quote &&
+    input.request_decision?.kind==="merchant_facts" && !input.request_decision.continuation &&
+    !input.request_decision.general_request && clean(input.request_decision.merchant_request)===quote &&
+    !f.explicit_negations.length && !demand.subject_refs.length && !f.entities.length && !f.referents.length &&
+    [f.ambiguity,demand.ambiguity].every(a=>!a.is_ambiguous && !a.reasons.length && !a.clarification_question) &&
+    !exactProductIdentifiers(quote).length && demand.requested_facts.some(x=>!!clean(x)) &&
+    (quotedSemanticTopic || Object.entries(demand.constraints).some(([key,v])=>
+      !["name","model","sku","subject"].includes(key) && typeof v==="string" &&
+      clean(v).length>=2 && norm(v)!==norm(quote) && norm(quote).includes(norm(v))));
+  const nominalOnly = !scopedPolicy && /^[^?？!！。]{2,60}[?？]$/u.test(quote) && !sourceBoundSubjectlessPolicy &&
     !/(?:怎|點|点|邊度|边度|如何|介紹|介绍|解釋|解释|設定|设置|查|睇|看|有冇|有沒有|有没有|收費|收费|多少|幾錢|几钱|怎麼|怎么|是否|能否|可否|\b(?:how|what|when|where|which|can|does|is|are|do|tell|explain|introduce)\b)/iu.test(quote);
   const missingReferent = /^(?:邊個|边个|哪個|哪个|哪種|哪种|which|what)\s*(?:牌子|品牌|brand)/iu.test(quote) &&
     currentTopic.length===0 && !quotedSemanticTopic;

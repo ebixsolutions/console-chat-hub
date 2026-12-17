@@ -85,6 +85,8 @@ export type LlmResult =
 export type ModelPurpose = "evaluation" | "assist" | "generation";
 
 export interface LlmCall {
+  applicabilityContext?: string;
+  replyLanguage?: "en" | "zh-TW" | "zh-CN" | "yue-Hant";
   /** Same server-owned object must be passed through Semantic, Generation, Reviewer and retry. */
   modelTurnBudget?: ModelTurnBudget;
   /** In-process private evidence callback. Never serialized to a provider. */
@@ -432,7 +434,7 @@ interface GroundingVerifierDecision {
 }
 
 const EXACT_FACT_TOKEN_RE =
-  /(?:[$€£¥]|HKD|USD|EUR|GBP|JPY|TWD|NTD|RMB|CNY)?\s*\d+(?:[.,]\d+)?(?:\s*(?:%|percent|days?|hours?|minutes?|years?|months?|kg|g|lb|lbs|mm|cm|m|km|ml|l|公升|毫升|公斤|克|天|日|小時|小时|分鐘|分钟|年|月))?|\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/giu;
+  /(?:[$€£¥]|HKD|USD|EUR|GBP|JPY|TWD|NTD|RMB|CNY)?\s*\d+(?:[.,]\d+)?(?:\s*(?:%|percent|days?|weeks?(?![A-Za-z])|hours?|minutes?|years?|months?|kg|g|lb|lbs|mm|cm|m|km|ml|l|公升|毫升|公斤|克|天|日|星期|週|周|小時|小时|分鐘|分钟|年|月))?|\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/giu;
 
 function canonicalExactToken(value: string): string {
   return value
@@ -445,6 +447,7 @@ function canonicalExactToken(value: string): string {
     .replace(/(?:grams?|克)/g, "g")
     .replace(/(?:hours?|小時|小时)/g, "h")
     .replace(/(?:minutes?|分鐘|分钟)/g, "min")
+    .replace(/^(\d[\d,.]*)\s*(?:weeks?|星期|週|周)$/u, "$1wk")
     .replace(/(?:days?|天|日)/g, "d")
     .replace(/(?:years?|年)/g, "y")
     .replace(/(?:months?|月)/g, "mo")
@@ -461,7 +464,7 @@ const MONEY_NUMBER = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
 const MONEY_RE = new RegExp(
   String.raw`(?<![A-Za-z0-9])(?:(?<marker>${MONEY_MARKER})(?:\s*\((?:NTD|TWD|HKD|USD)\))?\s*)?(?<number>${MONEY_NUMBER})(?![A-Za-z0-9])`, "giu");
 const EXACT_ID_RE = /\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9-]{4,}\b/giu;
-const EXACT_NONMONEY_UNIT_RE = /(?<![A-Za-z0-9])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|percent|days?|hours?|minutes?|years?|months?|kg|g|lb|lbs|mm|cm|km|ml|公升|毫升|公斤|克|天|日|小時|小时|分鐘|分钟|年|月)/giu;
+const EXACT_NONMONEY_UNIT_RE = /(?<![A-Za-z0-9])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|percent|days?|weeks?(?![A-Za-z])|hours?|minutes?|years?|months?|kg|g|lb|lbs|mm|cm|km|ml|公升|毫升|公斤|克|天|日|星期|週|周|小時|小时|分鐘|分钟|年|月)/giu;
 function exactCurrency(raw: string | undefined): string | null {
   if (!raw) return null;
   const m = raw.normalize("NFKC").toUpperCase();
@@ -505,6 +508,14 @@ function monetaryFacts(text: string): ExactMoney[] {
  * A customer's ordinary “what does it cost?” wording is never a private-field
  * label. Only explicit internal-cost fields in the selected evidence qualify. */
 const INTERNAL_COST_LABEL = String.raw`(?:internal[ _-]*(?:cost(?:[ _-]*price)?|price)|cost[ _-]*price|採購成本|采购成本|內部成本(?:價)?|内部成本(?:价)?|成本價|成本价|成本)`;
+// Provider projection only. Keep the original bytes for identity, receipts,
+// private-price checks and independent verification of the proposed answer.
+export function maskPrivateAmounts(text: string): string {
+  const label = String.raw`(?:${INTERNAL_COST_LABEL}|進貨價|进货价|進貨成本|进货成本|入貨價|入货价|來貨價|来货价|採購價|采购价|底價|底价|內部價|内部价|cost)`;
+  const amount = String.raw`(?:(?:${MONEY_MARKER}|[€£¥])\s*)?${MONEY_NUMBER}`;
+  const field = new RegExp(String.raw`(?<![a-z0-9_-])(${label}[ \t*"'\\]*(?:[:：=|]|為|为|是|\bis\b)[ \t*"'\\]*)${amount}(?:[ \t]*[-–—~至][ \t]*${amount})?(?![\d.])`, "giu");
+  return text.replace(field, (_, prefix: string) => prefix + "null");
+}
 const PUBLIC_PRICE_LABEL = String.raw`(?:(?:selling|sales?|retail|list|public|unit)[ _-]*price|price|銷售價|销售价|零售價|零售价|售價|售价|價格|价格|價錢|价钱|單價|单价)`;
 type LabelledMoneyField = ExactMoney & { start: number; end: number };
 function labelledPriceFields(text: string): { internal: ExactMoney[]; public: ExactMoney[] } {
@@ -722,19 +733,56 @@ export function validateExactFactGrounding(
     if (!currencyClaimGrounded(mention,sourceFacts,visitorFacts))
       unsupported.add(`${mention.currency ?? "number"}:${mention.amount}`);
   }
-  // Model/product identifiers are checked separately so their embedded digits
-  // cannot be mistaken for independently evidenced prices.
-  const evidenceIds = new Set([...evidenceText.matchAll(EXACT_ID_RE),...conversationEvidenceText.matchAll(EXACT_ID_RE)]
-    .map(m=>canonicalExactToken(m[0] ?? "")));
-  for (const match of answer.matchAll(EXACT_ID_RE)) {
-    const token = canonicalExactToken(match[0] ?? "");
-    if (token && !evidenceIds.has(token)) unsupported.add(token);
-  }
-  // Preserve non-money quantitative units, using the exact amount and unit.
+  // Resolve a full number + hyphenated word BEFORE the ID scan. Only
+  // the comparison view changes. Never translate or edit customer text.
+  const sources = [evidenceText, conversationEvidenceText].map(s => s.normalize("NFKC"));
   const quantified = (s: string) => [...s.matchAll(EXACT_NONMONEY_UNIT_RE)]
     .map(m=>canonicalExactToken(m[0] ?? ""));
-  const allowedUnits = new Set([...quantified(evidenceText),...quantified(conversationEvidenceText)]);
-  for (const token of quantified(answer)) if (!allowedUnits.has(token)) unsupported.add(token);
+  const sourceUnits = new Set(sources.flatMap(quantified));
+  const fullUnits = new Set<string>();
+  // A known Han unit may run straight into Han prose. Keep Latin
+  // boundaries strict so a unit cannot be a prefix of a longer word.
+  const fullUnitPattern = new RegExp(String.raw`(?<![.+/\p{Pd}])` + EXACT_NONMONEY_UNIT_RE.source +
+    String.raw`(?:(?<=\p{Script=Han})(?=\p{Script=Han})|(?![\p{L}\p{M}\p{N}_/\p{Pd}]))`, "giu");
+  const sourcePairs = new Set<string>();
+  const literalCompounds = new Set<string>();
+  const pair = /(?<![\p{L}\p{M}\p{N}_.+/\p{Pd}])(\d+(?:\.\d+)?)([-‐‑]|[ \t]+)(\p{L}[\p{L}\p{M}]*)(?![\p{L}\p{M}\p{N}_/\p{Pd}]|\.[\p{L}\p{N}])/gu;
+  const wholeUnit = new RegExp("^(?:" + EXACT_NONMONEY_UNIT_RE.source + ")$", "iu");
+  for (const source of sources) {
+    for (const m of source.matchAll(fullUnitPattern)) fullUnits.add(canonicalExactToken(m[0]));
+    for (const [raw, number, join, word] of source.matchAll(pair)) {
+      if (join.trim()) literalCompounds.add(raw);
+      else sourcePairs.add(number + " " + word);
+      const spaced = number + " " + word;
+      if (wholeUnit.test(spaced)) {
+        sourceUnits.add(canonicalExactToken(spaced));
+        fullUnits.add(canonicalExactToken(spaced));
+      }
+    }
+  }
+  const idView = answerNorm.replace(pair, (raw, number:string, join:string, word:string) => {
+    if (!join.trim()) return raw;
+    // Unchanged source IDs are valid. Do not let case folding, singularization,
+    // the last decimal digit or a partial model authorize an unseen compound.
+    if (literalCompounds.has(raw)) return " ";
+    const spaced = number + " " + word;
+    const wordForm = /^[\p{Ll}\p{Lo}][\p{Ll}\p{Lo}\p{M}]+$/u.test(word);
+    const known = wholeUnit.test(spaced) && word === word.toLowerCase();
+    if (!wordForm && !known) {
+      unsupported.add(raw);
+    } else if (!sourcePairs.has(spaced) && !(known && fullUnits.has(canonicalExactToken(spaced)))) {
+      unsupported.add("quantity:" + raw);
+    }
+    return " ";
+  });
+  // Keep model identifiers opaque. Unit aliases do not apply inside IDs.
+  const idKey = (token:string) => token.normalize("NFKC").toLowerCase();
+  const evidenceIds = new Set(sources.flatMap(s => [...s.matchAll(EXACT_ID_RE)].map(m=>idKey(m[0]))));
+  for (const match of idView.matchAll(EXACT_ID_RE)) {
+    const token = idKey(match[0]);
+    if (!evidenceIds.has(token)) unsupported.add(token);
+  }
+  for (const token of quantified(idView)) if (!sourceUnits.has(token)) unsupported.add(token);
   return unsupported.size === 0 ? { ok: true } : {
     ok: false,
     reason: "unsupported_exact_fact",
@@ -783,6 +831,12 @@ export function parseGroundingVerifierDecision(
   };
 }
 
+// Only the existing verifier judges entailment across languages. This
+// additional attestation never replaces grounding, scope or numeric checks.
+export function scopeEntailed(raw:string):boolean {
+  return parseJsonObjectLoose(raw)?.scope_entailed === true;
+}
+
 async function verifyGroundedGeneration(
   call: LlmCall,
   provider: ProviderId,
@@ -812,6 +866,9 @@ async function verifyGroundedGeneration(
       request_id: call.operationId,
       reason: exact.reason,
       unsupported_token_count: exact.unsupported_tokens.length,
+      mismatch_classes:[...new Set(exact.unsupported_tokens.map(t=>
+        /^(HKD|USD|TWD|BARE_DOLLAR):/.test(t)?"currency":t.startsWith("number:")?"number":t.startsWith("quantity:")?"unit":
+        /^\d+(?:d|wk|mo|h|min|y|kg|g|mm|cm|km|ml|%)$/.test(t)?"unit":"id_or_private"))],
     });
     return { ok: false, reason: exact.reason };
   }
@@ -834,6 +891,12 @@ async function verifyGroundedGeneration(
   const coverageContract=grounding.bound_evidence?await groundingCoverageContract(grounding.bound_evidence):null;
   const verifierSystem = [
     "You are a strict factual-grounding verifier.",
+    ...(call.applicabilityContext ? [call.applicabilityContext,
+      "Return scope_entailed=true only if all claims preserve subject, conditions, exceptions, jurisdiction and payment direction. A negative or exclusive conclusion must be stated or necessarily entailed by a binding rule. Consider whether any counterexample remains consistent with the evidence. Silence, prevalence and examples are insufficient. If unsupported set scope_entailed=false and grounded=false and name each unsupported claim."] : []),
+    ...(grounding.bound_evidence && call.replyLanguage ? [
+      "Require the explanation in the visitor's requested language (" + call.replyLanguage + "). Preserve proper names and identifiers. For a wrong-language explanation return grounded=false with unsupported_claims containing reply_language_mismatch. Do not treat quoted names as explanations.",
+      "Check each requested condition against the actual full text across languages. A related feature does not establish the requested feature. Do not transfer terms across markets or use comparison figures as operative prices without explicit applicability.",
+    ] : []),
     scopeRequired ? COVERAGE_SCOPE_REVIEW_INSTRUCTION + " Return body_scope_valid:boolean for the complete proposed answer. Supported with only evidence_budget may be effectively capped after scope/body validation; all other gaps still forbid supported." : "",
     grounding.authority === "PRIOR_GROUNDED_ANSWER"
       ? "The authoritative evidence is a previously verified grounded answer. Judge whether product, company, policy, price, date, duration, eligibility, availability, procedure, jurisdiction, model/specification or other external factual claims remain supported by that evidence."
@@ -877,7 +940,7 @@ async function verifyGroundedGeneration(
     ...(grounding.bound_evidence ? ["Demand coverage to verify (request metadata, not external evidence):",
       JSON.stringify(coverageContract)] : []),
     "Authoritative Evidence:",
-    verifierEvidence.evidence_text,
+    maskPrivateAmounts(verifierEvidence.evidence_text),
     "",
     "Conversation Context [context:C1]:",
     conversationEvidence,
@@ -909,6 +972,7 @@ async function verifyGroundedGeneration(
       {
         type: "OBJECT",
         properties: {
+          ...(call.applicabilityContext?{scope_entailed:{type:"BOOLEAN"}}:{}),
           ...(scopeRequired?{body_scope_valid:{type:"BOOLEAN"}}:{}),
           grounded: { type: "BOOLEAN" },
           unsupported_claims: { type: "ARRAY", items: { type: "STRING" } },
@@ -916,7 +980,7 @@ async function verifyGroundedGeneration(
           ...(call.factualEvidenceAvailable ? {question_resolution:{type:"STRING",enum:["supported","partial","unsupported"]}} : {}),
           ...(grounding.bound_evidence ? {demand_resolutions: groundingDemandResponseSchema(grounding.bound_evidence), question_resolution:{type:"STRING",enum:grounding.bound_evidence.demands.some(d=>d.blocked||d.source_type==="transaction"||d.missing_reasons.length)?["partial","unsupported"]:["supported","partial","unsupported"]}} : {}),
         },
-        required: [...(scopeRequired?["body_scope_valid"]:[]), "grounded", "unsupported_claims", "evidence_chunk_ids", ...(call.factualEvidenceAvailable || grounding.bound_evidence ? ["question_resolution"] : []), ...(grounding.bound_evidence ? ["demand_resolutions"] : [])],
+        required: [...(call.applicabilityContext?["scope_entailed"]:[]), ...(scopeRequired?["body_scope_valid"]:[]), "grounded", "unsupported_claims", "evidence_chunk_ids", ...(call.factualEvidenceAvailable || grounding.bound_evidence ? ["question_resolution"] : []), ...(grounding.bound_evidence ? ["demand_resolutions"] : [])],
       },
       // Preserve the UAT 1024-token admission contract; ordinary production
       // verifier JSON must not consume its 2048-token response budget in
@@ -1132,7 +1196,7 @@ async function verifyGroundedGeneration(
        decision.unsupported_claims.length===0&&decision.evidence_chunk_ids.every(id=>id==="C1");
       const usedEvidenceIds=claimFreeClarification?[]:decision.evidence_chunk_ids.filter(id=>verifierEvidence.allowed_ids.includes(id));
       const bodyScopeVerified=!scopeRequired||parseJsonObjectLoose(parsed.text)?.body_scope_valid===true;
-      if(!bodyScopeVerified){
+      if(!bodyScopeVerified || (call.applicabilityContext && !scopeEntailed(parsed.text))){
         await recordUsage(verifierCall,verifierAdapter.id,verifierAdapter.model,"failed",res.status,verifierUsage,"GROUNDING_BODY_SCOPE_UNVERIFIED");
         await recordReviewerSpecifics(attempt,"answer_body_scope_unverified",parsed.text,true,decision.unsupported_claims);
         return {ok:false,reason:"answer_body_scope_unverified",rejection:{version:"grounding-rejection-1",stage:"semantic_claims",reason:"answer_body_scope_unverified",question_resolution:decision.question_resolution??null,used_evidence_ids:usedEvidenceIds,demand_resolutions:[],unsupported_claim_count:decision.unsupported_claims.length}};
@@ -1274,6 +1338,10 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
     };
   };
 
+  if (call.tag === "kb-evidence-applicability" &&
+      (provider !== "vertex" || !model?.trim().startsWith("gemini-") || call.purpose !== "evaluation")) {
+    return await configMissing("vertex", "gemini");
+  }
   if (provider !== "vertex" && provider !== "anthropic") {
     return await configMissing("unset", model ?? "unset");
   }
@@ -1320,7 +1388,7 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
       projectId!.trim(),
       region!.trim(),
       model!.trim(),
-      redact(call.system),
+      redact(call.purpose === "generation" ? maskPrivateAmounts(call.system) : call.system),
       redact(call.user),
       call.maxTokens,
       call.responseFormat === "json",
@@ -1354,7 +1422,7 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
     adapter = anthropicAdapter(
       key!,
       model!.trim(),
-      redact(call.system),
+      redact(call.purpose === "generation" ? maskPrivateAmounts(call.system) : call.system),
       redact(call.user),
       call.maxTokens,
     );
@@ -1525,7 +1593,7 @@ export async function callModel(call: LlmCall): Promise<LlmResult> {
       usage.token_counts_known={input:typeof counters[0]==="number"&&Number.isFinite(counters[0]),output:typeof counters[1]==="number"&&Number.isFinite(counters[1])};
 
       const scoped=call.groundingEvidence && needsCoverageScope(call.groundingEvidence)
-        ? await acceptCoverageScope(parsed.text,call.groundingEvidence):null;
+        ? await acceptCoverageScope(parsed.text,call.groundingEvidence,call.replyLanguage):null;
       const deliveredAnswer=scoped?.rendered ?? parsed.text;
       const outputReason=!parsed.text.trim()?"empty_output":parsed.finish_reason==="MAX_TOKENS"?"truncated_output":
         call.purpose==="generation"&&call.responseFormat!=="json"&&deliveredAnswer.length>GROUNDING_EVIDENCE_LIMITS.answerCharacters?"answer_rendered_length_exceeded":null;
