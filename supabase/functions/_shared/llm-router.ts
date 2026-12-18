@@ -1,3 +1,4 @@
+import { billingSupported } from "./record-price.ts";
 import { contradictsAvailableFollowupEvidence, type FactualFollowupContext } from "./conversation-semantic-contract.ts";
 import type { ResolvedFactualRequestContext } from "./factual-request-context.ts";
 import {COVERAGE_SCOPE_REVIEW_INSTRUCTION, groundingCoverageContract, needsCoverageScope, coverageScopeInstruction, acceptCoverageScope, GROUNDING_EVIDENCE_LIMITS, groundingEvidenceText, validGroundingEvidence, parseGroundingDemandResolutions,
@@ -86,6 +87,7 @@ export type ModelPurpose = "evaluation" | "assist" | "generation";
 
 export interface LlmCall {
   applicabilityContext?: string;
+  recordPrice?: boolean;
   replyLanguage?: "en" | "zh-TW" | "zh-CN" | "yue-Hant";
   /** Same server-owned object must be passed through Semantic, Generation, Reviewer and retry. */
   modelTurnBudget?: ModelTurnBudget;
@@ -1242,6 +1244,12 @@ async function verifyGroundedGeneration(
         question_resolution:decision.question_resolution??null,used_evidence_ids:usedEvidenceIds,demand_resolutions:resolutions??[],unsupported_claim_count:decision.unsupported_claims.length}};}
       if(claimFreeClarification&&decision.question_resolution!=="unsupported")decision.question_resolution="partial";
       if(demandParse?.ok&&scopeRequired&&decision.question_resolution==="supported"&&demandParse.resolutions.some(d=>d.status==="partial"))decision.question_resolution="partial";
+      if (call.recordPrice && grounding.bound_evidence && usedEvidenceIds.length) {
+        const used = grounding.bound_evidence.items.filter(item => usedEvidenceIds.includes(item.id));
+        if (!billingSupported(answer, used.map(item => item.content))) {
+          return {ok:false, reason:"unsupported_billing_period"};
+        }
+      }
       return {ok:true,...(grounding.bound_evidence&&resolutions?{receipt:{...(coverageContract?{coverage_scope:{digest:coverageContract.digest,raw_verdict:{question_resolution:rawQuestionResolution,demand_resolutions:rawResolutions},cap_reason:resolutions.some(effective=>rawResolutions.some((raw:any)=>raw.demand_id===effective.demand_id&&raw.status==="supported"&&effective.status==="partial"))?"status_capped_by_server":null}}:{}),used_evidence_ids:usedEvidenceIds,question_resolution:decision.question_resolution as "supported"|"partial",demand_resolutions:resolutions}}:{})};
     } catch (error) {
       if (error instanceof ModelAccountingError || error instanceof UatDenied) return { ok: false, reason: "model_accounting_denied",failure:executionFailure(error.code,{request_id:call.operationId}) };

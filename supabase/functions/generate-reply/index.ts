@@ -202,6 +202,7 @@ import {
 import { isEvidenceOnlyCustomerFactUpdate } from "../_shared/commerce-fact-evidence.ts";
 import { isF4AddBackgroundFrame, isCurrentRequirementsRecap } from "../_shared/commerce-state-authority.ts";
 import { prepareSemanticRequest, type PreparedSemanticRequest } from "../_shared/prepare-semantic-request.ts";
+import { priceNotice, rateContext, recordPriceInstruction } from "../_shared/record-price.ts";
 import { isVerifiedCustomerContext, priceScopeForResponse, hasEmptyNonBusinessReadingShape, isSourceBoundSocialAcknowledgement, type CommerceSemanticFrame } from "../_shared/commerce-semantic-frame.ts";
 import {
   buildBoundedConversationContext,
@@ -8454,7 +8455,11 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
     latestHandoffReason,
     conversation.assigned_agent_id ?? null,
   );
-  const priceScopeInstruction = priceScopeForResponse(
+  const recordPrice = Boolean(_semanticAdoption && !_priorGroundedTransform && _factualEvidenceBundle &&
+    _currentFactualRequest && (_currentFactualRequest.requested_facts.includes("price") ||
+      (!_currentFactualRequest.requested_facts.length &&
+        rateContext(_currentFactualRequest.original_question, _factualEvidenceBundle.grounding.items))));
+  const priceScopeInstruction = recordPrice ? recordPriceInstruction : priceScopeForResponse(
     _currentFactualRequest?.requested_facts, Boolean(_factualEvidenceBundle));
   // Use the authenticated visitor preference in both envelopes. KB language
   // and assistant history are never instructions. Transforms own their target.
@@ -8558,11 +8563,13 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
   }
 
   if (_semanticAdoption) finalSystemPrompt+="\n"+_reviewScope+
-    " Preserve exact identifiers and units. For monetary facts use a currency marker only when the selected passage explicitly contains it. Never infer currency from locale. Keep bare amounts unqualified and state when currency/currentness is unconfirmed.";
+    " Preserve exact identifiers and units. For monetary facts use a currency marker only when the selected passage explicitly contains it. Never infer currency from locale. Keep bare amounts unqualified." +
+    (recordPrice ? "" : " State when currency/currentness is unconfirmed.");
   let llm = await callModel({
     ...(_semanticAdoption?{applicabilityContext:_reviewScope}:{}),
     modelTurnBudget,
     purpose: "generation",
+    recordPrice,
     replyLanguage, system: finalSystemPrompt,
     user: _generationUserInput,
     generalDecisionSupport:_mixedRequest,
@@ -8630,7 +8637,8 @@ request_dispatch_state:actual?"HTTP_RECEIVED":
     llm = await callModel({
       modelTurnBudget,
       purpose: "generation",
-      replyLanguage, system: `${finalSystemPrompt}\n\n[FACTUAL_RETRY] The preceding draft was rejected and never delivered. Write a fresh, short answer using only the same bound E* evidence. Give the source-recorded amount with its model, explicitly say when the currency and current price are unverified, and leave live availability pending without inferring stock from a record. Do not add unsupported numbers, currencies or claims, and do not echo the visitor's question. [/FACTUAL_RETRY]`,
+      recordPrice,
+      replyLanguage, system: `${finalSystemPrompt}\n\n[FACTUAL_RETRY] The preceding draft was rejected and never delivered. Write a fresh, short answer using only the same bound E* evidence. Give the source-recorded amount with its model, ${recordPrice ? "keep the same record-only format and leave validity notices to the server," : "explicitly say when the currency and current price are unverified,"} and leave live availability pending without inferring stock from a record. Do not add unsupported numbers, currencies or claims, and do not echo the visitor's question. [/FACTUAL_RETRY]`,
       user: _generationUserInput,
       factualFollowup: _factualFollowup ?? undefined,
       protectedEvidence: async evidence => { if (_generationCompanyId && source_message_id)
@@ -8889,6 +8897,12 @@ source_error_code:llm.code,
       conversation.company_id && source_message_id && _canonicalKbTenantId
     ? buildFactualKbPriceClaims(_factualEvidenceBundle,_currentFactualRequest,llm.grounding_verification,
         conversation.company_id,source_message_id,_canonicalKbTenantId) : null;
+  if (recordPrice && citationMetaBase && _factualEvidenceBundle && llm.grounding_verification && /\p{N}/u.test(llm.text)) {
+    const used = llm.grounding_verification.used_evidence_ids;
+    const notice = priceNotice(_factualEvidenceBundle.grounding.items.filter(item => used.includes(item.id)),
+      replyLanguage ?? _visitorLang);
+    if (notice) aiReplyContent += "\n\n" + notice;
+  }
   let committed = await commitAiReplyWithControlGate(
     supabaseAdmin,conversation_id,source_message_id,aiReplyContent,finalReplyMetadata,
     null,null,null,null,null,null,null,trustedPriceClaims,
