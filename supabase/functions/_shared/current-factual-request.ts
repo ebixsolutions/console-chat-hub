@@ -1602,6 +1602,77 @@ export function serializeCurrentFactualQuery(
   return assertFactualQueryBudget(query);
 }
 
+/**
+ * Singapore KB currently embeds the query as a string, rather than decoding
+ * the typed request contract. Project only the same already-authorized KB
+ * demands at the transport boundary; the canonical answer contract and source
+ * utterance remain unchanged for evidence, price verification and audit.
+ */
+export function projectSemanticKbTransportQuery(request: CurrentFactualRequest): string {
+  if (!request.applicable || request.interpretation_source !== "semantic_demands" || !request.query) {
+    return request.query ?? "";
+  }
+  const demands = request.demands.filter(demand => isKbDemand(demand) && !demand.ambiguity.is_ambiguous &&
+    !request.missing_evidence.some(missing => missing.demand_id === demand.id && missing.reason === "source_quote_unbound"));
+  if (!demands.length) return "";
+  // Retain the original bounded decision values, including keys, units and
+  // polarity. No model-generated facts, prior merchant answers or new scope.
+  const describe = (value: DecisionValue): string => {
+    if (Array.isArray(value)) return value.map(describe).join("; ");
+    if (value !== null && typeof value === "object") {
+      return Object.entries(value).map(([key, item]) => key.replace(/_/gu, " ") + ": " + describe(item)).join("; ");
+    }
+    return String(value);
+  };
+  const parts = demands.map(demand => [
+    demand.question,
+    ...(demand.question !== demand.source_quote ? [demand.source_quote] : []),
+    ...demand.subjects,
+    ...demand.requested_facts.map(fact => fact.replace(/_/gu, " ")),
+    ...(demand.source_type === "policy" ? ["merchant policy and subject exceptions"] : []),
+    ...(Object.keys(demand.constraints).length ? [describe(demand.constraints)] : []),
+    ...demand.explicit_negations,
+  ].filter(Boolean).join(". "));
+  let projected = parts.join("\n");
+  // Use the accepted, source-bound *intent* and typed constraints, not a
+  // whitelist of words in the customer's query. Monetary fact/constraint
+  // labels are interpreted as semantic fields; payment METHOD or timing alone
+  // does not imply a price amount. Existing source-price recognition remains
+  // a conservative veto if interpretation misses an explicit price ask.
+  const monetaryField = (name: string): boolean => {
+    const label = name.normalize("NFKC").replace(/([a-z])([A-Z])/gu, "$1 $2").replace(/[_-]/gu, " ");
+    return currentFacets(label).includes("price") ||
+      /(?:^|[^\p{L}\p{N}])(?:price|pricing|cost|fee|fees|fare|charge|charges|budget|discount|amount|currency|quote|payable|monetary|subtotal|total|rate)(?:$|[^\p{L}\p{N}])|(?:金額|金额|費用|费用|收費|收费|預算|预算|折扣|幣種|币种)/iu.test(label);
+  };
+  const explicitCurrency = (value: string): boolean =>
+    /\p{Sc}|(?:\b(?:USD|HKD|NTD|TWD|RMB|EUR|GBP|CAD|SGD|JPY|CNY|AUD)\b|港幣|港币|台幣|台币|人民幣|人民币)\s*\d|\d\s*(?:元|港幣|港币|台幣|台币|人民幣|人民币|(?:USD|HKD|NTD|TWD|RMB|EUR|GBP|CAD|SGD|JPY|CNY|AUD)\b)/iu.test(value);
+  const monetaryConstraint = (value: DecisionValue): boolean => {
+    if (Array.isArray(value)) return value.some(monetaryConstraint);
+    if (value !== null && typeof value === "object") {
+      return Object.entries(value).some(([key, item]) => monetaryField(key) || monetaryConstraint(item));
+    }
+    return typeof value === "string" && explicitCurrency(value);
+  };
+  const hasMonetaryDemand = (demand: CurrentFactualDemand): boolean =>
+    demand.requested_facts.some(monetaryField) || monetaryConstraint(demand.constraints) ||
+    [demand.question, demand.source_quote].some(value => currentFacets(value).includes("price") || explicitCurrency(value));
+  // Preserve every digit and relation. The existing KB parser does not treat
+  // a nonbreaking hyphen as an ASCII number-range price delimiter. Do not
+  // alter product/unknown/mixed monetary queries or expand numeric comparison
+  // syntax without separate evidence. Actual semantic embedding impact needs
+  // a fresh, authorized retrieval measurement.
+  if (demands.every(demand => demand.source_type === "policy" && !hasMonetaryDemand(demand))) {
+    projected = projected.replace(/(?<=\p{Nd})([ \t]*[-–—][ \t]*)(?=\p{Nd})/gu,
+      separator => separator.replace(/[-–—]/u, "\u2011"));
+  }
+  // A longer projection must not introduce a new budget failure; fall back
+  // to the previously admitted canonical retrieval string without truncation.
+  if (projected.length > 1000 || new TextEncoder().encode(projected).length > 2048) {
+    return assertFactualQueryBudget(request.query);
+  }
+  return assertFactualQueryBudget(projected);
+}
+
 /** Matches the existing adapter/admission budgets before any paid dispatch. */
 export function assertFactualQueryBudget(query: string): string {
   if (query.length > 1000 || new TextEncoder().encode(query).length > 2048) throw new DecisionContextLimitError();

@@ -91,7 +91,7 @@ import {
   requiresCurrentMerchantEvidence,
 } from "../_shared/natural-customer-response.ts";
 import { productKbSemanticContract } from "../_shared/product-kb-semantic-contract.ts";
-import { hasCurrentFactualReadHint, isSourceBoundOperationFailureRequest, renderR2PolicyEvidenceClarification, resolveCurrentFactualRequest, type CurrentFactualRequest } from "../_shared/current-factual-request.ts";
+import { hasCurrentFactualReadHint, isSourceBoundOperationFailureRequest, renderR2PolicyEvidenceClarification, projectSemanticKbTransportQuery, resolveCurrentFactualRequest, type CurrentFactualRequest } from "../_shared/current-factual-request.ts";
 import { buildCurrentFactualRequestPrompt, currentFactualFollowupContext, currentFactualRequestContext, currentFactualRequestReceipt, renderUnverifiedFactualNextStep } from "../_shared/factual-request-context.ts";
 import { VERTEX_FLASH_LITE_MODEL } from "../_shared/vertex-generation-config.ts";
 import {selectWithGemini, applicabilitySystem, applicabilitySchema, selectFactualEvidence, buildFactualCitationMetadata, canUseSingleDemandDirectAnswer, resolveSourceRecordedPartialRecovery, type PriorDiagnostic, type FactualEvidenceBundle} from "../_shared/factual-evidence-selection.ts";
@@ -7379,7 +7379,7 @@ ${_c3UnverifiedDimensionContextAnswerOnly ? "The proposed dimension update was n
       _h1LastMsg,
     );
     const userQuery = (_currentFactualRequest?.applicable
-      ? _currentFactualRequest.query
+      ? projectSemanticKbTransportQuery(_currentFactualRequest)
       : _catalogueFollowup?.request || _c3ServicePlan.kb_query || _productKbContract?.query || _semanticRetrieval.query) ?? "";
     const _kbRequestContract = userQuery
       ? await currentFactualRequestReceipt(_currentFactualRequest, userQuery, source_message_id)

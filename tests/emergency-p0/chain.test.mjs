@@ -2123,8 +2123,11 @@ test('V2 partial recovery: constrained price retains the original unresolved cla
  const reply=f.commits[0];assert.equal(reply.metadata.response_route,'grounding_recovery_clarification');
  assert(!reply.metadata.recorded_kb_facts);assert(!/1,290|9,999,999/.test(reply.content));
  assert.deepEqual(reply.metadata.unresolved_fact_fields,['demand-1','demand-2']);
- const query=JSON.parse(f.requests.find(item=>item.url.includes('context-search')).body.query);
- assert.equal(query.questions[0].constraints.quantity,2,'recovery stripped the requested quantity');
+ const query=f.requests.find(item=>item.url.includes('context-search')).body.query;
+ const lines=query.split('\n');assert.equal(lines.length,2);
+ assert(lines[0].includes('AX-QZ81')&&lines[0].includes(price.normalize('NFKC')));
+ assert.match(lines[0],/(?:^|[.;] )quantity: 2(?:$|[.;])/,'recovery stripped the requested quantity');
+ assert(lines[1].includes('AX-QZ81')&&lines[1].includes(stock.normalize('NFKC'))&&lines[1].includes('availability'));
  assert.equal(f.requests.filter(item=>item.url.endsWith(':generateContent')).length,2);
 });
 test('V2 partial recovery: foreign-tenant evidence cannot become a recovered price',async()=>{
@@ -2177,9 +2180,10 @@ function task3TopicSwitchFixture({source,question='How much?',referent='AX-QZ81'
 function task3TopicSwitchQuery(f,subject,excluded){
  const calls=f.requests.filter(request=>request.url.includes('context-search'));
  assert.equal(calls.length,1,'the factual follow-up must make one fresh subject-bound query');
- const query=JSON.parse(calls[0].body.query);
- assert.equal(query.questions.length,1);assert.deepEqual(query.questions[0].subjects,[subject]);
- assert.deepEqual(query.questions[0].requested_facts,['price']);
+ const query=calls[0].body.query;
+ assert.equal(query.split('\n').length,1,'only the current subject may reach KB');
+ assert(query.endsWith('. '+subject+'. price'),'the bound subject and exact price facet must remain: '+query);
+ assert.equal(f.commits[0].metadata.kb_request_contract.subject_count,1);
  assert(!calls[0].body.query.includes(excluded),'superseded conversational subject reached retrieval');
  return calls[0];
 }
@@ -2352,7 +2356,8 @@ for(const [question,id] of [['邊個牌子出嘅？',7101],['它是甚麼品牌�
   originalRagResponse:task1cRagDocuments(task1cModelDocument({id:'v4-brand-document'}))});
  const result=await f.run();const {reply,memory}=task1SemanticContextCommitted(f,result,answer,'v4-brand-document');
  const rag=f.requests.filter(request=>request.url.includes('context-search'));assert.equal(rag.length,1);
- const query=JSON.parse(rag[0].body.query);assert.equal(query.questions.length,1);assert.deepEqual(query.questions[0].subjects,[model]);assert.deepEqual(query.questions[0].requested_facts,['brand']);
+ const query=rag[0].body.query;
+ assert.equal(query, [`${model} ${question}`.normalize('NFKC'),question.normalize('NFKC'),model,'brand'].join('. '));
  const generated=task1SemanticContextPrompt(f);assert.equal(generated.request.original_question,question);assert.equal(generated.request.subject,model);
  assert.equal(generated.request.subject_source_message_ids.length,1);assert.deepEqual(generated.request.demands[0].requested_facts,['brand']);
  // The real LLM privacy boundary redacts UUIDs. Exact source ownership remains
@@ -2377,7 +2382,8 @@ test('Task1 semantic context: v4 mixed personal order and product question prese
  const result=await f.run();const {reply,memory}=task1SemanticContextCommitted(f,result,answer,'v4-mixed-features-document');
  const rag=f.requests.filter(request=>request.url.includes('context-search'));assert.equal(rag.length,1,'whole-turn order routing bypassed the product lookup');
  assert(!rag[0].body.query.includes('12354'));assert(!rag[0].body.query.includes('order_status'));
- const query=JSON.parse(rag[0].body.query);assert.equal(query.questions.length,1);assert.deepEqual(query.questions[0].subjects,[model]);assert.deepEqual(query.questions[0].requested_facts,['features']);
+ const query=rag[0].body.query;
+ assert.equal(query,[productQuote.normalize('NFKC'),model,'features'].join('. '),'only the non-transaction demand may be sent');
  const generated=task1SemanticContextPrompt(f);assert.equal(generated.request.original_question,question);assert.equal(generated.request.demands.length,2);
  assert.deepEqual(generated.request.demands.map(demand=>demand.source_type),['transaction','product']);
  assert.equal(generated.request.transaction_required,true);assert(generated.request.missing_evidence.some(item=>item.reason==='live_transaction_unavailable'));
@@ -2404,7 +2410,12 @@ test('Task1 semantic context: v4 membership preserves policy demand and reaches 
  const result=await f.run();assert.equal(result.status,200,JSON.stringify(result));assert.equal(f.commits.length,1);
  const reply=f.commits[0],memory=f.tables.conversation_memory_state[0]?.memory;assert(memory);
  const rag=f.requests.filter(request=>request.url.includes('context-search'));assert.equal(rag.length,1,'short membership wording took the former fixed no-information exit');
- assert.deepEqual(JSON.parse(rag[0].body.query),{questions:[{question:'會員有哪些等級，各級有甚麼分別？'.normalize('NFKC'),customer_text:question.normalize('NFKC'),subjects:[],requested_facts:['membership_tiers'],source_type:'policy',scope:'merchant_rules_and_subject_exceptions'}]});
+ assert.equal(rag[0].body.query,['會員有哪些等級，各級有甚麼分別？'.normalize('NFKC'),question.normalize('NFKC'),'membership tiers','merchant policy and subject exceptions'].join('. '));
+ const membershipRequest=task1SemanticContextPrompt(f).request;
+ assert.equal(membershipRequest.demands.length,1);
+ assert.deepEqual(membershipRequest.demands[0].subjects,[]);
+ assert.deepEqual(membershipRequest.demands[0].requested_facts,['membership_tiers']);
+ assert.equal(membershipRequest.demands[0].source_type,'policy');
  assert.equal(reply.content,answer);assert.equal(reply.metadata.citation_lineage.selected_document_id,document.document_id);
  assert.deepEqual(reply.metadata.grounding_verification.demand_resolutions,[{demand_id:'demand-1',status:'supported',evidence_ids:['E1']}]);
  assert.equal(reply.metadata.kb_request_contract.demand_count,1);assert.equal(reply.metadata.kb_request_contract.source_message_id,source);
@@ -2431,7 +2442,8 @@ test('Task1 semantic context: v4 restores the first customer original after 130 
  const semanticText=semantic.body.contents.flatMap(content=>content.parts).map(part=>part.text??'').join('\n');
  assert(semanticText.includes(old.content));assert(semanticText.includes('Recovered earlier original customer messages'));
  assert(f.tables.messages.findIndex(row=>row.id===oldSource)>100);
- const rag=f.requests.filter(request=>request.url.includes('context-search'));assert.equal(rag.length,1);assert.deepEqual(JSON.parse(rag[0].body.query).questions[0].subjects,[model]);
+ const rag=f.requests.filter(request=>request.url.includes('context-search'));assert.equal(rag.length,1);
+ assert.equal(rag[0].body.query,[`${model} 的品牌是甚麼？`.normalize('NFKC'),question.normalize('NFKC'),model,'brand'].join('. '));
  const generated=task1SemanticContextPrompt(f);assert.equal(generated.request.subject,model);assert.equal(generated.request.subject_source_message_ids.length,1);
  assert.equal(reply.metadata.kb_request_contract.subject_source_message_id,oldSource);
  assert(memory.factual_read_anchors.some(anchor=>anchor.source_message_id===source&&anchor.subject_source_message_ids.includes(oldSource)));
@@ -2613,11 +2625,17 @@ test('P0-1 original useful partial answer survives negative-knowledge B2 classif
  const result=await f.run();
  const kb=f.requests.filter(r=>r.url.includes('context-search'));assert.equal(kb.length,1);
  assert.match(kb[0].body.query,/features/);assert.match(kb[0].body.query,/suitability/);
- const projected=JSON.parse(kb[0].body.query).questions;
- assert.deepEqual(projected.map(q=>q.subjects),[['CW-SUL70BA'],['CW-SUL70BA']]);
- assert.deepEqual(projected.map(q=>q.requested_facts),[['features'],['suitability']]);
- assert.deepEqual(projected[1].constraints.room_size,{value:80});
- assert.equal(projected[1].constraints.sunlight,'西斜');
+ const projected=kb[0].body.query.split('\n');
+ assert.equal(projected.length,2);
+ assert(projected[0].includes(first.normalize('NFKC'))&&projected[0].includes('CW-SUL70BA')&&projected[0].includes('. features'));
+ assert(projected[1].includes(second.normalize('NFKC'))&&projected[1].includes('CW-SUL70BA')&&projected[1].includes('. suitability'));
+ assert.match(projected[1],/(?:^|[.;] )room size: value: 80(?:$|[.;])/);
+ assert.match(projected[1],/(?:^|[.;] )sunlight: 西斜(?:$|[.;])/);
+ const originalDemand=task1SemanticContextPrompt(f).request.demands;
+ assert.deepEqual(originalDemand.map(q=>q.subjects),[['CW-SUL70BA'],['CW-SUL70BA']]);
+ assert.deepEqual(originalDemand.map(q=>q.requested_facts),[['features'],['suitability']]);
+ assert.deepEqual(originalDemand[1].constraints.room_size,{value:80});
+ assert.equal(originalDemand[1].constraints.sunlight,'西斜');
  assert.equal(f.commits.length,1);assert.equal(f.commits[0].content,answer,JSON.stringify({reply:f.commits[0],events:f.events.slice(-8)}));
  assert.equal(f.commits[0].metadata.b2_commit_source,'commit_ai_reply_tx');
  assert.deepEqual(catalogueGateEvents(f).map(x=>[x.gate_decision,x.gate_code,x.commit_attempted]),[['allow','B2_ALLOW',true]]);

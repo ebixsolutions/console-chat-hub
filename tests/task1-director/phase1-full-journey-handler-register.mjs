@@ -708,10 +708,10 @@ export function registerFullJourneyHandlerTests({ test, assert, fixture, uuid, r
       assert.equal(item(entry.f,secondary.subject).status,'deferred');
       const calls=entry.f.requests.filter(row=>row.url.includes('context-search'));
       for(const call of calls){
-        const request=JSON.parse(call.body.query);
-        assert(request.questions?.length===1 && request.questions[0].subjects?.length===1 &&
-          request.questions[0].subjects[0]===oldModel,
-          'Earlier-model source selected a wrong or unscoped merchant target: '+JSON.stringify(request));
+        const query=call.body.query;
+        assert.equal(query.split('\n').length,1,'Earlier-model query must retain one demand');
+        assert.equal(query,[oldModel+' '+text.normalize('NFKC'),text.normalize('NFKC'),oldModel,'price','model info'].join('. '),
+          'Earlier-model source selected a wrong or unscoped merchant target: '+query);
         assert(!call.body.query.includes(competingModel),'Competing model contaminated current retrieval');
       }
       assert(!entry.f.commits.some(reply=>reply.content.includes(competingModel)||reply.content.includes('9,990')),
