@@ -104,8 +104,11 @@ export function priceNotice(items: readonly GroundingEvidenceItem[], language: s
     ? "These are recorded amounts only. Please confirm the payable amount with the merchant."
     : "The validity of this record is unconfirmed. Please confirm the payable amount with the merchant.";
   if (language === "zh-CN") return current
-    ? "以上仅为资料记录，实际应付金额请向商家确认。"
-    : "资料有效性尚未核实，实际应付金额请向商家确认。";
-  return current ? "以上僅為資料記錄，實際應付金額請向商戶確認。"
-    : "資料有效性尚未核實，實際應付金額請向商戶確認。";
+    ? "以上仅为资料记录，实际应付金额由商家核实。"
+    : "资料有效性尚未核实，实际应付金额由商家核实。";
+  if (language === "yue-Hant") return current
+    ? "以上只係資料記錄，實際要付嘅金額由商戶核實。"
+    : "資料嘅有效性仲未核實，實際要付嘅金額由商戶核實。";
+  return current ? "以上僅為資料記錄，實際應付金額由商戶核實。"
+    : "資料有效性尚未核實，實際應付金額由商戶核實。";
 }
