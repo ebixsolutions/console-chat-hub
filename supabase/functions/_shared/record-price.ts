@@ -1,7 +1,7 @@
-import type {GroundingEvidenceItem} from "./grounding-evidence.ts";
+import type {GroundingDemand, GroundingDemandResolution, GroundingEvidenceItem} from "./grounding-evidence.ts";
 
 export const recordPriceInstruction =
-  "For one-off listings, attribute each amount to its source field. Use the customer's language and the structure 'The record for <subject> lists <amount> (<field role>)'. Put the amount before its role. A record describes what was listed, never what the customer will pay. Preserve the distinct role of every amount. Do not claim a live quote or write any validity disclaimer. The server handles validity separately. Distinguish selling, reference and separate service amounts. Mention inclusions or exclusions only if explicit. Never infer currency, calculate rates or substitute an annual plan's monthly equivalent for monthly billing. For recurring prices quote only the applicable sentence or rate row, one per line. Copy the plan name, active period label, currency, amount and per-period unit exactly. Omit alternative column headings, never payment conditions. Keep annual billing and monthly-equivalent qualifications together. If a period is unclear, omit that amount.";
+  "For one-off listings, attribute each amount to its source field and exact owner record. A catalogue card price belongs only to the named item within that card; a leading orphan price or a neighbouring item price does not establish the requested item price. Never aggregate prices from separate records under one item. If an amount lacks a clear owner, omit it and answer other supported facets. Use the customer's language and the structure 'The record for <subject> lists <amount> (<field role>)'. Put the amount before its role. A record describes what was listed, never what the customer will pay. Preserve the distinct role of every amount. Do not claim a live quote or write any validity disclaimer. The server handles validity separately. Distinguish selling, reference and separate service amounts. Mention inclusions or exclusions only if explicit. Never infer currency, calculate rates or substitute an annual plan's monthly equivalent for monthly billing. For recurring prices quote only the applicable sentence or rate row, one per line. Copy the plan name, active period label, currency, amount and per-period unit exactly. Omit alternative column headings, never payment conditions. Keep annual billing and monthly-equivalent qualifications together. If a period is unclear, omit that amount.";
 
 type Period = "monthly" | "annual" | "annual_equivalent" | "ambiguous" | "none";
 // Billing syntax only. Never classify or remove a model-written caveat.
@@ -114,4 +114,118 @@ export function priceNotice(items: readonly GroundingEvidenceItem[], language: s
     : "資料嘅有效性仲未核實，實際要付嘅金額由商戶核實。";
   return current ? "以上僅為資料記錄，實際應付金額由商戶核實。"
     : "資料有效性尚未核實，實際應付金額由商戶核實。";
+}
+
+// Public record ownership is a narrower restriction than numeric grounding.
+// Never mutate the selected evidence or infer an amount from a URL/adjacent
+// item. The existing semantic and exact guards still apply to every answer.
+type OwnedPriceRecord = {label:string; amounts:Set<string>};
+const RX_AMOUNT = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`;
+const RX_MARKER = String.raw`(?:[A-Z]{0,3}\p{Sc}|NTD|TWD|HKD|USD|EUR|GBP|JPY|KRW|CAD|AUD|CNY|RMB|CHF|SGD|新台幣|台幣|港幣|港元|美元|美金)`;
+const normalizeRecordText=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu,"");
+function recordAmounts(s:string): Set<string> {
+  const out=new Set<string>();
+  // Preserve the explicit currency marker or literal suffix, do not infer it.
+  const text=s.normalize("NFKC").replace(/https?:\/\/[^\s)\]>]+/gu,"");
+  for(const m of text.matchAll(new RegExp(String.raw`(?<![A-Za-z0-9])(?<currency>${RX_MARKER})\s*(?<amount>${RX_AMOUNT})(?![A-Za-z0-9]|[.,]\d)|(?<![A-Za-z0-9.,])(?<suffixAmount>${RX_AMOUNT})\s*(?<suffix>元|円|圓|圆|美元|港元|台幣|NTD|TWD|HKD|USD|EUR|GBP|JPY|KRW|CAD|AUD|CNY|RMB|CHF|SGD)(?![A-Za-z0-9])`,"giu"))){
+    const value=(m.groups?.amount??m.groups?.suffixAmount??"").replace(/,/g,"");
+    const amount=value.replace(/^0+(?=\d)/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
+    const currency=(m.groups?.currency??m.groups?.suffix??"").toUpperCase();
+    const aliases:Record<string,string>={"NT$":"TWD","NTD":"TWD","新台幣":"TWD","台幣":"TWD","HK$":"HKD","港幣":"HKD","港元":"HKD","US$":"USD","美元":"USD","美金":"USD"};
+    if(amount)out.add((aliases[currency]??currency)+":"+amount);
+  }
+  // Also catch explicitly labelled unqualified prices, not arbitrary numbers.
+  for(const m of text.matchAll(new RegExp(String.raw`(?:售[價价]|[價格价格]{2}|selling price|list price|price)\s*[:：=]\s*(?<amount>${RX_AMOUNT})(?![A-Za-z0-9]|[.,]\d)`,"giu"))){
+    const amount=(m.groups?.amount??"").replace(/,/g,"").replace(/^0+(?=\d)/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
+    if(amount)out.add(":"+amount);
+  }
+  for(const m of text.matchAll(new RegExp(String.raw`(?<![\p{L}\p{N}.,])(?<amount>${RX_AMOUNT})\s*\((?:selling price|list price|reference price|price|售[價价]|[價格价格]{2})\)`,"giu"))){
+    const amount=(m.groups?.amount??"").replace(/,/g,"").replace(/^0+(?=\d)/,"").replace(/(\.\d*?)0+$/,"$1").replace(/\.$/,"");
+    if(amount&&!new RegExp(String.raw`${RX_MARKER}\s*$`,"iu").test(text.slice(Math.max(0,m.index!-12),m.index)))out.add(":"+amount);
+  }
+  return out;
+}
+function explicitRecordRows(content:string):{catalogue:boolean;rows:OwnedPriceRecord[]} {
+  const rows:OwnedPriceRecord[]=[];
+  // Flattened Markdown catalogue cards retain their bold linked title and
+  // a following price heading. An orphan amount BEFORE a title never owns it.
+  const cards=[...content.matchAll(/\[\*\*([^\]\n]{1,300})\*\*\]\([^\s)]+\)\s*(#{2,6}\s*[^#\n]{1,120})?/gu)];
+  for(const card of cards){
+    const heading=card[2]??"";
+    const bounded=heading.split(/\[!?\[?|\* \* \*|[|;]/u)[0];
+    const amounts=recordAmounts(bounded);
+    if(amounts.size)rows.push({label:card[1],amounts});
+  }
+  // Plain, explicitly delimited record rows (table / labelled line) are
+  // independent. Do not carry a preceding price across any row boundary.
+  const plain:OwnedPriceRecord[]=[];
+  for(const line of content.split(/[\n;；]|[。!?！？]|,(?!\d)|，/u)){
+    const table=line.trim().replace(/^\|/,"").match(/^\s*([^|:\n]{1,200})\s*\|(.+)$/u);
+    const labelled=line.trim().match(/^\s*([^:：\n]{1,160})[:：]\s*(.+)$/u);
+    const plainPrice=line.trim().match(new RegExp(String.raw`^([^:：|\n]{2,140}?)\s+(${RX_MARKER}\s*${RX_AMOUNT}(?:\s.*)?)$`,"u"));
+    const match=table??labelled??plainPrice;
+    if(!match)continue;
+    const label=match[1].trim(), amounts=recordAmounts(match[2]);
+    if(!label||!amounts.size||recordAmounts(label).size||billingPeriod(label)!=="none")continue;
+    // A price field alone is not a subject row.
+    if(/^(?:price|selling price|list price|reference price|[價格价格]{2}|售[價价])$/iu.test(label))continue;
+    plain.push({label,amounts});
+  }
+  const distinct=new Set(plain.map(row=>normalizeRecordText(row.label)));
+  if(distinct.size>=2)rows.push(...plain);
+  // Multiple linked items or an item card with an unowned price are catalogue
+  // content even if truncation leaves only one complete price row.
+  return {catalogue:cards.length>=2 || cards.length>0&&recordAmounts(content).size>1 || distinct.size>=2,rows};
+}
+
+export function subjectRecordPricesSupported(answer:string, used:readonly GroundingEvidenceItem[],
+    demands:readonly GroundingDemand[], resolutions:readonly GroundingDemandResolution[]):boolean {
+  const claims=recordAmounts(answer);
+  if(!claims.size)return true;
+  const product=demands.filter(d=>d.source_type==="product"&&!d.blocked);
+  if(!product.length)return true; // recurring tariffs remain under billingSupported
+  const records=used.map(item=>({item,parsed:explicitRecordRows(item.content)}));
+  // This guard targets record ownership, not an unrelated supported scalar
+  // or every ordinary one-price product page. Other exact/billing gates remain.
+  const risk=records.some(r=>r.parsed.catalogue)||claims.size>1&&new Set(records.map(r=>r.item.document_id)).size>1;
+  if(!risk)return true;
+  // Bind to the actual verified demand and used evidence, not another demand's
+  // selected context. When a response spans multiple demands, check each
+  // independently, and do not pool amounts across unrelated records.
+  const groups:OwnedPriceRecord[]=[];
+  const normAnswer=normalizeRecordText(answer);
+  for(const demand of product){
+    const resolution=resolutions.find(r=>r.demand_id===demand.id);
+    if(!resolution||resolution.status==="unavailable")continue;
+    const scopeRecords=records.filter(r=>r.item.demand_ids.includes(demand.id)&&resolution.evidence_ids.includes(r.item.id));
+    let subjects:string[]=[];
+    try{
+      const raw=JSON.parse(demand.request_scope??"{}");
+      if(Array.isArray(raw.subjects))subjects=raw.subjects.filter((x:unknown)=>typeof x==="string").map(normalizeRecordText).filter((x:string)=>x.length>=2);
+    }catch{return false;}
+    const owned=scopeRecords.flatMap(r=>r.parsed.rows);
+    const matching=owned.filter(rec=>subjects.some(s=>normalizeRecordText(rec.label).includes(s)));
+    const subjectRows=matching.length?matching:owned.filter(rec=>normAnswer.includes(normalizeRecordText(rec.label)));
+    for(const row of subjectRows)groups.push(row);
+    // A normal single-item page may span several chunks. Its unambiguous
+    // non-catalogue record prices remain usable, including variants/roles.
+    const direct=new Map<string,Set<string>>();
+    for(const {item,parsed} of scopeRecords){
+      if(parsed.catalogue)continue;
+      const amounts=direct.get(item.document_id)??new Set<string>();
+      for(const amount of recordAmounts(item.content))amounts.add(amount);
+      direct.set(item.document_id,amounts);
+    }
+    for(const [label,amounts] of direct)groups.push({label,amounts});
+  }
+  // A single named product cannot acquire two separate records' values just
+  // because both are present in the KB. A true same-record multiple price
+  // claim still requires the unchanged billing/semantic/qualifier checks.
+  if(product.length===1)return groups.some(g=>[...claims].every(x=>g.amounts.has(x)));
+  return fragments(answer).every(part=>{
+    const values=recordAmounts(part);
+    if(!values.size)return true;
+    const named=groups.filter(g=>normalizeRecordText(part).includes(normalizeRecordText(g.label)));
+    return (named.length?named:groups).some(g=>[...values].every(x=>g.amounts.has(x)));
+  });
 }

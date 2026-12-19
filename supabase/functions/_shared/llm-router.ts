@@ -1,4 +1,4 @@
-import { billingSupported } from "./record-price.ts";
+import { billingSupported, subjectRecordPricesSupported } from "./record-price.ts";
 import { contradictsAvailableFollowupEvidence, type FactualFollowupContext } from "./conversation-semantic-contract.ts";
 import type { ResolvedFactualRequestContext } from "./factual-request-context.ts";
 import {COVERAGE_SCOPE_REVIEW_INSTRUCTION, groundingCoverageContract, needsCoverageScope, coverageScopeInstruction, acceptCoverageScope, GROUNDING_EVIDENCE_LIMITS, groundingEvidenceText, validGroundingEvidence, parseGroundingDemandResolutions,
@@ -497,6 +497,10 @@ function durationNumeral(raw:string):string|null {
   const parts=raw.match(/^([二三四五六七八九])?十([一二三四五六七八九])?$/u);
   return parts?String((parts[1]?digit(parts[1]):1)*10+(parts[2]?digit(parts[2]):0)):null;
 }
+// One explicitly approved language equivalence, not general time conversion.
+// Separate token boundaries exclude identifiers and composite "one and a half",
+// or a longer Han quantity. Numeric 6 months already yields key "6mo".
+const HALF_YEAR_LANGUAGE = /(?:(?<=\p{Script=Han})(?<![零〇一二兩两三四五六七八九十百千萬万億亿年])|(?<![\p{L}\p{M}\p{N}_.+/\p{Pd}]))(?:半年|six[ \t]+months?(?![\p{L}\p{M}\p{N}_/\p{Pd}])|half(?:[ \t]+a)?[ \t-]+year(?![\p{L}\p{M}\p{N}_/\p{Pd}]))/giu;
 function exactDurationSpans(text:string):DurationSpan[] {
   const spans:DurationSpan[]=[];
   for(const match of text.matchAll(DURATION_SPAN)){
@@ -514,7 +518,15 @@ function exactDurationSpans(text:string):DurationSpan[] {
     const unitKey=canonicalExactToken(n+" "+u);
     spans.push({start,end,key:unitKey});
   }
-  return spans;
+  for(const match of text.matchAll(HALF_YEAR_LANGUAGE)){
+    const start=match.index!,end=start+match[0].length;
+    const before=text.slice(Math.max(0,start-32),start),after=text.slice(end,end+12);
+    if (new RegExp(String.raw`(?:${MONEY_MARKER}|[€£¥]|模型|型號|型号|model|sku|spu)\s*[:：=]?\s*$`,"iu").test(before) ||
+      /(?:and(?:\s+a)?|one(?:\s+and\s+a)?|\d(?:\s+and\s+a)?)\s*$/iu.test(before) ||
+      /^\s*(?:元|円|圓|圆|美元|港元|台幣|台币|[€£¥$]|USD\b|HKD\b|NTD\b|TWD\b)/iu.test(after)) continue;
+    spans.push({start,end,key:"6mo"});
+  }
+  return spans.sort((a,b)=>a.start-b.start);
 }
 function monetaryFacts(text: string, verifiedDurationSpans: readonly DurationSpan[] = []): ExactMoney[] {
   const facts: ExactMoney[] = [];
@@ -778,7 +790,7 @@ export function validateExactFactGrounding(
     if(sourceDurationKeys.has(span.key)) verifiedDurations.push(span);
     // Legacy Arabic forms still run through the unchanged existing unit/ID
     // checks. Only newly recognized Han/classifier forms need an extra check.
-    else if (/[零〇一二兩两三四五六七八九十個个]/u.test(answerNorm.slice(span.start,span.end)))
+    else if (/[零〇一二兩两三四五六七八九十個个半]|\b(?:six|half)\b/iu.test(answerNorm.slice(span.start,span.end)))
       unsupported.add("duration:"+span.key);
   }
   for (const mention of monetaryFacts(answer,verifiedDurations)) {
@@ -1304,6 +1316,12 @@ async function verifyGroundedGeneration(
         question_resolution:decision.question_resolution??null,used_evidence_ids:usedEvidenceIds,demand_resolutions:resolutions??[],unsupported_claim_count:decision.unsupported_claims.length}};}
       if(claimFreeClarification&&decision.question_resolution!=="unsupported")decision.question_resolution="partial";
       if(demandParse?.ok&&scopeRequired&&decision.question_resolution==="supported"&&demandParse.resolutions.some(d=>d.status==="partial"))decision.question_resolution="partial";
+      if (grounding.bound_evidence && usedEvidenceIds.length) {
+        const used = grounding.bound_evidence.items.filter(item => usedEvidenceIds.includes(item.id));
+        if (!subjectRecordPricesSupported(answer, used, grounding.bound_evidence.demands, resolutions ?? [])) {
+          return {ok:false, reason:"unsupported_record_price_subject"};
+        }
+      }
       if (call.recordPrice && grounding.bound_evidence && usedEvidenceIds.length) {
         const used = grounding.bound_evidence.items.filter(item => usedEvidenceIds.includes(item.id));
         if (!billingSupported(answer, used.map(item => item.content))) {
