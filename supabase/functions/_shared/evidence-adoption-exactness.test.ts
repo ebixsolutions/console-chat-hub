@@ -66,21 +66,27 @@ for(const marker of ["上","下","前","後","后"]){
    check(!validateExactFactGrounding("The wait is 6 months.",marker+"半年公告。").ok,"calendar half turned into duration");
  });
 }
-const headedRate="**閱覽方案：** 提供場地閱覽。月費為台幣 820 元起。 **研究方案：** 提供資料室。月費為台幣 1150 元。";
-Deno.test("independent paragraph rates preserve owner, cycle and starting-from",()=>{
- check(billingSupported("The record lists monthly fees:\n- 閱覽方案 (Reading plan): 台幣 820 元起 per month\n- 研究方案 (Research plan): 台幣 1150 元 per month",[headedRate]),"valid headed rates refused");
+const headedRate="**閱覽方案：** 提供場地閱覽。月費為台幣 346 元起。 **研究方案：** 提供資料室。月費為台幣 587 元。";
+Deno.test("headed paragraph alone does not prove active billing cycle",()=>{
+ check(!billingSupported("The record lists monthly fees:\n- 閱覽方案 (Reading plan): 台幣 346 元起 per month\n- 研究方案 (Research plan): 台幣 587 元 per month",[headedRate]),"unverified paragraph rate was accepted");
 });
 for(const [row,src] of [
- ["閱覽方案: 台幣 820 元 per month",headedRate],
- ["研究方案: 台幣 820 元起 per month",headedRate],
- ["閱覽方案: 台幣 820 元起 per year",headedRate],
- ["閱覽方案: 台幣 821 元起 per month",headedRate],
- ["閱覽方案: 台幣 820 元起 per month",headedRate.replace("月費為","年費為")],
- ["閱覽方案: 台幣 820 元起 per month",headedRate.replace("月費為台幣 820 元起","首三個月月費為台幣 820 元起")],
- ["閱覽方案: 台幣 820 元起 per month",headedRate.replace("月費為台幣 820 元起","月費為台幣 820 元起，需年繳")],
- ["閱覽方案: 台幣 820 元起 per month",headedRate.replace("月費為台幣 820 元起","月費為台幣 820 元起，另收台幣 300 元")],
- ["閱覽方案: 台幣 820 元起 per month",headedRate.replace("月費為台幣 820 元起","月費為台幣 820 元起，適用本地居民")],
- ["閱覽方案: 台幣 820 元起 per month",headedRate.replace("月費為台幣 820 元起","月費為台幣 820 元起，limited to members")],
+ ["閱覽方案: 台幣 346 元 per month",headedRate],
+ ["研究方案: 台幣 346 元起 per month",headedRate],
+ ["閱覽方案: 台幣 346 元起 per year",headedRate],
+ ["閱覽方案: 台幣 347 元起 per month",headedRate],
+ ["閱覽方案: 台幣 346 元起 per month",headedRate.replace("月費為","年費為")],
+ ["閱覽方案: 台幣 346 元起 per month",headedRate.replace("月費為台幣 346 元起","首三個月月費為台幣 346 元起")],
+ ["閱覽方案: 台幣 346 元起 per month",headedRate.replace("月費為台幣 346 元起","月費為台幣 346 元起，需年繳")],
+ ["閱覽方案: 台幣 346 元起 per month",headedRate.replace("月費為台幣 346 元起","月費為台幣 346 元起，另收台幣 300 元")],
+ ["閱覽方案: 台幣 346 元起 per month",headedRate.replace("月費為台幣 346 元起","月費為台幣 346 元起，適用本地居民")],
+ ["閱覽方案: 台幣 346 元起 per month",headedRate.replace("月費為台幣 346 元起","月費為台幣 346 元起，limited to members")],
 ] as const)Deno.test("paragraph rate rejects unsafe alteration "+row+" "+src,()=>{
  check(!billingSupported(row,[src]),"unsafe paragraph rate accepted");
+});
+
+Deno.test("mislabelled billing prose cannot become translated monthly rates",()=>{
+ for(const row of ["閱覽方案：月費為台幣 346 元起","閱覽方案：月費 NT$346 起","Reading plan: NT$346 per month"]){
+   check(!billingSupported(row,[headedRate]),"paragraph shortcut accepted unverified monthly rate");
+ }
 });

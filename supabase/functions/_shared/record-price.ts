@@ -76,57 +76,12 @@ function tableRate(row: string, source: string, role: Period): boolean {
   return false;
 }
 
-// A headed paragraph can carry a single explicit rate without a table.
-// Bind the heading, currency, amount, period and "from" qualifier; reject
-// conditional, introductory, comparative and multiple-price paragraphs.
-// General semantic/grounding verification still checks the translated label,
-// all other claims and conditions. Never infer a rate from a bare amount.
-const paragraphCondition = /\b(?:if|unless|subject to|provided that|only|first|initial|introductory|trial|promotional|promotion|discounted|eligible|eligibility|prepaid|minimum commitment|afterwards|thereafter|billed|billing commitment|contract|restricted to|limited to|applicable to|applies to|available to|valid in|requires|requirement|residents|eligibility criteria)\b|僅限|仅限|只限|僅對|仅对|限定|限於|限于|限時|限时|首[\p{N}一二兩两三四五六七八九十個个]|前[\p{N}一二兩两三四五六七八九十個个]|首次|試用|试用|優惠期|优惠期|優惠價|优惠价|促銷價|促销价|預付|预付|綁約|绑约|合約|合约|契約|契约|需年繳|须年缴|條件|条件|限新|適用|适用|限於|限于|若|倘|必須|必须|須先|须先|才可|方可/iu;
-const fromRate = /(?:元|円|圓|圆|\p{N})\s*起|\b(?:starting\s+(?:at|from)|from|and up)\b/iu;
-const paragraphHeading = /\*\*([^*\n:：]{2,100})(?:[:：]\*\*|\*\*[:：])/gu;
-function paragraphRate(row:string, source:string, role:Period):boolean {
-  if(!["monthly","annual"].includes(role)||!singleAmount(row)||paragraphCondition.test(source))return false;
-  const claims=recordAmounts(row);
-  if(claims.size!==1)return false;
-  const headings=[...source.matchAll(paragraphHeading)];
-  if(!headings.length)return false;
-  const leading=source.slice(0,headings[0].index);
-  if(billingPeriod(leading)!=="none"||recordAmounts(leading).size)return false;
-  const label=(row.replace(/^\s*[-*•]\s*/u,"").replace(/\*\*/gu,"").split(/[:：]/u)[0]??"").trim();
-  const labels=label.replace(/\s*\([^()]{1,100}\)\s*$/u,"").trim();
-  // Currency and rate wording must be explicit and contiguous in the source.
-  const rate=new RegExp(String.raw`(?:^|[。！？!?；;\n.]\s*|^\s*)(?<rate>(?:月費|月费|年費|年费|每月|每年|(?:monthly|annual|yearly)\s+(?:fee|price|rate))\s*(?:為|为|是|is|[:：])?\s*(?:${RX_MARKER}\s*${RX_AMOUNT}(?:\s*(?:元|圓|圆|円))?|\d+(?:,\d{3})*(?:\.\d+)?\s*(?:元|圓|圆|円|USD|EUR|GBP|HKD|TWD))\s*(?:起|and up)?)(?=\s*[,，。；;!！?？.\n]|\s*$)`, "giu");
-  for(let i=0;i<headings.length;i++){
-    const h=headings[i],name=h[1].trim();
-    if(labels.normalize("NFC")!==name.normalize("NFC"))continue;
-    const body=source.slice(h.index!+h[0].length,headings[i+1]?.index??source.length).trim();
-    const found=[...body.matchAll(rate)];
-    if(found.length!==1)continue;
-    const phrase=found[0].groups!.rate;
-    if(billingPeriod(phrase)!==role||fromRate.test(phrase)!==fromRate.test(row))continue;
-    const amounts=recordAmounts(phrase);
-    if(amounts.size!==1||![...claims].every(x=>amounts.has(x)))continue;
-    const remaining=body.slice(0,found[0].index)+body.slice(found[0].index!+found[0][0].length);
-    if(recordAmounts(remaining).size||billingPeriod(remaining)!=="none"||terms.test(remaining))continue;
-    return true;
-  }
-  return false;
-}
-
 export function billingSupported(answer: string, used: readonly string[]): boolean {
   if (!/\p{N}/u.test(answer)) return true;
   if ([answer,...used].every(s => billingPeriod(s) === "none")) return true;
   const parts = used.map(fragments);
-  const answerRows=fragments(answer);
-  const numericRows=answerRows.filter(row=>/\p{N}/u.test(row));
-  return answerRows.every(row => {
+  return fragments(answer).every(row => {
     const role = billingPeriod(row);
-    // A non-factual rate-list introduction may precede its explicit rows.
-    // Never skip another period, payment condition or unsupported amount.
-    if(!/\p{N}/u.test(row)&&/[:：]$/u.test(row)&&
-       ["monthly","annual"].includes(role)&&!paragraphCondition.test(row)&&!terms.test(row)&&
-       numericRows.length>0&&numericRows.every(x=>billingPeriod(x)===role))return true;
-    if(used.some(source=>paragraphRate(row,source,role)))return true;
     if (role === "none" || role === "ambiguous") return false;
     return parts.some(records => records.some((record,i) => {
       const previous = records[i-1];
