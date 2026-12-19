@@ -481,10 +481,49 @@ function exactDecimal(raw: string): string {
   const decimals = fraction?.replace(/0+$/, "");
   return decimals ? integer + "." + decimals : integer;
 }
-function monetaryFacts(text: string): ExactMoney[] {
+type DurationSpan = {start:number;end:number;key:string};
+const HAN_DURATION_DIGITS = "零〇一二兩两三四五六七八九";
+const DURATION_NUMERAL = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[零〇一二兩两三四五六七八九十]+`;
+const DURATION_UNIT = String.raw`days?|weeks?|hours?|minutes?|months?|years?|(?:個|个)?星期|週|周|(?:個|个)月|天|日|小時|小时|分鐘|分钟|年`;
+// A duration is a whole span. No number translation in currencies, model
+// identifiers, ranges, dates using bare month, or unrelated scalar values.
+const DURATION_SPAN = new RegExp(String.raw`(?:(?<=\p{Script=Han})(?<![零〇一二兩两三四五六七八九十百千萬万億亿])|(?<![\p{L}\p{M}\p{N}_.+/\p{Pd}]))(?<number>${DURATION_NUMERAL})[ \t]*(?:[-‐‑][ \t]*)?(?<unit>${DURATION_UNIT})(?:(?<=\p{Script=Han})(?=\p{Script=Han})|(?![\p{L}\p{M}\p{N}_/\p{Pd}]))`, "giu");
+function durationNumeral(raw:string):string|null {
+  if (/^\d/u.test(raw)) return exactDecimal(raw);
+  const digit=(c:string)=>c==="兩"||c==="两"?2:([..."零一二三四五六七八九"].indexOf(c==="〇"?"零":c));
+  if(raw.length===1 && HAN_DURATION_DIGITS.includes(raw)) return String(digit(raw));
+  // Standard explicit 10–99 cardinal form only; do not guess a colloquial
+  // shorthand, approximation, multi-digit identifier or larger Han number.
+  const parts=raw.match(/^([二三四五六七八九])?十([一二三四五六七八九])?$/u);
+  return parts?String((parts[1]?digit(parts[1]):1)*10+(parts[2]?digit(parts[2]):0)):null;
+}
+function exactDurationSpans(text:string):DurationSpan[] {
+  const spans:DurationSpan[]=[];
+  for(const match of text.matchAll(DURATION_SPAN)){
+    const start=match.index!,end=start+match[0].length;
+    const before=text.slice(Math.max(0,start-32),start);
+    const after=text.slice(end,end+12);
+    // Explicit currency or an identifier field is not a duration alias.
+    if(new RegExp(String.raw`(?:${MONEY_MARKER}|[€£¥]|模型|型號|型号|model|sku|spu)\s*[:：=]?\s*$`,"iu").test(before) ||
+      /^(?:\s*)(?:元|円|圓|圆|美元|港元|台幣|台币|[€£¥$]|USD\b|HKD\b|NTD\b|TWD\b)/iu.test(after)) continue;
+    if (/[-‐‑]/u.test(match[0]) && match.groups!.unit!==match.groups!.unit.toLowerCase()) continue;
+    const n=durationNumeral(match.groups!.number);
+    if(n===null) continue;
+    const u=match.groups!.unit.replace(/^(?:個|个)/u,"");
+    // Classifier month is distinct from a bare calendar month (excluded above).
+    const unitKey=canonicalExactToken(n+" "+u);
+    spans.push({start,end,key:unitKey});
+  }
+  return spans;
+}
+function monetaryFacts(text: string, verifiedDurationSpans: readonly DurationSpan[] = []): ExactMoney[] {
   const facts: ExactMoney[] = [];
-  const parts = text.normalize("NFKC").split(/[。！？!?；;\n]|\.(?!\d)/u);
+  const normalized=text.normalize("NFKC");
+  const parts = normalized.split(/[。！？!?；;\n]|\.(?!\d)/u);
+  let nextOffset=0;
   for (const part of parts) {
+    const offset=normalized.indexOf(part,nextOffset);
+    nextOffset=offset+part.length+1;
     let active: string | null = null;
     let previousEnd = 0;
     for (const match of part.matchAll(MONEY_RE)) {
@@ -498,7 +537,11 @@ function monetaryFacts(text: string): ExactMoney[] {
       active = currency;
       const number = match.groups?.number;
       if (!number) continue;
-      facts.push({amount:exactDecimal(number),currency});
+      const numberEnd=offset+index+match[0].length;
+      const numberStart=numberEnd-number.length;
+      if(currency!==null || !verifiedDurationSpans.some(span=>numberStart>=span.start&&numberEnd<=span.end)){
+        facts.push({amount:exactDecimal(number),currency});
+      }
       previousEnd = index + match[0].length;
     }
   }
@@ -728,7 +771,17 @@ export function validateExactFactGrounding(
   const sourceFacts = monetaryFacts(evidenceText);
   const visitorFacts = monetaryFacts(conversationEvidenceText);
   const unsupported = new Set<string>();
-  for (const mention of monetaryFacts(answer)) {
+  const sourceDurationKeys=new Set([evidenceText,conversationEvidenceText].flatMap(text=>
+    exactDurationSpans(text.normalize("NFKC")).map(span=>span.key)));
+  const verifiedDurations:DurationSpan[]=[];
+  for(const span of exactDurationSpans(answerNorm)){
+    if(sourceDurationKeys.has(span.key)) verifiedDurations.push(span);
+    // Legacy Arabic forms still run through the unchanged existing unit/ID
+    // checks. Only newly recognized Han/classifier forms need an extra check.
+    else if (/[零〇一二兩两三四五六七八九十個个]/u.test(answerNorm.slice(span.start,span.end)))
+      unsupported.add("duration:"+span.key);
+  }
+  for (const mention of monetaryFacts(answer,verifiedDurations)) {
     // Previous code excluded isolated one-digit bare numbers; retain that
     // compatibility for prose but never exempt an explicit price/currency.
     if (mention.currency === null && /^\d$/.test(mention.amount)) continue;
@@ -762,7 +815,13 @@ export function validateExactFactGrounding(
       }
     }
   }
-  const idView = answerNorm.replace(pair, (raw, number:string, join:string, word:string) => {
+  // Mask only independently verified complete duration spans in the ID/unit
+  // comparison view. The output, verifier payload and money detector retain
+  // original text, currency markers, and unchanged model identifiers.
+  let comparison=answerNorm;
+  for(const span of [...verifiedDurations].reverse())
+    comparison=comparison.slice(0,span.start)+" ".repeat(span.end-span.start)+comparison.slice(span.end);
+  const idView = comparison.replace(pair, (raw, number:string, join:string, word:string) => {
     if (!join.trim()) return raw;
     // Unchanged source IDs are valid. Do not let case folding, singularization,
     // the last decimal digit or a partial model authorize an unseen compound.
@@ -924,6 +983,7 @@ async function verifyGroundedGeneration(
     ...(grounding.bound_evidence ? [
       "Check all exact source items, their individual currentness and their applicability together. Complementary policy clauses/exceptions must be retained; contradictory clauses without a source-established scope or precedence cannot support a definitive claim.",
       "The per-demand evidence list means candidate sources, not proven coverage. A policy_candidate cannot establish merchant-wide or product-specific applicability merely because retrieval returned it.",
+      "Review each requested facet separately, including facets within one demand. An omitted supported facet or a request to repeat an already supported detail is not a fully useful answer. Reject partial answers that present a numeric claim without its applicable subject, unit, promotion/effective period, billing cadence, plan, regional limits or other material conditions in the cited sources. Do not treat missing conditions as harmless wording. If qualification cannot be established, that numeric claim must be omitted.",
       "Return demand_resolutions for EVERY supplied demand exactly once: {demand_id,status:supported|partial|unavailable,evidence_ids:[E aliases]}. supported means every requested facet/condition in that demand is addressed; partial gives supported facts and explicitly identifies remaining gaps; unavailable explicitly acknowledges that demand's missing evidence or asks its necessary clarification. Omitting a demand is not an unavailable answer.",
       "A blocked demand or transaction without a verified transaction source must be unavailable. Customer references and general policy never prove an individual order status or arrival. Existing missing_reasons prevent supported. Cite only the E aliases that actually support that demand; unavailable uses no E aliases. Overall question_resolution can be supported only if all demands are supported.",
     ] : []),

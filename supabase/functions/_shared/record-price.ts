@@ -82,7 +82,7 @@ export function billingSupported(answer: string, used: readonly string[]): boole
   const parts = used.map(fragments);
   return fragments(answer).every(row => {
     const role = billingPeriod(row);
-    if (role === "none" || role === "ambiguous" || !singleAmount(row)) return false;
+    if (role === "none" || role === "ambiguous") return false;
     return parts.some(records => records.some((record,i) => {
       const previous = records[i-1];
       if (previous && !/\p{N}/u.test(previous) && billingPeriod(previous) !== "none" &&
@@ -91,7 +91,10 @@ export function billingSupported(answer: string, used: readonly string[]): boole
       if (following && !/\p{N}/u.test(following) && billingPeriod(following) !== "none" &&
           billingPeriod(following) !== role) return false;
       if (record === row) return true;
-      return role !== "annual_equivalent" && tableRate(row,record,role);
+      // Multiple figures (for example a rate with an explicit introductory
+      // duration) are allowed only as the exact complete source fragment,
+      // above. Never extract a shorter rate from such a fragment.
+      return singleAmount(row) && role !== "annual_equivalent" && tableRate(row,record,role);
     }));
   });
 }

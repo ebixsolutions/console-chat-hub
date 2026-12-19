@@ -219,7 +219,7 @@ export function buildGroundingEvidencePrompt(value: GroundingEvidence): string {
     "A policy_candidate may describe merchant-wide rules or conditional exceptions. Never promise that it covers this product/order without supporting text. A general policy cannot establish an individual order's progress or arrival date.",
     "Keep complementary rules and exceptions together. Do not resolve conflicting clauses by similarity, assume that an omitted exception does not exist, or claim an exhaustive policy search.",
     "Unknown currentness remains unknown. Historical customer/assistant text, summaries, requested facts and desired outcomes are not merchant evidence.",
-    "Copy each measurement with its complete original number and unit from the same source span, even across languages. Keep identifiers verbatim. Do not translate or convert units, or turn them into hyphenated modifiers. Omit incidental specifications if they are not needed for the requested fact.",
+    "Copy each measurement with its complete number and unit from the same source span. Only exact equivalent forms of an explicit duration may be rendered in the visitor language; do not convert units, calculate values, change prices or identifiers, or introduce hyphenated identifiers. Omit incidental unsupported or unrequested specifications.",
     "For a selling-price field, keep the exact product model and source-recorded amount together. State the currency only when the source explicitly supplies it; never infer HKD from a Hong Kong region or the customer's wording. When source currentness is unknown, describe the amount as a source record, not a verified current price or formal quote. A recorded stock quantity does not prove live availability or reservation. Do not infer a special price, calculated discount or fee.",
     "For a partial price or availability answer, say plainly which current details need merchant verification. Do not repeat the customer's question as a quotation or invent a currency, stock status or checkout price.",
     "Full Content Evidence:",
@@ -228,7 +228,7 @@ export function buildGroundingEvidencePrompt(value: GroundingEvidence): string {
     "[/KB_EVIDENCE_JSON]",
     "Retrieval coverage (planning metadata, not evidence):",
     JSON.stringify({demands: value.demands, selection_limited: value.selection_limited}),
-    "Address every demand in the complete current request. Answer supported parts, identify specific missing or ambiguous parts, and retain all conditions and exceptions. A candidate evidence list is not proof that a demand is answered.",
+    "Before writing, account for each requested fact within every demand, not just the first fact. Give all applicable supported facts about the same requested subject first. Clarify only a genuinely unresolved facet; never ask for a detail already established by the request and evidence. Keep every figure with all its source conditions (promotion or effective period, billing cadence, plan, region, unit and exclusions). If any condition cannot be preserved, omit that figure rather than detach it. Do not fill gaps from a similar subject or infer a comprehensive list. A candidate evidence list is not proof that a demand is answered.",
   ].join("\n");
 }
 
