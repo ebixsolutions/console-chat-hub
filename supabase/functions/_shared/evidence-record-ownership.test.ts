@@ -66,3 +66,13 @@ Deno.test("source price ownership preserves written suffix currency",()=>{
   equal(supported("Meteor telescope costs 38 USD.",[row]),false);
   equal(supported("Meteor telescope costs 120 USD.",[row]),true);
 });
+Deno.test("a labelled main-page price survives related cards",()=>{
+ const page=item("E1","main","# Meteor telescope\nPrice: USD 120\n[**Comet tripod**](https://example.invalid/b) #### USD 38\n[**Other stand**](https://example.invalid/c) #### USD 24");
+ equal(supported("Meteor telescope USD 120 (selling price).",[page]),true);
+ equal(supported("Meteor telescope USD 38 (selling price).",[page]),false);
+ equal(supported("Meteor telescope USD 120 and USD 38.",[page]),false);
+ const orphan=item("E1","main","Price: USD 120\n[**Comet tripod**](https://example.invalid/b) #### USD 38");
+ equal(supported("Meteor telescope USD 120.",[orphan]),false);
+ const secondary=item("E1","main","# Meteor telescope\n## Other record\nPrice: USD 120\n[**Comet tripod**](https://example.invalid/b) #### USD 38");
+ equal(supported("Meteor telescope USD 120.",[secondary]),false);
+});

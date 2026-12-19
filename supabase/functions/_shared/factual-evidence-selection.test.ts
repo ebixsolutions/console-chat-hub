@@ -1,4 +1,4 @@
-import {selectFactualEvidence, buildFactualCitationMetadata, canUseSingleDemandDirectAnswer, resolveSourceRecordedPartialRecovery} from "./factual-evidence-selection.ts";
+import {selectWithGemini, selectFactualEvidence, buildFactualCitationMetadata, canUseSingleDemandDirectAnswer, resolveSourceRecordedPartialRecovery} from "./factual-evidence-selection.ts";
 import {projectGroundingImageUrls, coverageScopeInstruction, COVERAGE_SCOPE_REVIEW_INSTRUCTION, groundingCoverageContract, acceptCoverageScope, parseGroundingDemandResolutionsDetailed, validGroundingEvidence, buildGroundingEvidencePrompt, parseGroundingDemandResolutions, groundingEvidenceText} from "./grounding-evidence.ts";
 import type {CurrentFactualRequest, CurrentFactualDemand} from "./current-factual-request.ts";
 import type {KBDocumentCandidate} from "./kb-client.ts";
@@ -638,4 +638,19 @@ Deno.test('V286 projection preserves source facts identities hashes and uses sam
  assert(projection.length<6000);assert(validGroundingEvidence(e));assert(projection.includes('只適用企業方案'));assert(projection.includes('[ordinary](https://example.invalid/terms)'));
  assert(buildGroundingEvidencePrompt(e).includes(projection));equal(JSON.stringify(e),before);
  assert(COVERAGE_SCOPE_REVIEW_INSTRUCTION.includes('when rejecting on this ground, quote the specific statement in unsupported_claims.'));
+});
+
+Deno.test("semantic selector deduplicates only identical authorised passages and retains conflicting scope",async()=>{
+ const text="Rental handbook. Equipment may be collected on weekdays.";
+ const a=await bindPublishedProduct(document("rental-a",text,"FAQ","Rental handbook"));
+ const b=await bindPublishedProduct(document("rental-b",text,"FAQ","Rental handbook"));
+ const c=await bindPublishedProduct(document("rental-c","Rental handbook. Equipment may be collected on weekends.","FAQ","Rental handbook"));
+ const req=request([demand(1,"When may equipment be collected?")]);
+ let count=0;
+ const result=await selectWithGemini([a,b,c],req,options,async(raw)=>{
+  const p=JSON.parse(raw);count=p.passages.length;
+  return JSON.stringify([[1,-1]]);
+ });
+ assert(result.ok,JSON.stringify(result));equal(count,2);
+ assert(result.grounding.demands[0].missing_reasons.includes("source_conflict"));
 });

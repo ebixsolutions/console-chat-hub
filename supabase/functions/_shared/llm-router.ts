@@ -500,7 +500,7 @@ function durationNumeral(raw:string):string|null {
 // One explicitly approved language equivalence, not general time conversion.
 // Separate token boundaries exclude identifiers and composite "one and a half",
 // or a longer Han quantity. Numeric 6 months already yields key "6mo".
-const HALF_YEAR_LANGUAGE = /(?:(?<=\p{Script=Han})(?<![零〇一二兩两三四五六七八九十百千萬万億亿年])|(?<![\p{L}\p{M}\p{N}_.+/\p{Pd}]))(?:半年|six[ \t]+months?(?![\p{L}\p{M}\p{N}_/\p{Pd}])|half(?:[ \t]+a)?[ \t-]+year(?![\p{L}\p{M}\p{N}_/\p{Pd}]))/giu;
+const HALF_YEAR_LANGUAGE = /(?:(?<=\p{Script=Han})(?<![零〇一二兩两三四五六七八九十百千萬万億亿年上下前後后])|(?<![\p{L}\p{M}\p{N}_.+/\p{Pd}]))(?:半年|six[ \t]+months?(?![\p{L}\p{M}\p{N}_/\p{Pd}])|half(?:[ \t]+a)?[ \t-]+year(?![\p{L}\p{M}\p{N}_/\p{Pd}]))/giu;
 function exactDurationSpans(text:string):DurationSpan[] {
   const spans:DurationSpan[]=[];
   for(const match of text.matchAll(DURATION_SPAN)){
@@ -964,6 +964,7 @@ async function verifyGroundedGeneration(
   const coverageContract=grounding.bound_evidence?await groundingCoverageContract(grounding.bound_evidence):null;
   const verifierSystem = [
     "You are a strict factual-grounding verifier.",
+    "For every external claim, including negative or exclusive statements, verify that the evidence expressly establishes it or necessarily entails it. If the evidence describes a usual, main, preferred, or example case, it does not rule out other cases. Preserve qualifiers; silence or lack of a search result cannot prove nonexistence. Reject unsupported claims rather than treating a narrower fact as proof of a stronger one.",
     ...(call.applicabilityContext ? [call.applicabilityContext,
       "Return scope_entailed=true only if all claims preserve subject, conditions, exceptions, jurisdiction and payment direction. A negative or exclusive conclusion must be stated or necessarily entailed by a binding rule. Consider whether any counterexample remains consistent with the evidence. Silence, prevalence and examples are insufficient. If unsupported set scope_entailed=false and grounded=false and name each unsupported claim."] : []),
     ...(grounding.bound_evidence && call.replyLanguage ? [

@@ -1663,3 +1663,20 @@ Deno.test("R2 unresolved refund/cancellation policy states the evidence gap and 
  assert(!renderR2PolicyEvidenceClarification({...request,transaction_required:true},"source",q,"no_match","zh-TW"),"no transaction authority");
  assert(!renderR2PolicyEvidenceClarification({...request,demands:request.demands.map(d=>({...d,source_type:"product"}))},"source",q,"no_match","zh-TW"),"nonpolicy demand");
 });
+
+Deno.test("source-local public policy pointer reads once without an invented historical subject",()=>{
+ const question="Can I return rental equipment if I inspected it?";
+ const semantic=demanded(demand(question,"policy",["return conditions"]));
+ semantic.intent="merchant_fact_query";semantic.language="en";semantic.topic="rental equipment";
+ const decision=resolveCustomerRequestDecision(question,semantic);
+ const base={question,semantic:applyCustomerRequestDecision(semantic,decision),request_decision:decision,source_message_id:"fresh",trusted_company_id:"company"};
+ const result=resolveCurrentFactualRequest(base);
+ assert(result.kb_required&&!result.needs_subject_clarification,JSON.stringify(result));
+ assert(result.query?.includes("rental equipment"),"current source lost");
+ const previous=resolveCurrentFactualRequest({...base,history:[{role:"visitor",id:"old",content:"I reserved a different item."}]});
+ assert(previous.needs_subject_clarification||!previous.kb_required||(!previous.query?.includes("different item")&&!previous.context_turns.some(x=>x.includes("different item"))),"historical referent leaked into a self-contained query");
+ const forbidden=demanded(demand("Can I return it?","policy",["return conditions"]));
+ forbidden.intent="merchant_fact_query";forbidden.topic="rental equipment";forbidden.language="en";
+ const missing=resolveCurrentFactualRequest({question:"Can I return it?",semantic:forbidden,request_decision:resolveCustomerRequestDecision("Can I return it?",forbidden),source_message_id:"fresh",trusted_company_id:"company"});
+ assert(missing.needs_subject_clarification||!missing.kb_required,"unquoted topic invented");
+});

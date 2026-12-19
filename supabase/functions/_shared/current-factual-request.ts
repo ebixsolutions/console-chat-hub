@@ -1108,6 +1108,35 @@ function isSubjectlessPriceFacet(quote: string): boolean {
   return /^(?:(?:how\s+much|what\s+(?:is\s+)?(?:the\s+)?(?:price|cost)|price|cost)(?:\s+(?:is\s+it|does\s+it\s+cost|per\s+(?:person|seat|month|session|class|year)))?|(?:幾錢|几钱|多少錢|多少钱|價錢|价钱|價格|价格|收費|收费)(?:\s*(?:一個月|一个月|每月|一堂|一節|一节|一位|每人|一年|每年))?)(?:\s*(?:per\s+(?:month|session|seat|person|class|year)|a\s+(?:month|session|class)|一個月|一个月|一堂|一節|一节|每月|每年|一年))?$/iu.test(bare);
 }
 
+/** A source-local pronoun (or grammatical dummy "it") is not a
+ * historical reference. Only allow the existing independent-policy read
+ * when a trusted frame names a topic literally in the complete current
+ * question, without customer/transaction state, prior context or ambiguity.
+ * This does not grant a subject, a transaction or evidence authority. */
+function sourceLocalPolicyPointer(input:ResolveCurrentFactualRequestInput,demand:CommerceSemanticDemand):boolean {
+  const f=trustedFrame(input.semantic),quote=clean(demand.source_quote);
+  if(!f||f.operation!=="ASK_FACT"||f.intent!=="merchant_fact_query"||f.confidence<.72||
+     demand.source_type!=="policy"||f.demands?.length!==1||quote!==clean(input.question)||
+     clean(demand.question)!==quote||input.request_decision?.kind!=="merchant_facts"||
+     clean(input.request_decision.merchant_request)!==quote||input.request_decision.continuation||
+     input.request_decision.general_request||f.ambiguity.is_ambiguous||demand.ambiguity.is_ambiguous||
+     f.ambiguity.reasons.length||demand.ambiguity.reasons.length||
+     f.ambiguity.clarification_question||demand.ambiguity.clarification_question||
+     f.entities.length||f.referents.length||demand.subject_refs.length||
+     f.customer_facts?.length||f.explicit_negations.length||Object.keys(demand.constraints).length||
+     input.history?.some(row=>CUSTOMER.has(String(row.role??"").toLowerCase())&&clean(row.content)!==quote)||
+     input.commerce?.entities?.length||EXPLICIT_HISTORY_REFERENCE.test(quote)||
+     isSubjectlessPriceFacet(quote))return false;
+  const topic=clean(f.topic);
+  if(!validSubject(topic)||POINTER.test(topic)||!literalFactualSubject(quote,[topic]))return false;
+  const pointers=[...quote.matchAll(new RegExp(POINTER.source,POINTER.flags+"g"))];
+  if(pointers.length!==1||pointers[0][0].toLowerCase()!=="it")return false;
+  const at=pointers[0].index!,topicAt=quote.toLowerCase().indexOf(topic.toLowerCase());
+  // An ordinary anaphor must follow its explicit noun phrase. A dummy it
+  // must be in an overt copular question with an infinitival topic.
+  return topicAt>=0&&(topicAt<at||/\b(?:is|was|would|could)\s+it\b[^?!.]{0,100}\bto\s+/iu.test(quote)&&topicAt>at);
+}
+
 /** A deterministic fallback for a complete current merchant question. Run only
  * after ordinary literal/history resolution. This is a local read projection;
  * provider ambiguity and write-side state authority remain immutable. */
@@ -1121,7 +1150,7 @@ function independentSourceQuestion(input: ResolveCurrentFactualRequestInput, dem
       f.customer_correction || demand.customer_correction || demand.explicit_negations.length ||
       (f.customer_facts?.length??0)>0 ||
       [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].some(x=>!["none","unknown"].includes(x)) ||
-      POINTER.test(quote) || EXPLICIT_HISTORY_REFERENCE.test(quote) ||
+      (POINTER.test(quote)&&!sourceLocalPolicyPointer(input,demand)) || EXPLICIT_HISTORY_REFERENCE.test(quote) ||
       LIFECYCLE_BOUNDARY.test(quote) || TOPIC_BOUNDARY.test(quote) ||
       EXPLICIT_COMPARISON.test(quote) || isPersonalOrderStatusRequest(quote) ||
       /[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:order|invoice|payment|refund|reservation|account)\s*(?:id|number|#)|(?:訂單|订单|賬戶|账户|付款|退款)(?:編號|编号|號碼|号码)/iu.test(quote)) return false;
