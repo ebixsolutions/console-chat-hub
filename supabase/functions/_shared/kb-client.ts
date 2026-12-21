@@ -953,5 +953,11 @@ const normalizedReceipt=await captureKBRawEvidence(requestBody,rawResponseBody,r
   // Same immutable request parameters. Start a new admission and re-resolve
   // credentials, tenant scope, accounting, abort signal and response authority.
   if(singaporeCompanyIdFromScope(scope)!==companyId)return first;
-  return await attemptSearch(2,emptyResponse);
+  // An optional follow-up cannot invalidate the verified empty read.
+  try {
+    const second = await attemptSearch(2, emptyResponse);
+    return second.success && !opts?.signal?.aborted ? second : first;
+  } catch {
+    return first;
+  }
 }
