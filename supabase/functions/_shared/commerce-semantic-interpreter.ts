@@ -5,7 +5,8 @@ import { executionFailure, failureFromError, type ExecutionFailure } from "./exe
 import { callModel, type ModelTurnBudget } from "./llm-router.ts";
 import { sha256 } from "./model-attempt-accounting.ts";
 import { getSupabaseAdminKey } from "./supabase-admin-key.ts";
-import { requirementMutationText, isF4AddBackgroundFrame } from "./commerce-state-authority.ts";
+import { isPersonalOrderStatusRequest, isCurrentRequirementsRecap, requirementMutationText, isF4AddBackgroundFrame } from "./commerce-state-authority.ts";
+import { isExplicitHandoffRequest } from "./handoff-intent.ts";
 import { sourceOwnedOptionWording } from "./current-factual-request.ts";
 import { projectContextualSemanticReferences } from "./contextual-semantic-reference.ts";
 import { bindCustomerFactEvidence, semanticFactEvidencePresence, isEvidenceOnlyCustomerFactUpdate } from "./commerce-fact-evidence.ts";
@@ -173,6 +174,87 @@ export interface CommerceSemanticInterpretResult {
     user_sha256: string;
     system_sha256: string;
   };
+}
+
+// A rejected state delta is never a source of facts. For an independent first
+// turn, validate the demand alone and search with the entire visitor utterance.
+// The numeric tail must survive even if the model quoted only the question.
+export function independentPolicyRead(raw: unknown, source: string): CommerceSemanticFrame | null {
+  if (!isRecord(raw) || raw.context_encoding !== "semantic_demands_v8" ||
+      (raw.operation!=="ASK_FACT" && raw.operation!=="ADD_ITEM") ||
+      typeof raw.confidence !== "number" || !(raw.confidence >= .85 && raw.confidence <= 1) ||
+      Object.keys(raw).some(k=>!["operation","confidence","context_encoding","demands","containers","strings","numbers","booleans"].includes(k)) ||
+      !Array.isArray(raw.demands) || raw.demands.length !== 1 || !isRecord(raw.demands[0]) ||
+      source.length > 500 || /[<>;；@#\u0000-\u001f]/u.test(source) ||
+      isExplicitHandoffRequest(source) || isPersonalOrderStatusRequest(source) || isCurrentRequirementsRecap(source) ||
+      requirementMutationText(source)!==source || (source.match(/[?？]/gu)??[]).length!==1) return null;
+  const d=raw.demands[0], quote=fullSemanticText(d.source_quote);
+  source=fullSemanticText(source);
+  if (d.source_type!=="policy" || !quote || !source.startsWith(quote) ||
+      !/[?？]$/u.test(quote) || !Array.isArray(d.subject_refs) || d.subject_refs.length!==1 ||
+      typeof d.subject_refs[0]!=="string" || !d.subject_refs[0].trim() ||
+      !quote.toLowerCase().includes(d.subject_refs[0].toLowerCase())) return null;
+  const tokens=source.match(/\p{Nd}+/gu);
+  if (tokens?.length!==1 || tokens[0].length>4 || !Number.isSafeInteger(Number(tokens[0]))) return null;
+  const tail=source.slice(quote.length).trim();
+  if (tail && (!tail.includes(tokens[0]) || tail.length>60 || !/^[\p{L}\p{M}\p{Nd}\s'’.。]+$/u.test(tail))) return null;
+  // Accept only a single misplaced numeric attribute or a single customer
+  // fact subtree. Reject mixed deltas, lifecycle fields and unbound values.
+  if(raw.operation==="ADD_ITEM"&&!tail)return null;
+  const keys=new Set<string>();
+  const seen=new Set<string>();
+  let matched=false;
+  for(const field of ["containers","strings","numbers","booleans"] as const){
+    const rows=raw[field];
+    if(!Array.isArray(rows)||rows.length>10||field==="booleans"&&rows.length)return null;
+    for(const row of rows){
+      if(!isRecord(row)||!Array.isArray(row.path)||row.path.length<2||row.path.length>4||
+          !row.path.every(p=>isRecord(p)&&p.parent_kind==="object"&&typeof p.key==="string"&&p.key.length>0))return null;
+      const [root,key,part,leaf]=row.path.map(p=>p.key);
+      const path=JSON.stringify([root,key,part,leaf]);
+      if(seen.has(path))return null;
+      seen.add(path);
+      keys.add(JSON.stringify([root,key]));
+      if(root==="customer_facts"){
+        if(part==="evidence"){
+          if(raw.operation!=="ADD_ITEM"||!tail)return null;
+          if(!leaf && field==="containers" && row.kind==="object")continue;
+          if(leaf==="version" && (field==="numbers"&&row.number===1||field==="strings"&&row.text==="1"))continue;
+          if(field!=="strings")return null;
+          if(leaf==="status" && row.text==="current")continue;
+          if(leaf==="source_quote" && row.text===tail)continue;
+          if(leaf==="value_quote"&&typeof row.text==="string"&&row.text.includes(tokens[0])&&tail.includes(row.text))continue;
+          if(["subject_quote","predicate_quote"].includes(leaf)&&
+             typeof row.text==="string"&&row.text.length<=60)continue;
+          return null;
+        }
+        if(leaf||part&&part!=="value")return null;
+      }else if(raw.operation!=="ASK_FACT" || !tail || !source.toLowerCase().includes(root.replaceAll("_"," ").toLowerCase()) ||
+               leaf || part&&part!=="value")return null;
+      if(field==="containers"&&row.kind==="object")continue;
+      if(field==="numbers"&&row.number===Number(tokens[0]) ||
+         field==="strings"&&typeof row.text==="string"&&row.text.includes(tokens[0])&&source.includes(row.text)){
+        if(matched)return null;
+        matched=true;
+      }else return null;
+    }
+  }
+  if(!matched||keys.size!==1)return null;
+  if(raw.operation==="ADD_ITEM" && !["source_quote","status","value_quote"].every(name=>
+    (raw.strings as Array<{path:Array<{key:string}>}>).some(row=>row.path[2]?.key==="evidence"&&row.path[3]?.key===name)))return null;
+  if(!isRecord(d.constraints)||!Array.isArray(d.constraints.numbers)||
+      d.constraints.numbers.length>1||d.constraints.numbers.some(n=>!isRecord(n)||n.number!==Number(tokens[0]))||
+      ["strings","containers","booleans"].some(k=>!Array.isArray((d.constraints as Record<string,unknown>)[k])||
+        ((d.constraints as Record<string,unknown[]>)[k]).length))return null;
+  const empty={containers:[],strings:[],numbers:[],booleans:[]};
+  const frame=normalizeCommerceSemanticFrame(decodeCommerceSemanticWire({
+    ...raw,...empty,operation:"ASK_FACT",demands:[{...d,question:source,source_quote:source}],
+  }));
+  const demand=frame?.demands?.[0];
+  if(!frame||!demand||demand.customer_correction||demand.explicit_negations.length||
+     demand.ambiguity.is_ambiguous||!demand.requested_facts.length||frame.entities.length||
+     frame.customer_facts?.length||frame.customer_correction||frame.additive)return null;
+  return frame;
 }
 
 function clean(value: unknown, max = 3000): string {
@@ -619,6 +701,17 @@ export async function interpretCommerceSemantics(
     };
   }
   if (!frame) {
+    const policy = contractRejection==="wire_context_nodes" && !recentIds.length &&
+      !recoveredIds.length && !persistentStateSummary && latest===fullSemanticText(input.source_content ?? input.latest)
+      ? independentPolicyRead(parsed,latest) : null;
+    if(policy){
+      console.warn(JSON.stringify({event:"semantic_policy_projection",original_rejection:contractRejection,
+        state_mutation:false,merchant_evidence_granted:false,additional_model_attempts:0}));
+      return {success_evidence:{...await captureFailure(),contract:"c3-semantic-success-evidence-v1",
+        normalization_receipts:[],original_contract:{verdict:"REJECTED_RECOVERED",rejection:contractRejection??null,
+        diagnostic:contractDiagnostic??null}},input_receipt,frame:policy,source:"semantic_model",
+        failure_code:null,request_id:result.request_id};
+    }
     // Inspect the original wire, not the first error or a recovered projection.
     // A malformed entity must not mask/discard another malformed fact evidence.
     if (semanticFactEvidencePresence(parsed) !== "absent") return {
