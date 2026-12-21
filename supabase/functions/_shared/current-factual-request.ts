@@ -1108,33 +1108,51 @@ function isSubjectlessPriceFacet(quote: string): boolean {
   return /^(?:(?:how\s+much|what\s+(?:is\s+)?(?:the\s+)?(?:price|cost)|price|cost)(?:\s+(?:is\s+it|does\s+it\s+cost|per\s+(?:person|seat|month|session|class|year)))?|(?:幾錢|几钱|多少錢|多少钱|價錢|价钱|價格|价格|收費|收费)(?:\s*(?:一個月|一个月|每月|一堂|一節|一节|一位|每人|一年|每年))?)(?:\s*(?:per\s+(?:month|session|seat|person|class|year)|a\s+(?:month|session|class)|一個月|一个月|一堂|一節|一节|每月|每年|一年))?$/iu.test(bare);
 }
 
-/** A source-local pronoun (or grammatical dummy "it") is not a
- * historical reference. Only allow the existing independent-policy read
- * when a trusted frame names a topic literally in the complete current
- * question, without customer/transaction state, prior context or ambiguity.
- * This does not grant a subject, a transaction or evidence authority. */
+/** Only a complete, current policy read can resolve an English local
+ * pointer here. Do not infer a product or use a paraphrase as evidence. */
 function sourceLocalPolicyPointer(input:ResolveCurrentFactualRequestInput,demand:CommerceSemanticDemand):boolean {
   const f=trustedFrame(input.semantic),quote=clean(demand.source_quote);
-  if(!f||f.operation!=="ASK_FACT"||f.intent!=="merchant_fact_query"||f.confidence<.72||
+  if(!f||f.operation!=="ASK_FACT"||!["merchant_fact_query","unknown"].includes(f.intent)||f.confidence<.72||
      demand.source_type!=="policy"||f.demands?.length!==1||quote!==clean(input.question)||
-     clean(demand.question)!==quote||input.request_decision?.kind!=="merchant_facts"||
+     !demand.requested_facts.some(x=>clean(x))||input.request_decision?.kind!=="merchant_facts"||
      clean(input.request_decision.merchant_request)!==quote||input.request_decision.continuation||
      input.request_decision.general_request||f.ambiguity.is_ambiguous||demand.ambiguity.is_ambiguous||
      f.ambiguity.reasons.length||demand.ambiguity.reasons.length||
      f.ambiguity.clarification_question||demand.ambiguity.clarification_question||
      f.entities.length||f.referents.length||demand.subject_refs.length||
-     f.customer_facts?.length||f.explicit_negations.length||Object.keys(demand.constraints).length||
+     f.customer_facts?.length||f.explicit_negations.length||
      input.history?.some(row=>CUSTOMER.has(String(row.role??"").toLowerCase())&&clean(row.content)!==quote)||
      input.commerce?.entities?.length||EXPLICIT_HISTORY_REFERENCE.test(quote)||
-     isSubjectlessPriceFacet(quote))return false;
-  const topic=clean(f.topic);
-  if(!validSubject(topic)||POINTER.test(topic)||!literalFactualSubject(quote,[topic]))return false;
+     isSubjectlessPriceFacet(quote)||exactProductIdentifiers(quote).length)return false;
   const pointers=[...quote.matchAll(new RegExp(POINTER.source,POINTER.flags+"g"))];
   if(pointers.length!==1||pointers[0][0].toLowerCase()!=="it")return false;
-  const at=pointers[0].index!,topicAt=quote.toLowerCase().indexOf(topic.toLowerCase());
-  // An ordinary anaphor must follow its explicit noun phrase. A dummy it
-  // must be in an overt copular question with an infinitival topic.
-  return topicAt>=0&&(topicAt<at||/\b(?:is|was|would|could)\s+it\b[^?!.]{0,100}\bto\s+/iu.test(quote)&&topicAt>at);
+  const at=pointers[0].index!,topic=clean(f.topic);
+  if(topic&&(!validSubject(topic)||POINTER.test(topic)||!literalFactualSubject(quote,[topic])))return false;
+  // A provider paraphrase can confirm extraposition, never supply
+  // search terms. Require the source clause and all condition values
+  // to survive without introducing a different subject.
+  const normalized=norm(demand.question);
+  const before=quote.slice(0,at);
+  const infinitive=/\b(?:is|was|would|could)\s+it\b[^?!.]{0,100}\bto\s+(.+)/iu.exec(quote);
+  if(infinitive){
+    if(topic && clean(demand.question)===quote && !Object.keys(demand.constraints).length)
+      return norm(quote).indexOf(norm(topic))>at;
+    const clause=norm(infinitive[1]).replace(/[?？]+$/u,"");
+    return !POINTER.test(normalized) && !!clause && normalized.includes(clause) &&
+      Object.keys(demand.constraints).length>0 &&
+      Object.entries(demand.constraints).every(([key,v])=>
+        !["name","model","sku","subject"].includes(key) &&
+        (typeof v==="number"||typeof v==="string") && !!clean(String(v)) &&
+        normalized.includes(norm(String(v))));
+  }
+  if(clean(demand.question)!==quote||Object.keys(demand.constraints).length)return false;
+  if(topic)return before.toLowerCase().includes(topic.toLowerCase());
+  // A local object needs an unambiguous introduction and a subsequent
+  // change of grammatical subject. It does not become a stored identity.
+  const introductions=[...before.matchAll(/\b(?:a|an)\s+([\p{L}-]+)\b/giu)];
+  if(introductions.length!==1||!validSubject(introductions[0][1]))return false;
+  const tail=before.slice(introductions[0].index!+introductions[0][0].length);
+  return !/[?!.;,]/u.test(tail)&&/\b(?:i|we)\s+\p{L}+/iu.test(tail);
 }
 
 /** A deterministic fallback for a complete current merchant question. Run only
@@ -1142,6 +1160,7 @@ function sourceLocalPolicyPointer(input:ResolveCurrentFactualRequestInput,demand
  * provider ambiguity and write-side state authority remain immutable. */
 function independentSourceQuestion(input: ResolveCurrentFactualRequestInput, demand: CommerceSemanticDemand): boolean {
   const f=input.semantic!, quote=clean(demand.source_quote), full=clean(input.question);
+  const localPointer=POINTER.test(quote) && sourceLocalPolicyPointer(input,demand);
   if (!clean(input.trusted_company_id) || !clean(input.source_message_id) ||
       input.memory && input.memory.company_id!==input.trusted_company_id ||
       !quote || !full.includes(quote) || f.confidence<.62 ||
@@ -1150,7 +1169,7 @@ function independentSourceQuestion(input: ResolveCurrentFactualRequestInput, dem
       f.customer_correction || demand.customer_correction || demand.explicit_negations.length ||
       (f.customer_facts?.length??0)>0 ||
       [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].some(x=>!["none","unknown"].includes(x)) ||
-      (POINTER.test(quote)&&!sourceLocalPolicyPointer(input,demand)) || EXPLICIT_HISTORY_REFERENCE.test(quote) ||
+      (POINTER.test(quote)&&!localPointer) || EXPLICIT_HISTORY_REFERENCE.test(quote) ||
       LIFECYCLE_BOUNDARY.test(quote) || TOPIC_BOUNDARY.test(quote) ||
       EXPLICIT_COMPARISON.test(quote) || isPersonalOrderStatusRequest(quote) ||
       /[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:order|invoice|payment|refund|reservation|account)\s*(?:id|number|#)|(?:訂單|订单|賬戶|账户|付款|退款)(?:編號|编号|號碼|号码)/iu.test(quote)) return false;
@@ -1224,7 +1243,7 @@ function independentSourceQuestion(input: ResolveCurrentFactualRequestInput, dem
     (quotedSemanticTopic || Object.entries(demand.constraints).some(([key,v])=>
       !["name","model","sku","subject"].includes(key) && typeof v==="string" &&
       clean(v).length>=2 && norm(v)!==norm(quote) && norm(quote).includes(norm(v))));
-  const nominalOnly = !scopedPolicy && /^[^?？!！。]{2,60}[?？]$/u.test(quote) && !sourceBoundSubjectlessPolicy &&
+  const nominalOnly = !scopedPolicy && !localPointer && /^[^?？!！。]{2,60}[?？]$/u.test(quote) && !sourceBoundSubjectlessPolicy &&
     !/(?:怎|點|点|邊度|边度|如何|介紹|介绍|解釋|解释|設定|设置|查|睇|看|有冇|有沒有|有没有|收費|收费|多少|幾錢|几钱|怎麼|怎么|是否|能否|可否|\b(?:how|what|when|where|which|can|does|is|are|do|tell|explain|introduce)\b)/iu.test(quote);
   const missingReferent = /^(?:邊個|边个|哪個|哪个|哪種|哪种|which|what)\s*(?:牌子|品牌|brand)/iu.test(quote) &&
     currentTopic.length===0 && !quotedSemanticTopic;

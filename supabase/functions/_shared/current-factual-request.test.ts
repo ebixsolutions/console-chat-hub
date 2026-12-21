@@ -1680,3 +1680,34 @@ Deno.test("source-local public policy pointer reads once without an invented his
  const missing=resolveCurrentFactualRequest({question:"Can I return it?",semantic:forbidden,request_decision:resolveCustomerRequestDecision("Can I return it?",forbidden),source_message_id:"fresh",trusted_company_id:"company"});
  assert(missing.needs_subject_clarification||!missing.kb_required,"unquoted topic invented");
 });
+
+Deno.test("standalone policy grammar works without optional semantic labels",()=>{
+ for(const [question,paraphrase] of [
+   ["At 16, is it possible to attend workshops?","Can a person aged 16 attend workshops?"],
+   ["May I exchange a pass after I validated it?","May I exchange a pass after I validated it?"],
+ ]){
+   const item=demand(question,"policy",["eligibility"]);
+   item.question=paraphrase;
+   if(question.includes("16"))item.constraints={minimum:16};
+   const semantic=demanded(item);
+   semantic.intent="unknown";semantic.language="en";
+   const decision=resolveCustomerRequestDecision(question,semantic);
+   const input={question,semantic,request_decision:decision,source_message_id:"new",trusted_company_id:"company"};
+   const result=resolveCurrentFactualRequest(input);
+   assert(result.kb_required&&!result.needs_subject_clarification,JSON.stringify(result));
+   equal(result.demands[0].subjects,[]);
+   equal(result.demands[0].question,question);
+   assert(!result.transaction_required,"policy granted transaction");
+   item.constraints={unverified:999};
+   const rejected=resolveCurrentFactualRequest(input);
+   assert(!rejected.kb_required||rejected.needs_subject_clarification,"unsupported condition");
+ }
+});
+Deno.test("unresolved pointer is never a standalone policy lookup",()=>{
+ for(const question of ["Can I exchange it?","Is it eligible?","Can I use it after I renew it?","Is it possible to renew?"]){
+   const semantic=demanded(demand(question,"policy",["eligibility"]));
+   semantic.intent="unknown";semantic.language="en";
+   const result=resolveCurrentFactualRequest({question,semantic,request_decision:resolveCustomerRequestDecision(question,semantic),source_message_id:"new",trusted_company_id:"company"});
+   assert(result.needs_subject_clarification||!result.kb_required,question);
+ }
+});
