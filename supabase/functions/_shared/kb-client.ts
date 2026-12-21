@@ -673,15 +673,17 @@ export async function fetchKBRag(
     };
   }
 
-  const requestBody = JSON.stringify({
+  const parameters = {
     query,
     company_id: companyId,
     candidate_top_k: Math.max(queryInput.top_k, 10),
     max_documents: KB_MAX_DOCUMENT_CANDIDATES,
     max_summary_chunks: 1,
     max_full_content_chunks: 3,
-    score_threshold: 0.6,
-  });
+  };
+  let emptyResponse: Response | undefined;
+  const attemptSearch = async (attempt:1|2, previous?:Response):Promise<KBRagResponse> => {
+  const requestBody = JSON.stringify({...parameters,score_threshold:attempt===1 ? 0.60 : 0.40});
   const transportMs = kbTransportWindow(scope, opts?.timeoutMs);
   const admissionBudget = createKBRequestBudget(KB_ADMISSION_TIMEOUT_MS, opts?.signal);
   let credential: KBCredential;
@@ -768,7 +770,7 @@ const result = await fetch(input, init);
       body: requestBody,
       signal: controller.signal,
     };
-    response = await accountedModelFetch(createClient(Deno.env.get("SUPABASE_URL")!, getSupabaseAdminKey()), {companyId:scope.aiCompanyId, legacyAuthority:scope.legacyAuthority, conversationId:opts?.uatContext?.conversationId ?? null, operationId:opts?.uatContext?.operationId ?? "", provider:"singapore-kb",purpose:"kb_embedding",slot:"context-search",attempt:1,request:requestBody},endpointCfg.ragUrl,init,observedFetch,()=>{
+    response = await accountedModelFetch(createClient(Deno.env.get("SUPABASE_URL")!, getSupabaseAdminKey()), {companyId:scope.aiCompanyId, legacyAuthority:scope.legacyAuthority, conversationId:opts?.uatContext?.conversationId ?? null, operationId:opts?.uatContext?.operationId ?? "", provider:"singapore-kb",purpose:"kb_embedding",slot:"context-search",attempt,request:requestBody},endpointCfg.ragUrl,init,observedFetch,()=>{
       admissionBudget.check();
       finishAdmission();
       phase="rag_transport";
@@ -785,7 +787,8 @@ const result = await fetch(input, init);
       ));
       phase="accounting_admission"; admissionStarted=Date.now(); admissionOpen=true; diagnostic.event(phase,"start");
       return headers;
-    });
+    },previous);
+    const admittedResponse=response;
     // Managed KB authority is independent of Frankie-only Preview permits.
     // It is minted only after the original admission and actual HTTP response,
     // using the exact Vault-bound request and a fresh mapping revision check.
@@ -795,6 +798,7 @@ const result = await fetch(input, init);
       response=await bindManagedRagApiResponse(response,managedRead,requestBody,endpointCfg.ragUrl);
       managedCredentialReads.delete(credential);
     }
+    if (attempt===1) emptyResponse=admittedResponse;
     if (bindingStarted) diagnostic.event("response_binding", "complete", { duration_ms: Date.now() - bindingStarted });
 
   } catch (error) {
@@ -931,4 +935,23 @@ const normalizedReceipt=await captureKBRawEvidence(requestBody,rawResponseBody,r
     return {success:false,chunks:[],citations:[],documents:[],error_code:"KB_TIMEOUT",failure:executionFailure("LLM_TIMEOUT",{stage:"timeout"})};
   } finally { admissionBudget.dispose(); }
 
+  };
+  const first=await attemptSearch(1);
+  const receipt=first.audit_receipt;
+  // An empty projection is insufficient: also verify the original transport.
+  // Never retry a withheld, inconsistent, timed-out or failed response.
+  if(!emptyResponse || !first.success || first.error_code || first.failure?.code!=="KB_NO_MATCH" ||
+     first.documents.length || first.chunks.length || first.citations.length || opts?.signal?.aborted ||
+     receipt?.capture_origin!=="UPSTREAM_HTTP" || receipt.capture_state!=="CAPTURED" ||
+     !receipt.body_complete || receipt.http_status!==200 || !receipt.response_json_raw) return first;
+  let raw;
+  try { raw=JSON.parse(receipt.response_json_raw); } catch { return first; }
+  const source=parseAggregationResponse(raw);
+  if(!source.ok || source.contextFound || raw.query!==query || raw.error || raw.error_code ||
+     raw.privacy_blocked || raw.blocked || raw.llm_context?.combined_text?.trim?.() ||
+     [raw.company_id,raw.tenant_id,raw.kb_tenant_id].some(v=>v!==undefined&&String(v)!==String(companyId)))return first;
+  // Same immutable request parameters. Start a new admission and re-resolve
+  // credentials, tenant scope, accounting, abort signal and response authority.
+  if(singaporeCompanyIdFromScope(scope)!==companyId)return first;
+  return await attemptSearch(2,emptyResponse);
 }

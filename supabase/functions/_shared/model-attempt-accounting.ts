@@ -59,12 +59,27 @@ const endpoint="https://py.ebixmall.com/py-knowledge-base/api/v1/rag/context-sea
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export type OriginalPreviewKBPermit=object;
 
+// Only a bound empty response in this process can authorize a second
+// authenticated search. Recreate all normal permits, never reuse the first.
+const emptySearches=new WeakMap<Response,ModelAttempt>();
+const secondSearches=new WeakSet<object>();
+function authorizeSecondSearch(previous:Response|undefined,meta:ModelAttempt){
+  const prior=previous && emptySearches.get(previous);
+  if(previous)emptySearches.delete(previous);
+  if(!prior || meta.attempt!==2 || prior.attempt!==1 || prior.companyId!==meta.companyId ||
+    prior.conversationId!==meta.conversationId || prior.operationId!==meta.operationId ||
+    prior.legacyAuthority!==meta.legacyAuthority || prior.provider!==meta.provider ||
+    prior.purpose!==meta.purpose || prior.slot!==meta.slot ||
+    JSON.stringify({...JSON.parse(prior.request),score_threshold:0.40})!==meta.request)
+    throw new ModelAccountingError("UAT_REMOTE_BOUND_UNVERIFIED");
+  secondSearches.add(meta);
+}
 export async function authorizeOriginalPreviewKB(db:any,meta:{companyId:string|null;conversationId:string|null;provider:string;purpose:string;slot:string;attempt:number;request:string},url:string,init:RequestInit):Promise<OriginalPreviewKBPermit|null> {
-  if(!meta.companyId || !meta.conversationId || meta.provider!=="singapore-kb" || meta.purpose!=="kb_embedding" || meta.slot!=="context-search" || meta.attempt!==1 || url!==endpoint || init.method!=="POST" || String(init.body)!==meta.request || new TextEncoder().encode(meta.request).length>8192)return null;
+  if(!meta.companyId || !meta.conversationId || meta.provider!=="singapore-kb" || meta.purpose!=="kb_embedding" || meta.slot!=="context-search" || meta.attempt!==(secondSearches.has(meta)?2:1) || url!==endpoint || init.method!=="POST" || String(init.body)!==meta.request || new TextEncoder().encode(meta.request).length>8192)return null;
   let grant:any,request:any,map:any;
   try {grant=JSON.parse(Deno.env.get("ORIGINAL_WIDGET_PREVIEW_KB_AUTHORIZATION")??"null");request=JSON.parse(meta.request);map=JSON.parse(Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON")??"null");}catch{return null;}
   if(![1,2,3,4].includes(grant?.version) || !Array.isArray(grant.bindings) || grant.bindings.length>(grant.version>=3?20:grant.version===2?1:2) || Object.keys(grant).some(k=>!["version","bindings"].includes(k)) || !map || Array.isArray(map))return null;
-  if(typeof request?.query!=="string" || !request.query.trim() || new TextEncoder().encode(request.query).length>2048 || !Number.isSafeInteger(request.company_id) || request.company_id<1 || Object.keys(request).some(k=>!["query","company_id","candidate_top_k","max_documents","max_summary_chunks","max_full_content_chunks","score_threshold"].includes(k)) || !Number.isInteger(request.candidate_top_k) || request.candidate_top_k<1 || request.candidate_top_k>50 || request.max_documents!==10 || request.max_summary_chunks!==1 || request.max_full_content_chunks!==3 || request.score_threshold!==0.6)return null;
+  if(typeof request?.query!=="string" || !request.query.trim() || new TextEncoder().encode(request.query).length>2048 || !Number.isSafeInteger(request.company_id) || request.company_id<1 || Object.keys(request).some(k=>!["query","company_id","candidate_top_k","max_documents","max_summary_chunks","max_full_content_chunks","score_threshold"].includes(k)) || !Number.isInteger(request.candidate_top_k) || request.candidate_top_k<1 || request.candidate_top_k>50 || request.max_documents!==10 || request.max_summary_chunks!==1 || request.max_full_content_chunks!==3 || request.score_threshold!==(secondSearches.has(meta)?0.40:0.60))return null;
   const tenant=String(request.company_id);
   if(String(map[meta.companyId])!==tenant)return null;
   const ticket=await db.from("conversations").select("id,company_id,channel_config_id,metadata_source,status,assigned_agent_id").eq("id",meta.conversationId).eq("company_id",meta.companyId).maybeSingle();
@@ -159,7 +174,7 @@ async function inboxBinding(db:AccountingRpc,meta:ModelAttempt,checked?:InboxIde
 }
 async function authorizeInboxKB(db:AccountingRpc,meta:ModelAttempt,url:string,init:RequestInit,b:any):Promise<OriginalPreviewKBPermit> {
   if((b._live || b._api) && (!validLiveRagCredential(init,b.tenant_id) || Object.keys(b).some(k=>!["_grant_version","_live","_api","actor_id","company_id","channel_id","tenant_id","endpoint","provider","purpose","operations","allow_assist","allow_semantic_context","remote_mode","allow_remote_embedding",...(b._api?["rag_api_contract","accepted_remote_risk"]:["evidence_reference"])].includes(k))))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");let r:any;try{r=JSON.parse(meta.request);}catch{throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");}
-  if(meta.provider!=="singapore-kb" || meta.purpose!=="kb_embedding" || meta.slot!=="context-search" || meta.attempt!==1 || url!==endpoint || init.method!=="POST" || String(init.body)!==meta.request || new TextEncoder().encode(meta.request).length>8192 || typeof r.query!=="string" || !r.query.trim() || new TextEncoder().encode(r.query).length>2048 || String(r.company_id)!==b.tenant_id || !Number.isSafeInteger(r.company_id) || Object.keys(r).some(k=>!["query","company_id","candidate_top_k","max_documents","max_summary_chunks","max_full_content_chunks","score_threshold"].includes(k)) || !Number.isInteger(r.candidate_top_k) || r.candidate_top_k<1 || r.candidate_top_k>50 || r.max_documents!==10 || r.max_summary_chunks!==1 || r.max_full_content_chunks!==3 || r.score_threshold!==0.6)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
+  if(meta.provider!=="singapore-kb" || meta.purpose!=="kb_embedding" || meta.slot!=="context-search" || meta.attempt!==(secondSearches.has(meta)?2:1) || url!==endpoint || init.method!=="POST" || String(init.body)!==meta.request || new TextEncoder().encode(meta.request).length>8192 || typeof r.query!=="string" || !r.query.trim() || new TextEncoder().encode(r.query).length>2048 || String(r.company_id)!==b.tenant_id || !Number.isSafeInteger(r.company_id) || Object.keys(r).some(k=>!["query","company_id","candidate_top_k","max_documents","max_summary_chunks","max_full_content_chunks","score_threshold"].includes(k)) || !Number.isInteger(r.candidate_top_k) || r.candidate_top_k<1 || r.candidate_top_k>50 || r.max_documents!==10 || r.max_summary_chunks!==1 || r.max_full_content_chunks!==3 || r.score_threshold!==(secondSearches.has(meta)?0.40:0.60))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
   const token={};permits.set(token,{managedRevision:b._managedRevision,company:meta.companyId!,actor:b.actor_id,channel:b.channel_id,tenant:b.tenant_id,endpoint,request:meta.request,runtime:b._api?RAG_API_MODE:b._live?LIVE_METADATA_MODE:b.remote_runtime_sha256,authorization:Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")!,authorizationKey:"AUTHENTICATED_INBOX_KB_AUTHORIZATION",expires:Date.now()+60000,verified:false,used:false,...(b._api?{apiPolicy:ragApiPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:b._live?{livePolicy:liveMetadataPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:{evidence:queryEmbeddingEvidence(b)!})});return token;
 }
 /** A separate, default-denied interpretation permission. This never grants
@@ -206,6 +221,7 @@ export async function accountedModelFetch(
   upstream: typeof fetch = fetch,
   onDispatch?: () => void,
   prepare?: (mode: "legacy" | "uat" | "authenticated_preview" | "authenticated_inbox", permit?:OriginalPreviewKBPermit) => Promise<Record<string,string>>,
+  previousSearch?:Response,
 ): Promise<Response> {
   init.signal?.throwIfAborted();
   let checkedInbox:InboxIdentity|undefined;
@@ -217,6 +233,11 @@ export async function accountedModelFetch(
     // A failed provider transport is not an admission denial. Unknown outcomes
     // have already been durably paused by uatFetch before this error returns.
     throw e;
+  }
+  if(meta.provider==="singapore-kb" && meta.attempt===2 &&
+     (mode==="authenticated_preview" || mode==="authenticated_inbox")){
+    meta={...meta};
+    authorizeSecondSearch(previousSearch,meta);
   }
   let kbPermit:OriginalPreviewKBPermit|undefined;
   let inboxSemanticGrant:string|undefined;
@@ -309,6 +330,7 @@ export async function accountedModelFetch(
       const bound=await bindRagApiResponse(response,s.apiPolicy);
       if(!currentPermitEvidence(s) || Deno.env.get(s.authorizationKey)!==s.authorization)throw new ModelAccountingError("UAT_REMOTE_BOUND_UNVERIFIED");
       if(mode==="authenticated_inbox" && bound.grounded && meta.legacyAuthority)inboxGrounded.set(meta.legacyAuthority,{authorization:s.authorization,expires:s.expires});
+      if(!bound.grounded && bound.response.ok && meta.attempt===1)emptySearches.set(bound.response,{...meta});
       return bound.response;
     }
     if(s.livePolicy){
