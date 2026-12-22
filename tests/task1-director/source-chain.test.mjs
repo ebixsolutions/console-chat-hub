@@ -350,13 +350,40 @@ test('Task1C source-recorded price is resolved before the secondary retrieval-sc
 });
 
 
+test('Task1C adapter receives the projected query or the first eligible fallback', async()=>{
+ const source=task1SourceRead('supabase/functions/generate-reply/index.ts','utf8');
+ const blocks=source.match(/const userQuery = [^;]+;\s*const _kbRequestContract = [^;]+;\s*ragResult = [^;]+;/g);
+ assert.equal(blocks?.length,1);
+ const {projectSemanticKbTransportQuery}=await import('../../supabase/functions/_shared/current-factual-request.ts');
+ // Execute the handler's actual dispatch block. Only receipt and adapter I/O are intercepted.
+ const dispatch=new Function('projectSemanticKbTransportQuery',`return async (
+   _currentFactualRequest,_catalogueFollowup,_c3ServicePlan,_productKbContract,_semanticRetrieval,
+   currentFactualRequestReceipt,callKBAdapter,conversation_id,_kbTenantResult,requestSignal,source_message_id
+ )=>{let ragResult; ${blocks[0]} return ragResult;}`)(projectSemanticKbTransportQuery);
+ const current={applicable:true,interpretation_source:'semantic_demands',query:'raw',missing_evidence:[],
+   demands:[{id:'d',source_type:'product',question:'scope',source_quote:'scope',subjects:['subject'],
+     requested_facts:['field'],constraints:{},explicit_negations:[],ambiguity:{is_ambiguous:false}}]};
+ for(const [request,catalogue,plan,product,semantic,expected] of [
+   [current,'c','p','b','s','scope. subject. field'],
+   [{...current,applicable:false},'c','p','b','s','c'],
+   [null,'','p','b','s','p'],[null,null,'','b','s','b'],[null,null,'',null,'s','s'],
+   [null,null,'',null,null,null],[{...current,demands:[]},'c','p','b','s',null]
+ ]){
+   const receipts=[],sent=[];
+   await dispatch(request,catalogue===null?null:{request:catalogue},{kb_query:plan},product?{query:product}:null,
+     {query:semantic},async(r,q,id)=>receipts.push([r,q,id]),async(...args)=>sent.push(args),TID,{scope:CID},null,SRC);
+   assert.deepEqual(receipts,expected?[[request,expected,SRC]]:[]);
+   assert.deepEqual(sent,expected?[[TID,expected,CID,null,SRC]]:[]);
+ }
+});
+
 test('Task1C catalogue source answers share safe consumer wiring and real fresh-query followup',()=>{
  const handler=task1SourceRead('supabase/functions/generate-reply/index.ts','utf8');
  const assist=task1SourceRead('supabase/functions/agent-assist/index.ts','utf8');
  assert.match(handler,/resolveCatalogueVariantFollowup\(_h1LastMsg/);
  assert.match(handler,/_currentFactualRequest = resolveCurrentFactualRequest\(\{\s*question: _semanticRequestQuestion,/,
    'source-bound catalogue variants enter the same current request resolver');
- assert.match(handler,/const userQuery = \(_currentFactualRequest\?\.applicable\s*\? _currentFactualRequest\.query\s*: _catalogueFollowup\?\.request \|\| _c3ServicePlan\.kb_query \|\| _productKbContract\?\.query \|\| _semanticRetrieval\.query\) \?\? "";/,
+ assert.match(handler,/const userQuery = \(_currentFactualRequest\?\.applicable\s*\? projectSemanticKbTransportQuery\(_currentFactualRequest\)\s*: _catalogueFollowup\?\.request \|\| _c3ServicePlan\.kb_query \|\| _productKbContract\?\.query \|\| _semanticRetrieval\.query\) \?\? "";/,
    'the current resolved question owns retrieval; catalogue and planner remain fallback paths');
  assert.match(handler,/_catalogueQuestion && !_explicitHandoffRequested && !_deferR1ForE1/);
  assert.match(handler,/catalogue_requested_facts:_catalogueQuestion\.requested_facts/);
