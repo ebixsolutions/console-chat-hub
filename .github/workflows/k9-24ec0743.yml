@@ -1,0 +1,180 @@
+name: K9 fixed checkout evidence only
+on:
+  push:
+    branches: ['diag/k9-24ec0743']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    if: github.repository == 'ebixsolutions/console-chat-hub' && github.ref == 'refs/heads/diag/k9-24ec0743' && github.run_attempt == '1' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      TARGET: 24ec0743f15f405b2b816c4f3004cb82b426ac27
+      TREE: 6deebc4008f43e85edb7024b6cfa781d158d34ac
+      REVIEW: 963b9808f260f241641b3f7b2ba70843b07e06ee
+      DENO_NO_UPDATE_CHECK: '1'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 24ec0743f15f405b2b816c4f3004cb82b426ac27
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and single-file diagnostic commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/k9"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TREE"
+          test "$(git rev-parse --is-shallow-repository)" = false
+          test "$(git show -s --format=%P "$GITHUB_SHA")" = "$REVIEW"
+          test "$(git rev-parse "$REVIEW^")" = "$TARGET"
+          file=.github/workflows/k9-24ec0743.yml
+          test "$(git diff --name-only "$REVIEW" "$GITHUB_SHA")" = "$file"
+          test -z "$(git status --porcelain)"
+          git show "$GITHUB_SHA:$file" > "$RUNNER_TEMP/k9/executed.yml"
+          git worktree add --detach "$RUNNER_TEMP/k9-auto" "$TARGET"
+          git worktree add --detach "$RUNNER_TEMP/k9-review" "$TARGET"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.0
+      - name: Preserve original isolated-runtime binary
+        run: |
+          mkdir "$RUNNER_TEMP/deno250"
+          cp "$(command -v deno)" "$RUNNER_TEMP/deno250/deno"
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.6
+      - name: Write test driver
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/k9-driver.py" <<'PYTHON'
+          import hashlib,json,os,shlex,subprocess,sys
+          from pathlib import Path
+          E=os.environ
+          base=Path.cwd()
+          tmp=Path(E['RUNNER_TEMP'])
+          out=tmp/'k9'
+          aux=tmp/'k9-review'
+          auto=tmp/'k9-auto'
+          payload=tmp/'review-input'
+          old=tmp/'deno250/deno'
+          lines=Path('.github/workflows/task-ai-abc-c3-final-gate.yml').read_text().splitlines()
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          def git(*args,root=base):
+           return subprocess.check_output(['git',*args],cwd=root)
+          def require(ok,msg):
+           if not ok: raise RuntimeError(msg)
+          def write(name,value):
+           (out/name).write_text(json.dumps(value,indent=2)+'\n')
+          def identity(stage):
+           for root in (base,auto,aux):
+            require(git('rev-parse','HEAD',root=root).decode().strip()==E['TARGET'],'head drift')
+            require(git('rev-parse','HEAD^{tree}',root=root).decode().strip()==E['TREE'],'tree drift')
+            require(not git('status','--porcelain',root=root),'dirty tracked or untracked files in '+str(root))
+           write(stage+'.json',dict(run=E['GITHUB_RUN_ID'],attempt=E['GITHUB_RUN_ATTEMPT'],job=E['GITHUB_JOB'],
+              run_head=E['GITHUB_SHA'],checkout=git('rev-parse','HEAD').decode().strip(),
+              tree=git('rev-parse','HEAD^{tree}').decode().strip(),workflow_sha256=sha((out/'executed.yml').read_bytes()),
+              reviewed_inputs=E['REVIEW'],same_head=False,policy_approved=False))
+          def command(n):
+           s=lines[n-1].strip().removeprefix('- run: ').removeprefix('run: ')
+           if s.startswith('(cd '):s=s.split(' && ',1)[1][:-1]
+           require(s.startswith(('node ','deno ','C3_','python3 tests/','npm ','npx tsc ')),str(n))
+           return s
+          def run(name,cmd,root=base):
+           log=out/(str(name)+'.log')
+           with log.open('xb') as f:
+            rc=subprocess.run(['/bin/bash','-euo','pipefail','-c',cmd],cwd=root,stdout=f,stderr=subprocess.STDOUT).returncode
+           write(str(name)+'.json',dict(command=cmd,cwd=str(root),exit=rc,sha256=sha(log.read_bytes())))
+           print(name,'exit',rc,flush=True)
+           return rc
+          normal=[308,920,921,927,929,931,933,934,935,936,937,1511,1512,1513,1515,1518,1519,1567,1568,1573,1574,1575]
+          deno=[917,1556,1557,1558,1559,1560,1561,1576]
+          require(sys.argv[1] in ('prepare','test') and os.geteuid()!=0,'invalid test context')
+          import socket
+          if sys.argv[1]=='prepare':
+           identity('before')
+           def prep(name,cmd,root=base):
+            require(run(name,cmd,root)==0,'setup failure '+str(name))
+           prep('versions','node -v && npm -v && deno --version && "$RUNNER_TEMP/deno250/deno" --version')
+           versions=(out/'versions.log').read_text().splitlines()
+           require(versions[0].startswith('v22.') and versions[2].startswith('deno 2.9.6 ') and versions[5].startswith('deno 2.5.0 '),'runtime drift')
+           prep(912,command(912))
+           for n in [926,932]:prep(n,command(n))
+           prep('sdk',"""node -e 'const p=require(process.env.RUNNER_TEMP+"/c3-console-sdk/node_modules/@supabase/supabase-js/package.json"); console.log(p.version); if(p.version!=="2.45.0")process.exit(1)'""")
+           prep('review-npm','npm ci',aux)
+           # Read only the six reviewed input blobs. No application code from the diagnostic commit.
+           policyPath='.github/scripts/c3_named_legacy_policy.json'
+           raw=git('show',E['REVIEW']+':'+policyPath)
+           require(sha(raw)=='5ef37ca606d89bba70643ef227621aba2acda1a3b695cdf872b6fc1a367dc016','policy drift')
+           p=json.loads(raw)
+           require(p['mode']=='DRAFT_NOT_APPROVED' and p['approval'] is None and p['functional_head']==E['TARGET'] and p['functional_tree']==E['TREE'],'scope')
+           require(sorted(git('diff','--name-only',E['TARGET'],E['REVIEW']).decode().splitlines())==sorted(p['allowed_ci_paths']),'input delta')
+           for path,rel in p['review_payload_locations'].items():
+            dest=payload/rel
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            dest.write_bytes(git('show',E['REVIEW']+':'+path))
+           require((payload/'checker.streams.review.mjs').read_bytes()==Path('.github/scripts/c3_named_legacy_checker.mjs').read_bytes(),'checker drift')
+           # Populate caches with dependency resolution only. Every test command is subsequently run unchanged.
+           for n in normal+deno:
+            cmd=command(n)
+            if cmd.startswith(('deno test ','deno check ')):
+             prep('cache-'+str(n),cmd.replace('deno test ','deno test --no-run ',1),auto if n in deno else base)
+           prep('cache-review',command(1556),aux)
+           for name,g in p['groups'].items():
+            exe=str(old) if g['native_deno_version']=='2.5.0' else 'deno'
+            prep('cache-'+name,shlex.join([exe,'test','--no-run',*g['args'][1:]]),aux)
+           identity('ready')
+           sys.exit(0)
+          require([n for _,n in socket.if_nameindex()]==['lo'],'network isolation')
+          identity('isolated')
+          E['C3_CONSOLE_SDK_ROOT']=str(tmp/'c3-console-sdk')
+          E['C3_REVIEW_DENO_2_5_0']=str(old)
+          rc=run('review','node "$RUNNER_TEMP/review-input/checker.streams.review.mjs" review "$RUNNER_TEMP/review-input/policy.streams.review.json" "$PWD" "$RUNNER_TEMP/k9/native"',aux)
+          del E['C3_CONSOLE_SDK_ROOT']
+          failed=[n for n in normal+deno if run(n,command(n),auto if n in deno else base)]
+          identity('after')
+          write('result.json',dict(review_exit=rc,failed=failed,approval=False))
+          sys.exit(1 if failed or rc else 0)
+          PYTHON
+      - name: Prepare dependencies and preload Deno modules without running tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/env -i PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_JOB="$GITHUB_JOB" TARGET="$TARGET" TREE="$TREE" \
+            REVIEW="$REVIEW" CI=true NO_COLOR=1 DENO_NO_UPDATE_CHECK=1 npm_config_audit=false \
+            npm_config_registry=https://registry.npmjs.org/ DENO_DIR="$RUNNER_TEMP/k9-deno" \
+            python3 "$RUNNER_TEMP/k9-driver.py" prepare
+      - name: Run tests with loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo /usr/bin/unshare --net -- /bin/bash -euc '
+            /usr/sbin/ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs /usr/bin/env -i "${@:3}"
+          ' k9 "$(id -u)" "$(id -g)" PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            GITHUB_WORKSPACE="$GITHUB_WORKSPACE" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" GITHUB_JOB="$GITHUB_JOB" TARGET="$TARGET" TREE="$TREE" \
+            REVIEW="$REVIEW" CI=true NO_COLOR=1 DENO_NO_UPDATE_CHECK=1 npm_config_offline=true \
+            DENO_DIR="$RUNNER_TEMP/k9-deno" python3 "$RUNNER_TEMP/k9-driver.py" test
+      - name: Seal logs even on failure
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/k9"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS >/dev/null
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: k9-24ec0743-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/k9/
+          if-no-files-found: error
+          retention-days: 7
