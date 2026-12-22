@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "legacy_error_only": "registered-0257dc25-v1",
-  "mode": "DRAFT_NOT_APPROVED",
+  "mode": "OWNER_APPROVED_EFFECTIVE",
   "functional_head": "24ec0743f15f405b2b816c4f3004cb82b426ac27",
   "functional_tree": "6deebc4008f43e85edb7024b6cfa781d158d34ac",
   "baseline_native_head": "eaaf48d5ed6a73f0392053250a20b408f4f8f6d5",
@@ -14,7 +14,7 @@
   "historical_approval": {"owner_receipt_sha":"a6eb1423bb7f8590e4aefb50d70682165d13a49e","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"012b1769aaafe7c710f30686d06c9d669178c55c","functional_ci_run_id":45596191823,"supervisor_review_receipt_sha":"2e0346af4925ec009ea5744f4584917135bb55c9","reviewed_payload_digest":"2551d1c74ba5f936a514c0f590ae4544f9c0a4153861e8f4635bcbe0ca2e62fb"},
   "baseline_isolated_job": 149014816827,
   "fingerprint_disposition": {"P1-LEGACY-09":"Supervisor a9b6abaf","P1-LEGACY-12":"Supervisor a9b6abaf","P1-LEGACY-19":"Owner amendment 7e86281cd83b51662689eda0c7d8a2f91ec4f6aa; Supervisor cf81d945a73354661c612efc8581e3b14b258f13; Director 6c06728fd3dcf1ea0b78ce0110cdcfbaadc7d3e2; official run 46592484291 attempt1 (FAILURE retained). Intended ID22 industry-neutral wording only. Old error_sha256 d046dbc8db243857f55ee21a793509935e720eea8b0a0c6452cca4f2ea413bc6; actual 523442a66662d36ebf25905e4b3f2653fcd632b2f57cd25a9394b2a31e022109; registration2788:6 and sites42:17,2834:3 unchanged; raw FAIL retained, counted_as_pass=false. Other19 fingerprints unchanged."},
-  "approval": null,
+  "approval": {"owner_receipt_sha":"d57eb20bee0fa863d2a4e7f449aa9298439700ad","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"24ec0743f15f405b2b816c4f3004cb82b426ac27","functional_ci_run_id":50989059117,"supervisor_review_receipt_sha":"abb7ec7a876cdc97cb74a7b5391b22f904a5068f","reviewed_payload_digest":"a30e98c9afd32e9fe66c640fa1fe615121c56a198772f29b82069761cc7538db"},
   "existing_owner_named_ids": [
     "P1-LEGACY-10",
     "P1-LEGACY-11",
