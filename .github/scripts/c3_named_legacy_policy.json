@@ -1,9 +1,9 @@
 {
   "schema_version": 3,
   "legacy_error_only": "registered-0257dc25-v1",
-  "mode": "OWNER_APPROVED_EFFECTIVE",
-  "functional_head": "0bb8adca40fece66ac5fd37daccd537d9e9eb9b7",
-  "functional_tree": "b5ca6b569de4af8bba0bfa0219e7b300131d406a",
+  "mode": "DRAFT_NOT_APPROVED",
+  "functional_head": "24ec0743f15f405b2b816c4f3004cb82b426ac27",
+  "functional_tree": "6deebc4008f43e85edb7024b6cfa781d158d34ac",
   "baseline_native_head": "eaaf48d5ed6a73f0392053250a20b408f4f8f6d5",
   "baseline_run": 48505060888,
   "baseline_job": 149011111749,
@@ -14,7 +14,7 @@
   "historical_approval": {"owner_receipt_sha":"a6eb1423bb7f8590e4aefb50d70682165d13a49e","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"012b1769aaafe7c710f30686d06c9d669178c55c","functional_ci_run_id":45596191823,"supervisor_review_receipt_sha":"2e0346af4925ec009ea5744f4584917135bb55c9","reviewed_payload_digest":"2551d1c74ba5f936a514c0f590ae4544f9c0a4153861e8f4635bcbe0ca2e62fb"},
   "baseline_isolated_job": 149014816827,
   "fingerprint_disposition": {"P1-LEGACY-09":"Supervisor a9b6abaf","P1-LEGACY-12":"Supervisor a9b6abaf","P1-LEGACY-19":"Owner amendment 7e86281cd83b51662689eda0c7d8a2f91ec4f6aa; Supervisor cf81d945a73354661c612efc8581e3b14b258f13; Director 6c06728fd3dcf1ea0b78ce0110cdcfbaadc7d3e2; official run 46592484291 attempt1 (FAILURE retained). Intended ID22 industry-neutral wording only. Old error_sha256 d046dbc8db243857f55ee21a793509935e720eea8b0a0c6452cca4f2ea413bc6; actual 523442a66662d36ebf25905e4b3f2653fcd632b2f57cd25a9394b2a31e022109; registration2788:6 and sites42:17,2834:3 unchanged; raw FAIL retained, counted_as_pass=false. Other19 fingerprints unchanged."},
-  "approval": {"owner_receipt_sha":"bd0d9a16fa16851c8dc7248dbea70d9eede69213","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"0bb8adca40fece66ac5fd37daccd537d9e9eb9b7","functional_ci_run_id":49687708950,"supervisor_review_receipt_sha":"9a53cf33cef425a732e2d13a685489c84bfbe660","reviewed_payload_digest":"48c3e48f2adf8a86c4ccc8b119d651db25eb83355ab14a9aca717ff60fb1460a","functional_ci_provenance":{"source_commit":"0257dc25dcb6e5913d5677edc7b0d80a8fadaae7","conclusion":"SUCCESS","purpose":"Ancestor only. Owner approved KB49 one-time provenance. No push or deploy grant.","is_A_evidence":false,"A_official_run":null,"exception":"Owner bd0d9a16fa16851c8dc7248dbea70d9eede69213. Supervisor b64cc599a33b290027c8dbfc9a5509c21a7fb8ed reviewed A 0bb8adca only. B review and official CI still required. aa8ba74a run 49743963487 failed 2/4."}},
+  "approval": null,
   "existing_owner_named_ids": [
     "P1-LEGACY-10",
     "P1-LEGACY-11",
@@ -8788,10 +8788,10 @@
       }
     },
     "current-factual": {
-      "inventory_origin": "OFFICIAL_RUN_48505060888_JOB_149011111749_DIAGNOSTIC_ONLY",
-      "total": 155,
+      "inventory_origin": "LOCAL_146BF9A2_DENO_2.9.6_155_UNCHANGED_PLUS_4",
+      "total": 159,
       "steps": 0,
-      "files": {"supabase/functions/_shared/current-factual-request.test.ts":{"count":155,"names_sha256":"e54c5146507142d0f76ee7b9b9ccd83c9c80ff52c880a4b3f8926e328b1e1aec"}},
+      "files": {"supabase/functions/_shared/current-factual-request.test.ts":{"count":159,"names_sha256":"556a6321d0a8d587d829c236e03fb5f5907c8b361856793c4b5df907eb6df84f"}},
       "args": [
         "test",
         "--no-lock",
@@ -15509,7 +15509,7 @@
       "baseline_count": 686,
       "total": 690,
       "names_sha256": "d79036f106c313b2bb99e14b8e7ba25a5d972bad3790f7eb3e61f547c5106def",
-      "original_handler_sha256": "c46469b293648d735e8d8dd9384552c2b6b8cc4626d9f9b3b075e6b34cf76759",
+      "original_handler_sha256": "f10553950db4086659179dfc091528116e25d278458297bcf363e7efad5aa566",
       "registry_sha256": "bd3f5c6f2a4df52d6400952e36aeedb16f437e8c5406fbb1171fd14f0b61dee3"
     },
     "guidance": {
@@ -15585,8 +15585,8 @@
     "isolated-contextual",
     "isolated-recall"
   ],
-  "final_functional_identity": {"head":"0bb8adca40fece66ac5fd37daccd537d9e9eb9b7","tree":"b5ca6b569de4af8bba0bfa0219e7b300131d406a","parent":"aa8ba74a2662043f9807ba77691eea7b45e1ff17","status":"A_NOT_RUN_ANCESTOR_PROVENANCE_ONLY"},
-  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",".github/scripts/c3_named_legacy_checker.mjs":"d6fc1df4e72bf06c0160c7c2851b49ced9795685f750e866040513ccf8841c3a",".github/scripts/c3_named_legacy_policy.json":"126ff3d3113d7d4ea67a7cb5cede681afb69559445ee1ef71f8ab56f0b492925",".github/scripts/c3_unified_production_profile.json":"c64c3e8f9f46c46ca002da9a0bddae968878b61fd0638e265135058c4294c49a",".github/scripts/c3_unified_production_source_gate.mjs":"20f4cd20fcdab85bf616bdb4de80786b355d08a86f96b93dc4e34f1e64aa07b6",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
+  "final_functional_identity": {"head":"24ec0743f15f405b2b816c4f3004cb82b426ac27","tree":"6deebc4008f43e85edb7024b6cfa781d158d34ac","parent":"146bf9a225674ea3453e17fd7860913d159df63c","status":"LOCAL_REVIEW_ONLY"},
+  "reviewed_payload_sha256": {".github/scripts/c3_director_generic_core_final_gate.mjs":"95c2cbc41171374afb9ca7822ac60b20d7e243cbe85f94ac45394ebde0a4a3b7",".github/scripts/c3_named_legacy_checker.mjs":"d6fc1df4e72bf06c0160c7c2851b49ced9795685f750e866040513ccf8841c3a",".github/scripts/c3_named_legacy_policy.json":"6efc9643ddae6cb7a6b22467bc1480e7b71f0311bbd2eae1513b05e5ef52e6bb",".github/scripts/c3_unified_production_profile.json":"f65efc10e18853a73ef4a98225e0b352cb07d9348e358c140f5b8b642c1c4129",".github/scripts/c3_unified_production_source_gate.mjs":"282772e4f58b720408ccc265f195ae22efb383910ca57a015b0351917a82beab",".github/workflows/task-ai-abc-c3-final-gate.yml":"f9127ad01c3f54ba4dfb2ac276819196e68ea589d53e6da6cd1d7ca344053184"},
   "review_payload_locations": {
     ".github/scripts/c3_named_legacy_checker.mjs": "checker.streams.review.mjs",
     ".github/scripts/c3_named_legacy_policy.json": "policy.streams.review.json",
@@ -15754,5 +15754,6 @@
       "status": "OFFICIAL_CI_EXACT_FUNCTIONAL_BASE"
     },
     "preservation": "HISTORICAL_ONLY: prior approval is not authority for this draft or a new push"
-  }
+  },
+  "repin_6_prior_approval": {"functional_head":"0bb8adca40fece66ac5fd37daccd537d9e9eb9b7","functional_tree":"b5ca6b569de4af8bba0bfa0219e7b300131d406a","approval":{"owner_receipt_sha":"bd0d9a16fa16851c8dc7248dbea70d9eede69213","ids":["P1-LEGACY-01","P1-LEGACY-02","P1-LEGACY-06","P1-LEGACY-07","P1-LEGACY-08","P1-LEGACY-09","P1-LEGACY-10","P1-LEGACY-11","P1-LEGACY-12","P1-LEGACY-13","P1-LEGACY-14","P1-LEGACY-15","P1-LEGACY-16","P1-LEGACY-17","P1-LEGACY-18","P1-LEGACY-19","P1-LEGACY-20","P1-LEGACY-21","P1-LEGACY-22","P1-LEGACY-23"],"executed_failure_semantics":true,"functional_head":"0bb8adca40fece66ac5fd37daccd537d9e9eb9b7","functional_ci_run_id":49687708950,"supervisor_review_receipt_sha":"9a53cf33cef425a732e2d13a685489c84bfbe660","reviewed_payload_digest":"48c3e48f2adf8a86c4ccc8b119d651db25eb83355ab14a9aca717ff60fb1460a","functional_ci_provenance":{"source_commit":"0257dc25dcb6e5913d5677edc7b0d80a8fadaae7","conclusion":"SUCCESS","purpose":"Ancestor only. Owner approved KB49 one-time provenance. No push or deploy grant.","is_A_evidence":false,"A_official_run":null,"exception":"Owner bd0d9a16fa16851c8dc7248dbea70d9eede69213. Supervisor b64cc599a33b290027c8dbfc9a5509c21a7fb8ed reviewed A 0bb8adca only. B review and official CI still required. aa8ba74a run 49743963487 failed 2/4."}}}
 }
