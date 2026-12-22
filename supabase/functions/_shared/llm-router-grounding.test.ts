@@ -189,3 +189,24 @@ for (const [label, answer, expected] of [
   assert(result.ok === expected, label + ": " + JSON.stringify(result));
   if (!expected) assert(!result.ok && result.reason === "internal_cost_field_disclosure", label + ": wrong rejection reason");
 });
+
+Deno.test("evidence-only boundaries keep whole identifiers and dimension spans", () => {
+  for (const [code, label, size] of [
+    ["27-WAVE","船程服務","46"], ["42-ARC","展覽門票","18"], ["86-LENS","攝影器材","75"],
+  ]) {
+    const source = "Plan "+code+"／"+label+" "+size+" 公分，±2–5 公分誤差。 HK$1500";
+    const check = (answer:string) => validateExactFactGrounding(answer,source).ok;
+    assert(check(code),code);
+    assert(check(size+" cm (±2–5 cm)"),"whole source spans");
+    for (const wrong of ["88-MISSING",code.slice(1),code.slice(0,-1),code+"X","15 cm",
+      size+" mm",size+" kg","5 cm","±1–5 cm","2–5 cm","HK$15","HK$150","US$1500"]) {
+      assert(!check(wrong), "unsupported "+wrong);
+    }
+    for (const wrong of ["X"+code+"／"+label,code+"-A／"+label,code+"/AB12",code+"／AB12"])
+      assert(!validateExactFactGrounding(code,wrong).ok,"partial "+wrong);
+  }
+  assert(!validateExactFactGrounding("3 cm","36 公分").ok,"number prefix");
+  assert(!validateExactFactGrounding("36 cm","136 公分").ok,"number suffix");
+  assert(!validateExactFactGrounding("36 cm","9.36 公分").ok,"decimal suffix");
+  assert(!validateExactFactGrounding("3 cm","36 公分，±1–3 公分誤差").ok,"range endpoint");
+});

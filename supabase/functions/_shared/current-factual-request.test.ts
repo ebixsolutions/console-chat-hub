@@ -1711,3 +1711,27 @@ Deno.test("unresolved pointer is never a standalone policy lookup",()=>{
    assert(result.needs_subject_clarification||!result.kb_required,question);
  }
 });
+
+Deno.test("standalone scoped reads discard nonliteral facet labels only",()=>{
+ for(const [q,facet,scope] of [
+   ["Any extra charge to visit North Island?","visiting","North Island"],
+   ["Any surcharge to attend a pottery class?","attendance","pottery class"],
+   ["Any extra charge to enter Blue Gallery?","entry","Blue Gallery"],
+ ]){
+  for (const question of [q,"How much is this?","What does it cost?","呢個幾錢？"]){
+   const item=demand(question,"policy",[facet+"_fee","policy"],[facet]);
+   item.constraints={area:question===q?scope:""};
+   const semantic=demanded(item);
+   semantic.intent="unknown";
+   const prior=JSON.stringify(semantic);
+   const result=resolveCurrentFactualRequest({question,semantic,request_decision:resolveCustomerRequestDecision(question,semantic),source_message_id:"new",trusted_company_id:"company"});
+   if(question===q){
+    assert(result.kb_required&&!result.needs_subject_clarification,JSON.stringify(result));
+    equal(result.demands[0].subjects,[]);
+    equal(result.demands[0].question,question);
+    assert(!result.transaction_required,"unintended transaction");
+   }else assert(result.needs_subject_clarification||!result.kb_required,"lost referent");
+   equal(JSON.stringify(semantic),prior);
+  }
+ }
+});

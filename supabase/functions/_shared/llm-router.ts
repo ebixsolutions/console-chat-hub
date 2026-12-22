@@ -29,6 +29,7 @@ import { accountedModelFetch, ModelAccountingError } from "./model-attempt-accou
 
 import { createClient, SupabaseClient } from "npm:@supabase/supabase-js@2.45.0";
 import { getSupabaseAdminKey } from "./supabase-admin-key.ts";
+import { parseCommerceDimensionMeasurement } from "./commerce-state-authority.ts";
 import { GoogleAuth } from "npm:google-auth-library@9.15.0";
 import { parseJsonObjectLoose, parseVertexResponse } from "./vertex-parse.ts";
 import { buildVertexGenerationConfig, buildVertexEndpoint, VertexRequestValidationError, safeVertexErrorDiagnostic, vertexResponseSchemaDiagnostic, VERTEX_FLASH_LITE_MODEL, VERTEX_FLASH_LITE_DEFAULT_THINKING, isVertexModelRegionSupported } from "./vertex-generation-config.ts";
@@ -759,6 +760,39 @@ export function buildVerifierEvidenceAliases(grounding: ParsedGroundingBlock): {
   return { evidence_text: aliased, allowed_ids: allowed };
 }
 
+// A unit alias can authorize only an identical quantity in a complete
+// evidence span. Keep range endpoints tied to their original range.
+function evidenceDimensionKeys(evidence: string, answer: string): string[] {
+  if (!/[0-9]\s*\p{Script=Han}/u.test(evidence)) return [];
+  const source = evidence.normalize("NFKC");
+  const measures = new Set<string>();
+  const tokens = /(?<![\p{N}a-zA-Z_.+±/\p{Pd}])((?:±\s*)?(?:\d{1,5}(?:\.\d+)?\s*\p{Pd}\s*)?)(\d{1,5}(?:\.\d+)?)\s*(\p{Script=Han}+)(?![\p{L}\p{M}\p{N}_/²³\p{Pd}])/gu;
+  let segmenter: Intl.Segmenter | undefined;
+  for (const m of source.matchAll(tokens)) {
+    const before = source.slice(0,m.index).trimEnd();
+    if (/(?:[\d][.,]|[+±/$€£¥\p{Pd}])$/u.test(before)) continue;
+    const word = (segmenter ??= new Intl.Segmenter("zh",{granularity:"word"}))
+      .segment(m[3]).containing(0)?.segment;
+    if (!word || word.length !== 2) continue;
+    const parsed = parseCommerceDimensionMeasurement(m[2]+word);
+    if (!parsed || parsed.value !== Number(m[2])) continue;
+    measures.add(m[1].replace(/\s/g,"")+m[2]+parsed.unit);
+  }
+  if (!measures.size) return [];
+  const allowed = new Set<string>(), denied = new Set<string>();
+  for (const m of answer.matchAll(EXACT_NONMONEY_UNIT_RE)) {
+    const key = canonicalExactToken(m[0]);
+    const prefix = answer.slice(0,m.index);
+    const range = /(?:±\s*)?(?:\d+(?:\.\d+)?\s*\p{Pd}\s*)?$/u.exec(prefix)![0];
+    const prior = prefix.slice(0,prefix.length-range.length).trimEnd();
+    const tail = answer.slice(m.index!+m[0].length);
+    const safe = !/(?:[\p{N}a-zA-Z_.+±/$€£¥\p{Pd}]|\d,)$/u.test(prefix.slice(0,prefix.length-range.length)) &&
+      !/[+±/$€£¥\p{Pd}]$/u.test(prior) && !/^[\p{L}\p{M}\p{N}_/\p{Pd}]/u.test(tail);
+    (safe && measures.has(range.replace(/\s/g,"")+key) ? allowed : denied).add(key);
+  }
+  return [...allowed].filter(k=>!denied.has(k));
+}
+
 export function validateExactFactGrounding(
   answer: string,
   evidenceText: string,
@@ -806,6 +840,7 @@ export function validateExactFactGrounding(
   const quantified = (s: string) => [...s.matchAll(EXACT_NONMONEY_UNIT_RE)]
     .map(m=>canonicalExactToken(m[0] ?? ""));
   const sourceUnits = new Set(sources.flatMap(quantified));
+  for (const key of evidenceDimensionKeys(evidenceText,answerNorm)) sourceUnits.add(key);
   const fullUnits = new Set<string>();
   // A known Han unit may run straight into Han prose. Keep Latin
   // boundaries strict so a unit cannot be a prefix of a longer word.
@@ -814,6 +849,11 @@ export function validateExactFactGrounding(
   const sourcePairs = new Set<string>();
   const literalCompounds = new Set<string>();
   const pair = /(?<![\p{L}\p{M}\p{N}_.+/\p{Pd}])(\d+(?:\.\d+)?)([-‐‑]|[ \t]+)(\p{L}[\p{L}\p{M}]*)(?![\p{L}\p{M}\p{N}_/\p{Pd}]|\.[\p{L}\p{N}])/gu;
+  // Preserve punctuation provenance before NFKC collapses full-width
+  // list delimiters into slash characters used inside identifiers.
+  for (const m of evidenceText.matchAll(/(?:^|[\s\p{Ps}])([0-9]+[-‐‑][a-zA-Z]+)／(?=\p{Script=Han}{2})/gu)) {
+    literalCompounds.add(m[1].normalize("NFKC"));
+  }
   const wholeUnit = new RegExp("^(?:" + EXACT_NONMONEY_UNIT_RE.source + ")$", "iu");
   for (const source of sources) {
     for (const m of source.matchAll(fullUnitPattern)) fullUnits.add(canonicalExactToken(m[0]));

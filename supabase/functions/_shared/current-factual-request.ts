@@ -1339,12 +1339,38 @@ function sourceBoundMixedUnitCharge(input:ResolveCurrentFactualRequestInput,dema
   return {bindings:[binding],question:binding.subject+" "+quote,unresolved:false};
 }
 
+// A nonliteral facet label is not a customer-named product. Only discard
+// it for a standalone public read with explicit, customer-owned scope.
+function scopedFacetOnly(input: ResolveCurrentFactualRequestInput, d: CommerceSemanticDemand): boolean {
+  const f=trustedFrame(input.semantic), q=clean(input.question), r=input.request_decision;
+  if (!f || f.demands?.length!==1 || d.source_type!=="policy" || d.subject_refs.length!==1 ||
+      f.operation!=="ASK_FACT" || f.confidence<.72 || f.additive || f.customer_correction ||
+      !["merchant_fact_query","unknown"].includes(f.intent) || f.entities.length || f.referents.length ||
+      f.explicit_negations.length || f.customer_facts?.length || d.customer_correction || d.explicit_negations.length ||
+      [f.transaction_state,f.payment_state,f.booking_state,f.fulfillment_state].some(x=>!["none","unknown"].includes(x)) ||
+      [f.ambiguity,d.ambiguity].some(x=>x.is_ambiguous||x.reasons.length||x.clarification_question) ||
+      !q || q!==clean(d.source_quote) || r?.kind!=="merchant_facts" || r.continuation ||
+      r.general_request || clean(r.merchant_request)!==q || input.commerce?.entities?.length ||
+      input.history?.some(row=>clean(row.content) && clean(row.content)!==q) ||
+      POINTER.test(q) || EXPLICIT_HISTORY_REFERENCE.test(q) || isPersonalOrderStatusRequest(q) ||
+      TOPIC_BOUNDARY.test(q) || LIFECYCLE_BOUNDARY.test(q) || EXPLICIT_COMPARISON.test(q) ||
+      isSubjectlessPriceFacet(q) || exactProductIdentifiers(q).length) return false;
+  const ref=norm(d.subject_refs[0]);
+  if (!ref || norm(q).includes(ref) || POINTER.test(ref) || exactProductIdentifiers(ref).length ||
+      !d.requested_facts.some(x=>norm(x).split(/[_\s-]+/u).includes(ref))) return false;
+  const scope=Object.entries(d.constraints);
+  return scope.length>0 && scope.every(([key,v])=>!["name","model","sku","subject"].includes(key) &&
+    typeof v==="string" && clean(v).length>=2 && !POINTER.test(v) && q.includes(clean(v)));
+}
+
 function resolveSemanticDemands(input: ResolveCurrentFactualRequestInput, proposed: CommerceSemanticDemand[]): CurrentFactualRequest {
   const question = clean(input.question), frame = input.semantic!;
   const missing: FactualRequestMissingEvidence[] = [];
   const contexts: string[] = [];
   const bindings: Array<SubjectBinding & {demand_id: string}> = [];
   const privateLocators = new Map<string, string[]>();
+  if (proposed.length===1 && scopedFacetOnly(input,proposed[0]))
+    proposed=[{...proposed[0],subject_refs:[],question:clean(input.question)}];
   const subjectAttempts = proposed.map(demand => currentTurnSubjectAttempt(input,demand,proposed));
   // A local consumer view only: never mutate or relabel the accepted provider frame.
   const boundProposals = proposed.map((demand,index) => subjectAttempts[index].kind === "proven"
