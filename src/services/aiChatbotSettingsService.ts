@@ -111,6 +111,8 @@ function mapFeedbackRow(row: LiveFeedbackConfigRow): FeedbackAutomationConfig {
       (cfg.skip_if_negative_sentiment as boolean | undefined) ?? false,
     updated_by: (cfg.updated_by as string | undefined) ?? "System",
     updated_at: (cfg.updated_at as string | undefined) ?? "",
+    revision: Number(cfg.revision ?? 0),
+    survey_questions: cfg.survey_questions as FeedbackAutomationConfig["survey_questions"],
     message_templates:
       (cfg.message_templates as FeedbackAutomationConfig["message_templates"]) ??
       undefined,
@@ -262,6 +264,8 @@ export const aiChatbotSettingsService = {
       skip_if_negative_sentiment: config.skip_if_negative_sentiment,
       updated_by: config.updated_by,
       updated_at: new Date().toISOString(),
+      revision: config.revision,
+      survey_questions: config.survey_questions,
       message_templates: config.message_templates ?? undefined,
     };
 

@@ -218,10 +218,56 @@ BEGIN
   -- All companies compete for the same target lock. Re-read after acquisition.
   PERFORM pg_advisory_xact_lock(hashtextextended(p_target_user_id::text,8439210002));
   PERFORM 1 FROM auth.users u WHERE u.id=p_target_user_id FOR UPDATE;
+  SELECT cm.role, ap.id
+    INTO v_caller_role, v_caller_profile
+  FROM public.company_membership cm
+  JOIN public.company c
+    ON c.id = cm.company_id
+   AND c.is_active = true
+  JOIN public.agent_profile ap
+    ON ap.user_id = p_caller_id
+   AND ap.status = 'active'
+  WHERE cm.user_id = p_caller_id
+    AND cm.company_id = p_company_id
+    AND cm.is_active = true
+  ORDER BY CASE cm.role
+    WHEN 'admin'::public.app_role THEN 1
+    WHEN 'supervisor'::public.app_role THEN 2
+    ELSE 9
+  END
+  LIMIT 1 FOR SHARE OF cm, c, ap;
+
+  IF v_caller_role IS NULL
+     OR v_caller_role NOT IN ('admin'::public.app_role, 'supervisor'::public.app_role) THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error_code', 'caller_not_authorized',
+      'error_message', 'Only company admin or supervisor'
+    );
+  END IF;
+
+  IF v_caller_profile IS NULL THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error_code', 'caller_profile_not_found',
+      'error_message', 'No active caller profile'
+    );
+  END IF;
+
+  IF v_caller_role = 'supervisor'::public.app_role
+     AND p_app_role <> 'agent'::public.app_role THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error_code', 'insufficient_privilege',
+      'error_message', 'Supervisor can only add agents'
+    );
+  END IF;
+
   SELECT u.id, u.email, u.raw_user_meta_data
     INTO v_target
   FROM auth.users u
   WHERE u.id = p_target_user_id
+    AND NOT EXISTS (SELECT 1 FROM auth.users dup WHERE lower(dup.email)=lower(u.email) AND dup.id<>u.id AND dup.deleted_at IS NULL)
     AND u.email_confirmed_at IS NOT NULL
     AND nullif(btrim(u.email),'') IS NOT NULL
     AND u.deleted_at IS NULL

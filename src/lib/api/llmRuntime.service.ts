@@ -16,8 +16,8 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
  * Provider credentials and model environment variables are never read here.
  */
 
-export type LlmRuntimeRole = "admin" | "supervisor";
-const ALLOWED_ROLES: readonly string[] = ["admin", "supervisor"];
+export type LlmRuntimeRole = "admin";
+const ALLOWED_ROLES: readonly string[] = ["admin"];
 
 export interface LlmRuntimeLogRow {
   id: string;

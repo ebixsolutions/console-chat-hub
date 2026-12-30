@@ -58,12 +58,14 @@ Deno.serve(async (req) => {
       return json({ success: false, error: "invalid_request" }, 400);
     }
 
-    if (
+    const describe = body.action==="describe";
+    if(body.action!==undefined && !describe) return json({success:false,error:"invalid_request"},400);
+    if (!describe && (
       typeof rating !== "number" ||
       !Number.isInteger(rating) ||
       rating < 0 ||
       rating > 10
-    ) {
+    )) {
       return json({ success: false, error: "invalid_request" }, 400);
     }
 
@@ -91,10 +93,11 @@ Deno.serve(async (req) => {
     }
 
     const tokenHash = await sha256Hex(token);
-    const supabase = createClient(supabaseUrl, serviceRole);
-    const { data, error } = await supabase.rpc("submit_feedback_response_tx", {
+    const supabase = createClient(supabaseUrl, serviceRole, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+    const { data, error } = await supabase.rpc("r5_feedback_response", {
+      p_describe:describe, p_answers:body.answers??{},
       p_token_hash: tokenHash,
-      p_rating: rating,
+      p_rating: describe?null:rating,
       p_feedback_text: processedText,
     });
 
@@ -104,11 +107,12 @@ Deno.serve(async (req) => {
     }
 
     const result = String(data?.result ?? data ?? "unknown");
+    if (result === "form" && describe) return json({success:true,form:data.form});
     if (result === "success") {
       return json({
         success: true,
         contract_version: CONTRACT,
-        message: "Thank you for your feedback.",
+        message: data.message,
       });
     }
     if (result === "invalid_rating") {

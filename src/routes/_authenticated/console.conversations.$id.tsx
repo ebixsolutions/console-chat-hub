@@ -60,9 +60,13 @@ type Conversation = {
   visitor_session: { id: string } | null;
 };
 
+async function readDirectory():Promise<{data:Pick<AgentLite,"id"|"display_name"|"status">[]|null;error:unknown}>{
+  try{return await (supabase as any).rpc("r5_agent_directory")}
+  catch(error){return {data:null,error}}
+}
 type AgentLite = { id: string; display_name: string; role: string; status: string };
 
-const ELEVATED = new Set(["manager", "admin", "super_admin"]);
+const ELEVATED = new Set(["manager", "admin", "super_admin", "supervisor"]);
 const ADMIN_ONLY = new Set(["admin", "super_admin"]);
 
 function ConversationDetailContent() {
@@ -150,10 +154,7 @@ function ConversationDetailContent() {
   }, [id, detailScopeKey]);
 
   const loadAgents = useCallback(async () => {
-    const { data } = await supabase
-      .from("agent_profile")
-      .select("id, display_name, role, status")
-      .eq("status", "active");
+    const { data } = await readDirectory();
     setAgents((data as AgentLite[]) ?? []);
   }, []);
 
@@ -273,6 +274,7 @@ function ConversationDetailContent() {
     }
   }
   function handleSendClick() {
+    if(ownedByOther) return;
     if (!reply.trim()) return;
     if (!conv) return;
     if (!myAgent) {
@@ -291,6 +293,7 @@ function ConversationDetailContent() {
   }
 
   async function handleTakeOverAndSend() {
+    if(ownedByOther) return;
     const ticketId = id;
     if (!ticketId) return;
     const ok = await replyDraft.send(ticket => callEF("take-over-conversation", { conversation_id: ticket }));
@@ -300,6 +303,7 @@ function ConversationDetailContent() {
     void loadMessages();
   }
   async function handleResolve() {
+    if(cannotManage) return;
     if (await callEF("resolve-conversation", { conversation_id: id })) {
       toast.success((lang === "zh" ? "已結案" : "Marked resolved"));
       // P3-FB: Schedule feedback request BEFORE reload (non-blocking)
@@ -393,7 +397,9 @@ function ConversationDetailContent() {
     ? agents.find((a) => a.id === conv.assigned_agent_id)?.display_name?.trim() || (lang === "zh" ? "已指派客服（姓名不詳）" : "Assigned agent (name unavailable)")
     : (lang === "zh" ? "未指派" : "Unassigned");
   const isElevated = myAgent ? ELEVATED.has(myAgent.role) : false;
-  const transferableAgents = agents.filter((a) => a.id !== myAgent?.id);
+  const ownedByOther = Boolean(conv?.assigned_agent_id && conv.assigned_agent_id !== myAgent?.id);
+  const cannotManage = ownedByOther && !isElevated;
+  const transferableAgents = agents.filter(a=>a.id!==myAgent?.id && a.id!==conv?.assigned_agent_id && a.status==="active");
   const visitorShortId = `Visitor #${(conv.visitor_session?.id || id).slice(0, 8)}`;
 
   return (
@@ -587,7 +593,7 @@ function ConversationDetailContent() {
               {replyDraft.notice && <div role="alert">{replyDraft.notice}<button type="button" onClick={async () => { await loadMessages(); replyDraft.checked(); }}>{lang === "zh" ? "檢查回覆狀態" : "Check reply status"}</button></div>}
           <Textarea
                   ref={replyRef}
-                  value={reply}
+                  disabled={ownedByOther} value={reply}
                   onChange={(e) => setReply(e.target.value)}
                   placeholder={lang === "zh" ? "輸入回覆…" : "Type your reply…"}
                   rows={4}
@@ -605,9 +611,9 @@ function ConversationDetailContent() {
                       });
                     }}
                   />
-                  <AttachmentButtons conversationId={id} onSent={() => loadMessages()} />
+                  <AttachmentButtons conversationId={ownedByOther ? null : id} onSent={() => loadMessages()} />
                 </div>
-                <Button onClick={handleSendClick} disabled={replyDraft.blocked || !reply.trim()} className="w-full">
+                <Button onClick={handleSendClick} disabled={ownedByOther || replyDraft.blocked || !reply.trim()} className="w-full">
                   {sending ? (lang === "zh" ? "發送中…" : "Sending…") : (lang === "zh" ? "發送回覆" : "Send reply")}
                 </Button>
               </div>
@@ -615,12 +621,12 @@ function ConversationDetailContent() {
 
               <div className="flex flex-col gap-2">
                 {conv.status !== "resolved" && (
-                  <Button variant="outline" onClick={handleResolve}>
+                  <Button variant="outline" disabled={cannotManage} onClick={handleResolve}>
                     {lang === "zh" ? "結案" : "Resolve"}
                   </Button>
                 )}
                 {conv.status !== "unresolved" && (
-                  <Button variant="outline" onClick={handleUnresolve}>
+                  <Button variant="outline" disabled={cannotManage} onClick={handleUnresolve}>
                     {lang === "zh" ? "標記為未解決" : "Mark Unresolved"}
                   </Button>
                 )}
@@ -649,7 +655,8 @@ function ConversationDetailContent() {
                   {conv.assigned_agent_id && (
                     <div className="space-y-1">
                       <div className="text-xs text-muted-foreground">{lang === "zh" ? "轉交給" : "Transfer to"}</div>
-                      <Select onValueChange={handleTransfer}>
+                      {!transferableAgents.length && <span role="status">{lang==="zh"?"暫無其他有效客服可供轉交":"No other active agents available"}</span>}
+                      <Select disabled={cannotManage || !transferableAgents.length} onValueChange={handleTransfer}>
                         <SelectTrigger>
                           <SelectValue placeholder={lang === "zh" ? "選擇客服" : "Select agent"} />
                         </SelectTrigger>
@@ -757,7 +764,7 @@ function ConversationDetailContent() {
             <Button variant="outline" size="sm" onClick={() => setSendGuardOpen(false)} disabled={sending}>
               {lang === "zh" ? "取消" : "Cancel"}
             </Button>
-            <Button size="sm" onClick={handleTakeOverAndSend} disabled={sending}>
+            <Button size="sm" onClick={handleTakeOverAndSend} disabled={sending || ownedByOther}>
               {sending ? (lang === "zh" ? "處理中…" : "Processing…") : (lang === "zh" ? "接管並發送" : "Take Over & Send")}
             </Button>
           </div>

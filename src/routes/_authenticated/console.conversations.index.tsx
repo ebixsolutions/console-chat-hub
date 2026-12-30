@@ -64,6 +64,10 @@ type Msg = {
   created_at: string | null;
 };
 
+async function readDirectory():Promise<{data:Pick<AgentLite,"id"|"display_name"|"status">[]|null;error:unknown}>{
+  try{return await (supabase as any).rpc("r5_agent_directory")}
+  catch(error){return {data:null,error}}
+}
 type AgentLite = { id: string; display_name: string; role: string; status: string };
 type ActivityEvent = {
   ts: string;
@@ -175,12 +179,14 @@ function HandoffBanner({
   messages,
   onResolve,
   onTakeOver,
+  canManage=true,
   onReturnToAi,
 }: {
   conv: Conv;
   messages: Msg[];
   onResolve?: () => void;
   onTakeOver: () => void;
+  canManage?: boolean;
   onReturnToAi: () => void;
 }) {
   const lang = useConsoleLang();
@@ -274,9 +280,9 @@ function HandoffBanner({
             <span style={{ fontSize: 11, color: "#6d28d9", marginRight: "auto" }}>
               {lang === "zh" ? "🟣 AI 不會直接回覆。知識助手只供內部參考。" : <>🟣 AI will not reply directly. Knowledge Helper remains available for internal reference only.</>}
             </span>
-            <BannerBtn label={lang === "zh" ? "↩ 交回 AI" : "↩ Return to AI"} onClick={onReturnToAi} />
+            {canManage && <BannerBtn label={lang === "zh" ? "↩ 交回 AI" : "↩ Return to AI"} onClick={onReturnToAi} />}
             <BannerBtn label={lang === "zh" ? "維持真人處理" : "Keep Human Control"} onClick={() => toast.info((lang === "zh" ? "已維持真人處理" : "Human control maintained"))} />
-            <BannerBtn label={lang === "zh" ? "✓ 結案" : "✓ Resolve Ticket"} bg="#2d7d4f" color="#fff" onClick={onResolve} />
+            {canManage && <BannerBtn label={lang === "zh" ? "✓ 結案" : "✓ Resolve Ticket"} bg="#2d7d4f" color="#fff" onClick={onResolve} />}
           </>
         ) : (
           <>
@@ -444,8 +450,7 @@ function SinglePageInbox() {
     const agentIds = [...new Set(list.filter(c => c.assigned_agent_id).map(c => c.assigned_agent_id as string))];
     const agentMap: Record<string, string> = {};
     if (agentIds.length > 0) {
-      const { data: ags, error: agentError } = await supabase.from("agent_profile")
-        .select("id,display_name").in("id", agentIds);
+      const { data: ags, error: agentError } = await readDirectory();
       if (stale()) return;
       if (agentError) {
         warning = "Assigned-agent names unavailable; tickets remain accessible.";
@@ -515,7 +520,7 @@ function SinglePageInbox() {
   }, []);
 
   const loadAgents = useCallback(async () => {
-    const { data } = await supabase.from("agent_profile").select("id,display_name,role,status").eq("status", "active");
+    const { data } = await readDirectory();
     setAgents((data as AgentLite[]) ?? []);
   }, []);
 
@@ -693,6 +698,7 @@ function SinglePageInbox() {
     }
   }
   function handleSendClick() {
+    if(ownedByOther) return;
     if (!selectedId || !reply.trim()) return;
     const conv = conversations?.find((c) => c.id === selectedId);
     if (!conv) return;
@@ -707,6 +713,7 @@ function SinglePageInbox() {
     setSendGuardOpen(true);
   }
   async function handleTakeOverAndSend() {
+    if(ownedByOther) return;
     const ticketId = selectedId;
     if (!ticketId) return;
     const ok = await replyDraft.send(ticket => callEF("take-over-conversation", { conversation_id: ticket }));
@@ -716,6 +723,7 @@ function SinglePageInbox() {
     void loadMessages(ticketId, false, true);
   }
   async function handleResolve() {
+    if(cannotManage) return;
     const conversationId = selectedId;
     if (!conversationId) return;
     if (await callEF("resolve-conversation", { conversation_id: conversationId })) {
@@ -798,9 +806,18 @@ function SinglePageInbox() {
       toast.success((lang === "zh" ? "已接管對話" : "Conversation taken over"));
       loadConversations();
       loadMessages(selectedId, false, true);
+    } else {
+      void loadConversations();
+      const ticket=selectedId;
+      const {data:latest}=await supabase.from("conversations").select("assigned_agent_id").eq("id",ticket).maybeSingle();
+      if(selectedIdRef.current===ticket && latest?.assigned_agent_id && latest.assigned_agent_id!==myAgent?.id){
+        const name=agents.find(a=>a.id===latest.assigned_agent_id)?.display_name || (lang==="zh"?"其他客服":"another agent");
+        toast.warning(lang==="zh"?"已由 "+name+" 接管":"Already taken over by "+name);
+      }
     }
   }
   async function handleReturnToAi() {
+    if(cannotManage) return;
     if (!selectedId || !selectedConv) return;
     if (selectedConv.status !== "pending" || !selectedConv.assigned_agent_id) {
       toast.error((lang === "zh" ? "只可在真人處理期間交回 AI。" : "Return to AI is available only while a human agent owns the conversation."));
@@ -968,7 +985,9 @@ function SinglePageInbox() {
     ? agents.find((a) => a.id === selectedConv.assigned_agent_id)?.display_name?.trim() || "Assigned agent (name unavailable)"
     : "Unassigned";
   const isElevated = myAgent ? ELEVATED.has(myAgent.role) : false;
-  const transferableAgents = agents.filter((a) => a.id !== myAgent?.id);
+  const ownedByOther = Boolean(selectedConv?.assigned_agent_id && selectedConv.assigned_agent_id !== myAgent?.id);
+  const cannotManage = ownedByOther && !isElevated;
+  const transferableAgents = agents.filter(a=>a.id!==myAgent?.id && a.id!==selectedConv?.assigned_agent_id && a.status==="active");
   const chipStyle = (active: boolean, special?: boolean): CSSProperties => ({
     fontSize: 10,
     fontWeight: 600,
@@ -1297,13 +1316,13 @@ function SinglePageInbox() {
                       borderRadius: 20,
                     }}
                   >
-                    {lang === "zh" ? "真人處理中" : "Human Control Active"}
+                    {ownedByOther ? (lang==="zh"?"已由 "+assignedName+" 接管":"Taken over by "+assignedName) : (lang==="zh"?"你正在處理":"You are handling this ticket")}
                   </span>
                 )}
                 <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" as const }}>
                   {isHumanControl ? (
                     <button
-                      onClick={handleReturnToAi}
+                      disabled={cannotManage} onClick={handleReturnToAi}
                       style={{
                         fontSize: 11,
                         fontWeight: 600,
@@ -1351,8 +1370,9 @@ function SinglePageInbox() {
                           </SelectContent>
                         </Select>
                       )}
-                      {selectedConv?.assigned_agent_id && (
-                        <Select onValueChange={handleTransfer}>
+                      {selectedConv?.assigned_agent_id && (<>
+                        {!transferableAgents.length && <span role="status">{lang==="zh"?"暫無其他有效客服可供轉交":"No other active agents available"}</span>}
+                      <Select disabled={cannotManage || !transferableAgents.length} onValueChange={handleTransfer}>
                           <SelectTrigger className="h-7 text-xs w-28">
                             <SelectValue placeholder={lang === "zh" ? "轉交給" : "Transfer to"} />
                           </SelectTrigger>
@@ -1364,16 +1384,16 @@ function SinglePageInbox() {
                             ))}
                           </SelectContent>
                         </Select>
-                      )}
+                      </>)}
                     </>
                   )}
                   {selectedConv?.status !== "unresolved" && (
-                    <Button size="sm" variant="outline" onClick={handleUnresolve}>
+                    <Button size="sm" variant="outline" disabled={cannotManage} onClick={handleUnresolve}>
                       {lang === "zh" ? "標記為未解決" : "Mark Unresolved"}
                     </Button>
                   )}
                   {selectedConv?.status !== "resolved" && (
-                    <Button size="sm" variant="outline" onClick={handleResolve}>
+                    <Button size="sm" variant="outline" disabled={cannotManage} onClick={handleResolve}>
                       {lang === "zh" ? "結案" : "Resolve"}
                     </Button>
                   )}
@@ -1403,7 +1423,7 @@ function SinglePageInbox() {
                 messages={messagesConversationId === selectedId ? messages : []}
                 onResolve={handleResolve}
                 onTakeOver={handleTakeOver}
-                onReturnToAi={handleReturnToAi}
+                canManage={!cannotManage} onReturnToAi={handleReturnToAi}
               />
             )}
             <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px" }}>
@@ -1588,7 +1608,7 @@ function SinglePageInbox() {
               {replyDraft.notice && <div role="alert">{replyDraft.notice}<button type="button" onClick={async () => { if (selectedId) await loadMessages(selectedId, false); replyDraft.checked(); }}>{lang === "zh" ? "檢查回覆狀態" : "Check reply status"}</button></div>}
               <Textarea
                 ref={replyRef}
-                value={reply}
+                disabled={ownedByOther} value={reply}
                 onChange={(e) => setReply(e.target.value)}
                 placeholder={lang === "zh" ? "輸入回覆…" : "Type your reply…"}
                 rows={2}
@@ -1608,13 +1628,13 @@ function SinglePageInbox() {
                   }}
                 />
                 <AttachmentButtons
-                  conversationId={selectedConv?.id ?? null}
+                  conversationId={ownedByOther ? null : selectedConv?.id ?? null}
                   onSent={() => {
                     if (selectedConv?.id) return loadMessages(selectedConv.id, false, true);
                   }}
                 />
 
-                <Button onClick={handleSendClick} disabled={replyDraft.blocked || !reply.trim()} className="ml-auto">
+                <Button onClick={handleSendClick} disabled={ownedByOther || replyDraft.blocked || !reply.trim()} className="ml-auto">
                   {sending ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1762,7 +1782,7 @@ function SinglePageInbox() {
             <Button variant="outline" size="sm" onClick={() => setSendGuardOpen(false)} disabled={sending}>
               {lang === "zh" ? "取消" : "Cancel"}
             </Button>
-            <Button size="sm" onClick={handleTakeOverAndSend} disabled={sending}>
+            <Button size="sm" onClick={handleTakeOverAndSend} disabled={sending || ownedByOther}>
               {sending ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

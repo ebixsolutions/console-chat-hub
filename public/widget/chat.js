@@ -1252,7 +1252,7 @@
           cta.target = "_blank";
           cta.rel = "noopener noreferrer";
           cta.style.background = getPrimary();
-          cta.textContent = "Rate your experience";
+          cta.textContent = message.metadata.feedback_cta || "Rate your experience";
           el.appendChild(cta);
         }
       } catch (e) {}
@@ -1424,7 +1424,23 @@
     queueEstimate = null;
   }
 
+  // Keep the existing event stream briefly for a late invitation. No interval reads.
+  var feedbackWindow = null;
+  function endFeedbackWindow() {
+    if (feedbackWindow !== null) clearTimeout(feedbackWindow);
+    feedbackWindow = null;
+  }
   function showResolvedBanner(messages) {
+    if ((messages || []).some(function(m) { return m.role === "system" && m.metadata && m.metadata.feedback_request === true; })) {
+      endFeedbackWindow();
+      stopPolling();
+    } else if (feedbackWindow === null) {
+      feedbackWindow = setTimeout(function() {
+        feedbackWindow = null;
+        stopPolling();
+      }, 15000);
+      if (!pollActive) startPolling();
+    }
     if (!msgsEl) return;
     msgsEl.innerHTML = "";
     seenIds = {};
@@ -1551,6 +1567,7 @@
     endMessageEventStream();
   }
   function invalidatePollingContext() {
+    endFeedbackWindow();
     stopPolling();
     queueEstimate = null;
     pollGeneration++;
@@ -1657,7 +1674,6 @@
 
         if (data.conversation_status === "resolved") {
           hideTyping();
-          stopPolling();
           var newMessages = data.messages || [];
           newMessages.forEach(function (message) {
             if (
@@ -1688,6 +1704,7 @@
           return;
         }
 
+        endFeedbackWindow();
         var incoming = data.messages || [];
         var hadNew = false;
 

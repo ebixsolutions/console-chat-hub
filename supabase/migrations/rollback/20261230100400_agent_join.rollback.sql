@@ -11,7 +11,7 @@ BEGIN
     RAISE EXCEPTION 'Unexpected function revision or ACL';
   END IF;
   IF (SELECT encode(sha256(convert_to(prosrc,'UTF8')),'hex') FROM pg_proc
-      WHERE oid='public.tenant_safe_add_agent(uuid,uuid,uuid,public.app_role,text)'::regprocedure) IS DISTINCT FROM '06a0b77c4002e4e50e7f843be162ead0b2b7d1dd2b8ed023f3ffba3be2e692cb'
+      WHERE oid='public.tenant_safe_add_agent(uuid,uuid,uuid,public.app_role,text)'::regprocedure) IS DISTINCT FROM 'aa00264f03477d295360172388673fa4ade977cd957deeff344480c0b490c30b'
     OR has_function_privilege('authenticated','public.tenant_safe_add_agent(uuid,uuid,uuid,public.app_role,text)','EXECUTE')
     OR has_function_privilege('anon','public.tenant_safe_add_agent(uuid,uuid,uuid,public.app_role,text)','EXECUTE')
     OR NOT has_function_privilege('service_role','public.tenant_safe_add_agent(uuid,uuid,uuid,public.app_role,text)','EXECUTE') THEN

@@ -226,9 +226,9 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             className="rounded-md border px-2 py-1.5 text-xs"
           >
             <option value="">{lang === "zh" ? "所有評分" : "All ratings"}</option>
-            {[1, 2, 3, 4, 5].map((n) => (
+            {Array.from({length:11},(_,i)=>i).map((n) => (
               <option key={n} value={n}>
-                {n} ★
+                {n}
               </option>
             ))}
             <option value="none">{lang === "zh" ? "未評分" : "No rating"}</option>
@@ -319,10 +319,10 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
                   <td className="px-3 py-2">{(lang === "zh" ? statusZh[row.status ?? ""] : undefined) ?? row.status ?? "—"}</td>
                   <td className="px-3 py-2">{(lang === "zh" ? statusZh[row.delivery_status ?? ""] : undefined) ?? row.delivery_status ?? "—"}</td>
                   <td className="px-3 py-2">
-                    {row.rating == null ? "—" : `${row.rating} ★`}
+                    {row.rating == null ? "—" : `${row.rating_type} · ${row.rating}`}
                   </td>
                   <td className="max-w-[320px] whitespace-pre-wrap px-3 py-2">
-                    {row.feedback_text ?? "—"}
+                    <span style={{whiteSpace:"pre-wrap"}}>{row.feedback_text ?? "—"}</span>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2">
                     {fmt(row.responded_at)}

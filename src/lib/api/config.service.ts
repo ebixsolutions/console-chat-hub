@@ -40,12 +40,7 @@ export interface LiveFeedbackConfigRow {
   delay_minutes: number | null;
   trigger_event: string;
   config: JsonRecord | null;
-  /**
-   * feedback_automation_config is a pre-canonical, company-unbound table: it has
-   * no company_id column. Scope is therefore always null-company until the real
-   * platform binding introduces one.
-   */
-  company_id: null;
+  company_id: string;
 }
 
 
@@ -486,14 +481,8 @@ async function resolveConfigScope(
   return { ok: true, data: { mode: "pre_activation", companyId: null, roles } };
 }
 
-/**
- * feedback_automation_config has no company_id column: it is a single
- * pre-canonical configuration row. Authorization is therefore role-based via
- * resolveConfigScope (canonical membership role first, pre-activation role only
- * when canonical identity is genuinely absent) and reads/writes are never
- * filtered on a company column that does not exist.
- */
-const FEEDBACK_SELECT = "id, name, is_active, delay_minutes, trigger_event, config";
+// Settings RPC rechecks membership and revision under lock.
+
 
 function normalizeFeedbackRow(row: any): LiveFeedbackConfigRow {
   return {
@@ -503,7 +492,7 @@ function normalizeFeedbackRow(row: any): LiveFeedbackConfigRow {
     delay_minutes: row.delay_minutes ?? null,
     trigger_event: String(row.trigger_event),
     config: (row.config ?? null) as JsonRecord | null,
-    company_id: null,
+    company_id: String(row.company_id),
   };
 }
 
@@ -512,15 +501,12 @@ export const getFeedbackConfigFn = createServerFn({ method: "GET" })
   .handler(async ({ context }): Promise<ServerResult<LiveFeedbackConfigRow | null>> => {
     const scope = await resolveConfigScope(
       { supabase: context.supabase, userId: String(context.userId) },
-      ["admin", "supervisor", "qa"],
+      ["admin", "supervisor"],
     );
     if (!scope.ok || !scope.data) return { ok: false, error: scope.error };
 
-    const { data, error } = await context.supabase
-      .from("feedback_automation_config")
-      .select(FEEDBACK_SELECT)
-      .eq("trigger_event", "conversation_resolved")
-      .maybeSingle();
+    if(scope.data.mode!=="canonical") return {ok:false,error:"company_membership_required"};
+    const {data,error}=await (context.supabase as any).rpc("r5_feedback_settings",{p_company:scope.data.companyId});
     if (error) return { ok: false, error: error.message };
     return { ok: true, data: data ? normalizeFeedbackRow(data) : null };
   });
@@ -541,51 +527,12 @@ export const updateFeedbackConfigFn = createServerFn({ method: "POST" })
     );
     if (!scope.ok || !scope.data) return { ok: false, error: scope.error };
 
-    const { data: existing, error: readErr } = await context.supabase
-      .from("feedback_automation_config")
-      .select("id")
-      .eq("trigger_event", "conversation_resolved")
-      .maybeSingle();
-    if (readErr) return { ok: false, error: `read_before_write_failed: ${readErr.message}` };
-
-    let targetId: string;
-    if (!existing) {
-      const { data: inserted, error } = await context.supabase
-        .from("feedback_automation_config")
-        .insert({
-          name: "Default Feedback Automation",
-          trigger_event: "conversation_resolved",
-          is_active: data.is_active ?? false,
-          delay_minutes: data.delay_minutes ?? 1440,
-          config: (data.config ?? {}) as never,
-        } as never)
-        .select("id")
-        .single();
-      if (error) return { ok: false, error: `insert_failed: ${error.message}` };
-      targetId = String(inserted.id);
-    } else {
-      const patch: Record<string, any> = { updated_at: new Date().toISOString() };
-      if (data.is_active !== undefined) patch.is_active = data.is_active;
-      if (data.delay_minutes !== undefined) patch.delay_minutes = data.delay_minutes;
-      if (data.config !== undefined) patch.config = data.config;
-      const { data: updated, error } = await context.supabase
-        .from("feedback_automation_config")
-        .update(patch as never)
-        .eq("id", existing.id)
-        .select("id")
-        .maybeSingle();
-      if (error) return { ok: false, error: `update_failed: ${error.message}` };
-      if (!updated) return { ok: false, error: "update_failed: row not updated" };
-      targetId = String(existing.id);
-    }
-
-    const { data: verified, error: verifyErr } = await context.supabase
-      .from("feedback_automation_config")
-      .select(FEEDBACK_SELECT)
-      .eq("id", targetId)
-      .maybeSingle();
-    if (verifyErr || !verified) return { ok: false, error: "verify_read_failed" };
-    return { ok: true, data: normalizeFeedbackRow(verified) };
+    if(scope.data.mode!=="canonical") return {ok:false,error:"company_membership_required"};
+    const {data:verified,error}=await (context.supabase as any).rpc("r5_feedback_settings",{
+      p_company:scope.data.companyId,p_patch:data
+    });
+    if(error||!verified) return {ok:false,error:error?.message??"verify_read_failed"};
+    return {ok:true,data:normalizeFeedbackRow(verified)};
   });
 
 

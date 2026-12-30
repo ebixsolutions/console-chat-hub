@@ -567,7 +567,7 @@ function ConsoleLayout() {
                   )}
                   {!groupCollapsed &&
                     g.items
-                      .filter((item) => (!(item as any).adminOnly || showSettingsGroup) && (!(item as any).kbDevOnly || showKbDevLink))
+                      .filter((item) => (item.path !== "/console/settings/llm-runtime" || sidebarRole === "admin") && (!(item as any).adminOnly || showSettingsGroup) && (!(item as any).kbDevOnly || showKbDevLink))
                       .map((item) => {
                         const active = pathname === item.path || pathname.startsWith(item.path + "/");
                         return (

@@ -142,7 +142,8 @@ function FeedbackAutomationContent() {
 
   const reload = () => {
     aiChatbotSettingsService.loadFeedbackAutomationConfig().then((r) => {
-      setConfig(r.data);
+      setConfig(r.data ? {...r.data,channels_enabled:r.data.channels_enabled.filter(x=>x==="website_widget")} : null);
+      setSurveyQuestions(r.data?.survey_questions ?? DEFAULT_SURVEY_QUESTIONS);
       setSource(r.source);
       setLoadError(r.error ?? null);
       if (r.data?.message_templates && typeof r.data.message_templates === "object") {
@@ -214,35 +215,19 @@ function FeedbackAutomationContent() {
   };
 
   const handleSave = async () => {
-    setSaving(true);
-    setSaveStatus({ kind: "idle" });
-
-    // C3/C4: Override updated_by with real user identity before save.
-    // Preferred: "displayName <email>" → email → displayName → "System"
-    // demoRole is UI-only and must never be used for audit identity.
-    let realUpdatedBy = "System";
-    try {
-      const { data: authData } = await supabase.auth.getUser();
-      const authEmail = authData?.user?.email || "";
-      if (authData?.user) {
-        const { data: profile } = await supabase
-          .from("agent_profile")
-          .select("display_name")
-          .eq("user_id", authData.user.id)
-          .maybeSingle();
-        const dn = profile?.display_name || "";
-        if (dn && authEmail) {
-          realUpdatedBy = `${dn} <${authEmail}>`;
-        } else if (authEmail) {
-          realUpdatedBy = authEmail;
-        } else if (dn) {
-          realUpdatedBy = dn;
-        }
-      }
-    } catch {
-      // Auth/profile query failed — 'System' is safe default
+    if(!config || saving) return;
+    const invalidTemplate = Object.entries(templates).find(([,tpl]) =>
+      Object.keys(DEFAULT_TEMPLATES.stars_1_5).some(k=>!tpl[k as keyof MessageTemplate]?.trim()));
+    if(invalidTemplate) {
+      setTemplateTab(invalidTemplate[0] as RatingType);
+      toast.error(lang==="zh"?"請填妥所有範本欄位。":"Complete every field in this template.");
+      return;
     }
-    const configToSave = { ...config, updated_by: realUpdatedBy, message_templates: templates };
+    if(config.is_enabled && !config.channels_enabled.length) return toast.error(lang==="zh"?"請選擇網站聊天視窗。":"Select Website Widget to enable feedback.");
+    if(config.channels_enabled.includes("email")) return toast.error("Email provider unavailable");
+    setSaving(true);
+    setSaveStatus({kind:"idle"});
+    const configToSave = {...config, message_templates: templates, survey_questions: surveyQuestions};
     const res = await aiChatbotSettingsService.saveFeedbackAutomationConfig(configToSave);
     setSaving(false);
     if (res.ok) {
@@ -351,6 +336,7 @@ function FeedbackAutomationContent() {
           >
             <input
               type="checkbox"
+              disabled={ch.key === "email"}
               checked={config.channels_enabled.includes(ch.key)}
               onChange={(e) =>
                 setConfig({
@@ -362,6 +348,7 @@ function FeedbackAutomationContent() {
               }
             />
             {lang === "zh" ? (ch.key === "email" ? "電郵" : "網站聊天視窗") : ch.label}
+            {ch.key==="email" && (lang==="zh"?"（未設定郵件供應商，暫不可用）":" (Unavailable until an email provider is configured)")}
             <span style={{ fontSize: 10, color: "#888" }}>
               {ch.key === "website_widget" ? (lang === "zh" ? "可用" : "Available") : (lang === "zh" ? "需要電郵服務供應商" : "Email provider required")}
             </span>

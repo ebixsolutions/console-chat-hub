@@ -94,7 +94,7 @@ function LlmRuntimePage() {
   const evidenceLog = useRouterState({select:s=>String((s.location.search as Record<string,unknown>)?.view??"")==="log"});
   if (loading) return <LoadingState />;
   if (evidenceLog) return productionRole==="admin"?<AdminConversationEvidenceLog/>:<PermissionDenied/>;
-  const canView = productionRole === "admin" || productionRole === "supervisor";
+  const canView = productionRole === "admin";
   if (!canView) return <PermissionDenied />;
   return <LlmRuntimeTelemetry />;
 }

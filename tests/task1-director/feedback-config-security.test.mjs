@@ -24,10 +24,13 @@ test('Task1 security rollback preserves exact prior read/grants; no data deletio
  assert.match(rollback,/TASK1_ROLLBACK_RESTRICTIVE_PREIMAGE_DRIFT/);
  assert.doesNotMatch(rollback,/(?:INSERT INTO|DELETE FROM|UPDATE public\.feedback_automation_config|TRUNCATE|DROP TABLE)/i);
 });
-test('Task1 feedback legitimate scheduling: all role classes retain global read after authorization',()=>{
- assert.match(feedback,/company-unbound \(no company_id column\)/);
- assert.match(feedback,/PRE_ACTIVATION_SCHEDULE_ROLES = new Set\(\["admin", "supervisor", "agent", "qa"\]\)/);
- assert.match(feedback,/if \(!permitted\) \{/);
- assert(feedback.indexOf('if (!permitted)')<feedback.indexOf('const cfg = await readFeedbackConfig(context.supabase)'));
- assert.match(feedback,/\.from\("feedback_automation_config"\)/);
+test('Task1 feedback scheduling: scoped resolution owns insertion; no authenticated global reads',()=>{
+ const sql=readFileSync('supabase/migrations/20261230133100_r5_feedback.sql','utf8');
+ assert.doesNotMatch(feedback,/feedback_automation_config/);
+ assert.match(sql,/CREATE POLICY r5_hide_legacy .* AS RESTRICTIVE FOR ALL TO authenticated,anon USING\(false\) WITH CHECK\(false\)/);
+ assert.match(sql,/m.user_id=auth.uid\(\) AND m.company_id=p_company AND m.is_active AND c.is_active AND ap.status='active'/);
+ assert.match(sql,/WHERE m.user_id=p_actor_user_id AND m.company_id=p_company_id AND m.is_active AND co.is_active[\s\S]+?FOR SHARE OF m,co,ap;[\s\S]+?INSERT INTO public.feedback_request/);
+ assert.match(sql,/FROM r5_feedback.settings s WHERE s.company_id=p_company_id AND s.is_active/);
+ assert.match(feedback,/rpc\("r5_feedback_state"/);
+ assert.doesNotMatch(feedback,/\.insert\(/);
 });

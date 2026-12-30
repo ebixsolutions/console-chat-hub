@@ -10,7 +10,7 @@ const result=await build({entryPoints:['src/routes/_authenticated/console.conver
  if(a.path.includes('useAuth'))return {contents:'export const useAuth=()=>({user:{id:"owner"}});'};
  if(a.path.includes('useCurrentRole'))return {contents:'export const useCurrentRole=()=>({role:"admin",loading:false});'};
  if(a.path.includes('useEffectiveRole'))return {contents:'export const useConsoleLang=()=>"en";'};
- if(a.path.includes('/integrations/'))return {contents:s+'export const supabase={from:table=>f.from(table),functions:{invoke(){throw Error("unexpected dispatch")}},channel:name=>({name,on(type,filter,change){this.change=change;return this;},subscribe(status){this.status=status;f.channels.push(this);return this;}}),removeChannel(channel){channel.removed=true;}};'};
+ if(a.path.includes('/integrations/'))return {contents:s+'export const supabase={rpc:async name=>{if(name!=="r5_agent_directory")throw Error("unexpected RPC");return {data:f.tables.agent_profile.filter(p=>p.status==="active").map(({id,display_name,status})=>({id,display_name,status})),error:null}},from:table=>f.from(table),functions:{invoke(){throw Error("unexpected dispatch")}},channel:name=>({name,on(type,filter,change){this.change=change;return this;},subscribe(status){this.status=status;f.channels.push(this);return this;}}),removeChannel(channel){channel.removed=true;}};'};
  if(a.path.includes('reply-request'))return {contents:'export class ReplyRequest{}'};
  if(a.path.includes('CRMPanel'))return {contents:'export const CRMPanel=()=>null,RIGHT_COPY={},buildBoundedContext=()=>"",computeContextRevisionKey=()=>"";'};
  if(a.path.includes('ComposerTools'))return {contents:'export const AttachmentButtons=()=>null,EmojiPickerButton=()=>null,insertAtCaret=()=>({value:"",caret:0});'};
