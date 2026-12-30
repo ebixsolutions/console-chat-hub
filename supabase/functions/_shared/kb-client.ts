@@ -2,7 +2,7 @@ import { createKBRequestBudget, KB_ADMISSION_TIMEOUT_MS } from "./kb-error-contr
 import { executionFailure, failureFromError, safeExecutionCode, type ExecutionFailure } from "./execution-failure.ts";
 import { legacyPreactivationAuthority } from "./uat-execution-contract.ts";
 import { accountedModelFetch } from "./model-attempt-accounting.ts";
-import { bindRagServiceDocument, ragServiceDocument, ragValidationRule, prepareManagedRagServiceRead, bindManagedRagApiResponse } from "./preview-kb-query-embedding.ts";
+import { bindRagServiceDocument, ragServiceDocument, ragValidationRule, prepareManagedRagServiceRead, bindManagedRagApiResponse, isBoundInboxResponse } from "./preview-kb-query-embedding.ts";
 import {
   prepareRemoteRetrieval,
   remoteAccountingSecret,
@@ -770,7 +770,7 @@ const result = await fetch(input, init);
       body: requestBody,
       signal: controller.signal,
     };
-    response = await accountedModelFetch(createClient(Deno.env.get("SUPABASE_URL")!, getSupabaseAdminKey()), {companyId:scope.aiCompanyId, legacyAuthority:scope.legacyAuthority, conversationId:opts?.uatContext?.conversationId ?? null, operationId:opts?.uatContext?.operationId ?? "", provider:"singapore-kb",purpose:"kb_embedding",slot:"context-search",attempt,request:requestBody},endpointCfg.ragUrl,init,observedFetch,()=>{
+    response = await accountedModelFetch(createClient(Deno.env.get("SUPABASE_URL")!, getSupabaseAdminKey()), {companyId:scope.aiCompanyId, legacyAuthority:scope.legacyAuthority, managedRead:managedCredentialReads.get(credential), conversationId:opts?.uatContext?.conversationId ?? null, operationId:opts?.uatContext?.operationId ?? "", provider:"singapore-kb",purpose:"kb_embedding",slot:"context-search",attempt,request:requestBody},endpointCfg.ragUrl,init,observedFetch,()=>{
       admissionBudget.check();
       finishAdmission();
       phase="rag_transport";
@@ -795,7 +795,7 @@ const result = await fetch(input, init);
     const managedRead=managedCredentialReads.get(credential);
     if(scope.managedBinding && !endpointCfg.localProjectAuth && response.ok) {
       if(!managedRead)throw Object.assign(new Error("KB_MANAGED_CREDENTIAL_UNAVAILABLE"),{code:"KB_TOOL_FAILURE"});
-      response=await bindManagedRagApiResponse(response,managedRead,requestBody,endpointCfg.ragUrl);
+      if(!isBoundInboxResponse(response))response=await bindManagedRagApiResponse(response,managedRead,requestBody,endpointCfg.ragUrl);
       managedCredentialReads.delete(credential);
     }
     if (attempt===1) emptyResponse=admittedResponse;

@@ -140,28 +140,35 @@ function KbGapsContent() {
   const lang = useConsoleLang();
   const t = (key: CopyKey) => COPY[key]?.[lang] ?? COPY[key]?.en ?? key;
 
+  const [ticket, setTicket] = useState("");
+  const [standalone, setStandalone] = useState(false);
+  const ticketValid = standalone || /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(ticket.trim());
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SafeResult[]>([]);
   const [status, setStatus] = useState<SearchStatus>("idle");
 
   const handleSearch = async () => {
     const trimmed = query.trim();
-    if (!trimmed || status === "searching") return;
+    if (!trimmed || !ticketValid || status === "searching") return;
 
     setStatus("searching");
     setResults([]);
 
     try {
       const { data, error } = await supabase.functions.invoke("kb-search-proxy", {
-        body: { query: trimmed, top_k: 3 },
+        body: { query: trimmed, top_k: 3, ...(standalone ? {} : {conversation_id:ticket.trim()}), query_mode: "manual", bounded_single_pass: true },
       });
 
       if (error) {
         const code = await extractErrorCode(error);
+        if (error.context?.status === 403) { setStatus("access_denied"); return; }
         switch (code) {
           case "kb_config_missing":
             setStatus("config_missing");
             break;
+          case "forbidden_tenant":
+          case "forbidden_tenant_role":
+          case "INBOX_PAID_SCOPE_DENIED":
           case "forbidden":
           case "unauthorized":
             setStatus("access_denied");
@@ -205,6 +212,19 @@ function KbGapsContent() {
         <p style={{ fontSize: 13, color: "#888", margin: 0 }}>{t("subtitle")}</p>
       </div>
 
+      <label style={{display:"block",fontSize:12,marginBottom:10}}>
+        <input type="checkbox" checked={standalone} disabled={status === "searching"}
+          onChange={e => { setStandalone(e.target.checked); setTicket(""); setResults([]); setStatus("idle"); }} />
+        {lang === "zh" ? "僅限已獲授權的啟用前搜尋（未加入公司）" : "Authorized pre-activation search only (no company membership)"}
+      </label>
+      {!standalone && <label style={{display:"block",fontSize:13,marginBottom:16}}>
+        {lang === "zh" ? "從收件箱客服工具複製獲授權的對話 ID，指定本次搜尋範圍。" : "Paste an authorized ticket ID from Inbox tools to scope this search."}
+        <input value={ticket} disabled={status === "searching"} autoComplete="off"
+          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellCheck={false}
+          aria-invalid={!!ticket && !ticketValid}
+          style={{display:"block",width:"100%",border:"1px solid #cbd5e1",borderRadius:6,padding:10,marginTop:6}}
+          onChange={e => { setTicket(e.target.value); setResults([]); setStatus("idle"); }} />
+      </label>}
       <div style={{ display: "flex", gap: 8, marginBottom: 24 }}>
         <div style={{ flex: 1, position: "relative" }}>
           <Search
@@ -232,16 +252,16 @@ function KbGapsContent() {
         </div>
         <button
           onClick={handleSearch}
-          disabled={!query.trim() || status === "searching"}
+          disabled={!ticketValid || !query.trim() || status === "searching"}
           style={{
             padding: "10px 20px",
             fontSize: 13,
             fontWeight: 600,
-            background: query.trim() && status !== "searching" ? "#6366f1" : "#d1d5db",
+            background: ticketValid && query.trim() && status !== "searching" ? "#6366f1" : "#d1d5db",
             color: "#fff",
             border: "none",
             borderRadius: 8,
-            cursor: query.trim() && status !== "searching" ? "pointer" : "not-allowed",
+            cursor: ticketValid && query.trim() && status !== "searching" ? "pointer" : "not-allowed",
             display: "flex",
             alignItems: "center",
             gap: 6,

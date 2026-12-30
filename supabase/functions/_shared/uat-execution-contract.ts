@@ -44,7 +44,7 @@ export async function legacyPreactivationAuthority(db: {from:(table:string)=>any
  * or serialized object can reconstruct this capability. Reading a human-owned
  * ticket never enables the automatic reply path or changes its human state. */
 export type InboxOperation = "knowledge" | "policy" | "translate" | "grammar" | "suggest_reply" | "knowledge_helper" | "handoff_context";
-export type InboxIdentity = {actor:string;company:string;conversation:string;channel:string;operation:InboxOperation;expires:number;managed?:{tenant:string;revision:number}};
+export type InboxIdentity = {actor:string;company:string;conversation:string;channel:string;operation:InboxOperation;expires:number;managed?:{tenant:string;revision:number;ordinary?:true}};
 const inboxAuthorities = new WeakMap<object,InboxIdentity>();
 export async function authenticatedInboxAuthority(db:Db,actor:string,company:string,conversation:string,operation:InboxOperation):Promise<object> {
   if(!["knowledge","policy","translate","grammar","suggest_reply","knowledge_helper","handoff_context"].includes(operation) || ![actor,company,conversation].every(v=>/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v)))throw new UatDenied("INBOX_AUTHORITY_DENIED");
@@ -89,7 +89,27 @@ export async function authenticatedInboxIdentity(db:Db,authority:object|undefine
             m?.execution_class==="authenticated_admin_preview" || m?.original_preview_authority!=null) {
     if(!await verifyOriginalPreview(db,c,undefined,false))throw new UatDenied("INBOX_AUTHORITY_DENIED");
   }
-  if(a.channel && (managed?.tenant!==a.managed?.tenant || managed?.revision!==a.managed?.revision))
+  // Ordinary KB and policy tickets must use the same active company binding as KB
+  // retrieval. This does not grant access or turn a ticket into a Preview.
+  else if(a.operation==="policy" || a.operation==="knowledge") {
+    const binding=await db.from("company_kb_tenant_binding")
+      .select("company_id,kb_tenant_id,is_active,revision").eq("company_id",a.company).maybeSingle();
+    if(binding.error)throw new UatDenied("INBOX_AUTHORITY_DENIED");
+    const row=binding.data;
+    if(row!=null) {
+      if(row.company_id!==a.company || row.is_active!==true || typeof row.kb_tenant_id!=="string" ||
+         !/^[1-9]\d{0,15}$/.test(row.kb_tenant_id) || !Number.isSafeInteger(row.revision) || row.revision<1)
+        throw new UatDenied("INBOX_AUTHORITY_DENIED");
+      // Ordinary ticket search requires a live staff profile as well as both roles.
+      if(a.operation==="knowledge" && !isBoundedDemoCompany(a.company)) {
+        const staff=await db.from("agent_profile").select("id,status").eq("user_id",a.actor).maybeSingle();
+        if(staff.error || !staff.data?.id || staff.data.status!=="active")
+          throw new UatDenied("INBOX_AUTHORITY_DENIED");
+      }
+      managed={tenant:row.kb_tenant_id,revision:row.revision,ordinary:true};
+    }
+  }
+  if(a.channel && (managed?.tenant!==a.managed?.tenant || managed?.revision!==a.managed?.revision || managed?.ordinary!==a.managed?.ordinary))
     throw new UatDenied("INBOX_AUTHORITY_DENIED");
   const channel=await db.from("channel_config").select("id,company_id,is_active").eq("id",c.channel_config_id).eq("company_id",a.company).maybeSingle();
   if(channel.error || channel.data?.id!==c.channel_config_id || channel.data.company_id!==a.company || channel.data.is_active!==true || a.channel && a.channel!==c.channel_config_id)throw new UatDenied("INBOX_AUTHORITY_DENIED");

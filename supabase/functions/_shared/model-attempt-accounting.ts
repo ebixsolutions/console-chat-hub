@@ -1,10 +1,10 @@
 import { buildVertexEndpoint, normalizeVertexResponseSchema } from "./vertex-generation-config.ts";
 import { COMMERCE_SEMANTIC_PROVIDER_SCHEMA, COMMERCE_SEMANTIC_SYSTEM_PROMPT } from "./commerce-semantic-frame.ts";
 import { compareMessageChronology } from "./semantic-history-recovery.ts";
-import { uatFetch, UatDenied, trustedDispatchScope, authenticatedInboxIdentity, type InboxIdentity } from "./uat-execution-contract.ts";
+import { isBoundedDemoCompany, uatFetch, UatDenied, trustedDispatchScope, authenticatedInboxIdentity, type InboxIdentity } from "./uat-execution-contract.ts";
 import { ORIGINAL_PREVIEW_ACCOUNTS } from "./original-widget-preview.ts";
 import { originalPreviewRagConfiguration } from "./original-preview-kb-config.ts";
-import { FRANKIE_KB_SCOPE, queryEmbeddingEvidence, verifiedQueryEmbeddingAttestation, bindQueryEmbeddingResponse,
+import { claimInboxRead, finishInboxRead, FRANKIE_KB_SCOPE, queryEmbeddingEvidence, verifiedQueryEmbeddingAttestation, bindQueryEmbeddingResponse,
   liveMetadataPolicy, liveMetadataSessionMatches, currentLiveMetadataSession, bindLiveMetadataResponse, LIVE_METADATA_MODE,
   ragApiPolicy, bindRagApiResponse, RAG_API_MODE,
   type RagApiPolicy, type LiveMetadataPolicy, type QueryEmbeddingEvidence, type QueryEmbeddingAttestation } from "./preview-kb-query-embedding.ts";
@@ -25,6 +25,7 @@ export class ModelAccountingError extends Error {
 export interface ModelAttempt {
   companyId: string | null;
   legacyAuthority?: object;
+  managedRead?: object;
   /** Server-provided source; its persisted ticket, role, timestamp and recall state are rechecked before semantic I/O. */
   semanticSource?: {messageId:string;createdAt:string;contentSha256:string};
   conversationId: string | null;
@@ -157,6 +158,20 @@ export function consumeOriginalPreviewKBPermit(permit:object|undefined):boolean 
 
 /** Separately approved manual Inbox scope, never inferred from B-O or ticket
  * ownership. Evidence is verified by the same remote guard before any RAG I/O. */
+// A company binding is routing metadata, never an execution grant.
+// Called only after the exact actor/company/channel/tenant/operation match.
+function managedPolicyStep(a:InboxIdentity,meta:ModelAttempt,grant:any):boolean {
+  if(!a.managed || a.operation!=="policy" || !grant.operations.includes("policy") ||
+     grant.allow_assist!==true || meta.attempt!==1 || !meta.legacyAuthority) return false;
+  if(meta.provider==="singapore-kb")return meta.purpose==="kb_embedding" &&
+    meta.slot==="context-search" && meta.operationId.startsWith("kb:agent-assist:"+a.conversation+":");
+  if(meta.provider!=="vertex" || meta.purpose!=="assist")return false;
+  const step=meta.slot==="agent-assist-check_policy" ? "check_policy" :
+    meta.slot==="agent-assist-check_policy-verify" ? "check_policy-verify" : null;
+  if(!step || !meta.operationId.startsWith("agent-assist:"+step+":"+a.conversation+":"))return false;
+  const proof=inboxGrounded.get(meta.legacyAuthority);
+  return !!proof && proof.expires>Date.now() && proof.authorization===Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION");
+}
 async function inboxBinding(db:AccountingRpc,meta:ModelAttempt,checked?:InboxIdentity):Promise<any> {
   const a=checked ?? await authenticatedInboxIdentity(db,meta.legacyAuthority,meta.companyId,meta.conversationId);
   let g:any,map:any;try {g=JSON.parse(Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")??"null");if(!a.managed)map=JSON.parse(Deno.env.get("KB_SINGAPORE_TENANT_MAP_JSON")??"null");}catch{throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");}
@@ -166,15 +181,45 @@ async function inboxBinding(db:AccountingRpc,meta:ModelAttempt,checked?:InboxIde
     (!Object.hasOwn(b,"allow_semantic_context") || typeof b.allow_semantic_context==="boolean") &&
     (b.remote_mode===RAG_API_MODE?g.version===3 && a.actor===FRANKIE_KB_SCOPE.actor && a.company===FRANKIE_KB_SCOPE.company && a.channel===FRANKIE_KB_SCOPE.channel && b.tenant_id===FRANKIE_KB_SCOPE.tenant && !!ragApiPolicy(b):b.remote_mode!==LIVE_METADATA_MODE?!!queryEmbeddingEvidence(b):g.version>=2 && a.actor===FRANKIE_KB_SCOPE.actor && a.company===FRANKIE_KB_SCOPE.company && a.channel===FRANKIE_KB_SCOPE.channel && b.tenant_id===FRANKIE_KB_SCOPE.tenant && !!liveMetadataPolicy(b)) &&
     Object.keys(b).every(k=>["actor_id","company_id","channel_id","tenant_id","endpoint","operations","provider","purpose","allow_assist","allow_semantic_context","remote_mode","allow_remote_embedding","remote_runtime_sha256","deployment_evidence_sha256","embedding_config_sha256","lineage_evidence_sha256","attestation_payload","attestation_signature","evidence_reference","rag_api_contract","accepted_remote_risk"].includes(k)));
-  if(matches.length!==1)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
-  if(a.managed && (a.operation!=="knowledge" || meta.provider!=="singapore-kb" ||
+  if(matches.length!==1) {
+    if(a.operation==="policy")console.info(JSON.stringify({event:"policy_admission_denied",stage:"binding_match"}));
+    throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
+  }
+  const allowedManagedStep = a.operation==="knowledge" && meta.provider==="singapore-kb" ||
+    managedPolicyStep(a,meta,matches[0]);
+  if(a.managed && (!allowedManagedStep ||
      matches[0].remote_mode===LIVE_METADATA_MODE || matches[0].remote_mode===RAG_API_MODE ||
-     !queryEmbeddingEvidence(matches[0])))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
+     !queryEmbeddingEvidence(matches[0]))) {
+    if(a.operation==="policy")console.info(JSON.stringify({event:"policy_admission_denied",stage:"step_or_evidence"}));
+    throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
+  }
   return {...matches[0],...(a.managed ? {_managedRevision:a.managed.revision} : {}),_grant_version:g.version,_live:matches[0].remote_mode===LIVE_METADATA_MODE,_api:matches[0].remote_mode===RAG_API_MODE};
+}
+// Only opaque, ordinary managed tickets use the company's existing read authority.
+const ordinaryProof = new WeakMap<object,number>();
+function ordinaryScope(a:InboxIdentity|undefined) {
+  return !!a?.managed?.ordinary && !isBoundedDemoCompany(a.company) &&
+    a.company!==FRANKIE_KB_SCOPE.company && a.managed.tenant!==FRANKIE_KB_SCOPE.tenant;
+}
+function ordinaryStep(a:InboxIdentity, meta:ModelAttempt) {
+  if(!ordinaryScope(a) || !meta.legacyAuthority || meta.attempt!==1 || a.expires<=Date.now())
+    throw new ModelAccountingError("INBOX_AUTHORITY_DENIED");
+  const ticket=a.conversation+":";
+  if(meta.provider==="singapore-kb" && meta.purpose==="kb_embedding" && meta.slot==="context-search" &&
+     meta.managedRead && (a.operation==="policy" && meta.operationId.startsWith("kb:agent-assist:"+ticket) ||
+       a.operation==="knowledge" && meta.operationId.startsWith("kb:kb-search-proxy:"+ticket)))return;
+  if(a.operation==="policy" && meta.provider==="vertex" && meta.purpose==="assist" &&
+     (ordinaryProof.get(meta.legacyAuthority)??0)>Date.now()) {
+    for(const step of ["check_policy","check_policy-verify"]) {
+      if(meta.slot==="agent-assist-"+step && meta.operationId.startsWith("agent-assist:"+step+":"+ticket))return;
+    }
+  }
+  throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
 }
 async function authorizeInboxKB(db:AccountingRpc,meta:ModelAttempt,url:string,init:RequestInit,b:any):Promise<OriginalPreviewKBPermit> {
   if((b._live || b._api) && (!validLiveRagCredential(init,b.tenant_id) || Object.keys(b).some(k=>!["_grant_version","_live","_api","actor_id","company_id","channel_id","tenant_id","endpoint","provider","purpose","operations","allow_assist","allow_semantic_context","remote_mode","allow_remote_embedding",...(b._api?["rag_api_contract","accepted_remote_risk"]:["evidence_reference"])].includes(k))))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");let r:any;try{r=JSON.parse(meta.request);}catch{throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");}
   if(meta.provider!=="singapore-kb" || meta.purpose!=="kb_embedding" || meta.slot!=="context-search" || meta.attempt!==(secondSearches.has(meta)?2:1) || url!==endpoint || init.method!=="POST" || String(init.body)!==meta.request || new TextEncoder().encode(meta.request).length>8192 || typeof r.query!=="string" || !r.query.trim() || new TextEncoder().encode(r.query).length>2048 || String(r.company_id)!==b.tenant_id || !Number.isSafeInteger(r.company_id) || Object.keys(r).some(k=>!["query","company_id","candidate_top_k","max_documents","max_summary_chunks","max_full_content_chunks","score_threshold"].includes(k)) || !Number.isInteger(r.candidate_top_k) || r.candidate_top_k<1 || r.candidate_top_k>50 || r.max_documents!==10 || r.max_summary_chunks!==1 || r.max_full_content_chunks!==3 || r.score_threshold!==(secondSearches.has(meta)?0.40:0.60))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
+  if(b._ordinaryRead===true)return Object.freeze({});
   const token={};permits.set(token,{managedRevision:b._managedRevision,company:meta.companyId!,actor:b.actor_id,channel:b.channel_id,tenant:b.tenant_id,endpoint,request:meta.request,runtime:b._api?RAG_API_MODE:b._live?LIVE_METADATA_MODE:b.remote_runtime_sha256,authorization:Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION")!,authorizationKey:"AUTHENTICATED_INBOX_KB_AUTHORIZATION",expires:Date.now()+60000,verified:false,used:false,...(b._api?{apiPolicy:ragApiPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:b._live?{livePolicy:liveMetadataPolicy(b)!,ragKeys:Deno.env.get("KB_SINGAPORE_TENANT_API_KEYS_JSON")}:{evidence:queryEmbeddingEvidence(b)!})});return token;
 }
 /** A separate, default-denied interpretation permission. This never grants
@@ -242,7 +287,15 @@ export async function accountedModelFetch(
   let kbPermit:OriginalPreviewKBPermit|undefined;
   let inboxSemanticGrant:string|undefined;
   let inboxSemanticExpires=0;
-  if(mode==="authenticated_inbox") {
+  const ordinary=mode==="authenticated_inbox" && ordinaryScope(checkedInbox);
+  const ordinaryKB=ordinary && meta.provider==="singapore-kb";
+  if(ordinary && checkedInbox) {
+    ordinaryStep(checkedInbox,meta);
+    if(ordinaryKB) {
+      if(!prepare)throw new ModelAccountingError("INBOX_AUTHORITY_DENIED");
+      await authorizeInboxKB(db,meta,url,init,{_ordinaryRead:true,tenant_id:checkedInbox.managed!.tenant});
+    }
+  } else if(mode==="authenticated_inbox") {
     const authorization=Deno.env.get("AUTHENTICATED_INBOX_KB_AUTHORIZATION");
     const b=await inboxBinding(db,meta,checkedInbox);
     if(meta.provider==="singapore-kb") {if(!prepare)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");kbPermit=await authorizeInboxKB(db,meta,url,init,b);}
@@ -258,7 +311,7 @@ export async function accountedModelFetch(
     kbPermit=await authorizeOriginalPreviewKB(db,meta,url,init) ?? undefined;
     if(!kbPermit || !prepare)throw new ModelAccountingError("ORIGINAL_PREVIEW_PROVIDER_DENIED");
   }
-  if ((mode === "authenticated_preview" || mode === "authenticated_inbox") && !kbPermit) {
+  if ((mode === "authenticated_preview" || mode === "authenticated_inbox") && !kbPermit && !ordinaryKB) {
     // Explicit original-account paid permission, not synthetic admission and
     // never ordinary traffic reclassification. Existing provider only, bounded
     // original retry/output controls; no new ledger or inferred UAT balance.
@@ -277,7 +330,9 @@ export async function accountedModelFetch(
   // Prepare remote retrieval only after trusted identity and provider admission.
   // The mode is server-derived here; no HTTP/body flag can select this branch.
   const prepareInit=async(value:RequestInit):Promise<RequestInit>=>{
-    const extraHeaders=await prepare?.(mode,kbPermit);
+    // No Preview permit or synthetic quota can be borrowed by an ordinary ticket.
+    // KB credential and transport are identical to ordinary staff retrieval.
+    const extraHeaders=ordinaryKB ? undefined : await prepare?.(mode,kbPermit);
     return extraHeaders ? {...value,headers:{...Object.fromEntries(new Headers(value.headers).entries()),...extraHeaders}} : value;
   };
   if(mode==="uat") {
@@ -295,7 +350,9 @@ export async function accountedModelFetch(
   // Permanent Guard is deferred; no new endpoint, provider, credential or tenant scope.
   if(mode==="authenticated_inbox") {
     if(inboxSemanticGrant!==undefined)await recheckInboxSemanticSource(db,meta,preparedInit.signal);
-    const currentBinding=await inboxBinding(db,meta);
+    const fresh=ordinary ? await authenticatedInboxIdentity(db,meta.legacyAuthority,meta.companyId,meta.conversationId) : undefined;
+    if(fresh)ordinaryStep(fresh,meta);
+    const currentBinding=fresh ? {_managedRevision:fresh.managed!.revision,tenant_id:fresh.managed!.tenant} : await inboxBinding(db,meta);
     if(kbPermit && (permits.get(kbPermit)?.managedRevision!==currentBinding._managedRevision ||
        permits.get(kbPermit)?.tenant!==currentBinding.tenant_id))throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
     if(inboxSemanticGrant!==undefined) {
@@ -304,9 +361,16 @@ export async function accountedModelFetch(
         throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
     }
     if(!meta.operationId || meta.operationId.length>240)throw new ModelAccountingError("INBOX_PAID_SCOPE_DENIED");
-    const identity=JSON.stringify([meta.operationId,meta.provider,meta.slot,meta.attempt]);
+    // Managed policy grants allow one lookup, one assessment and one verifier per authority.
+    const identity=ordinary || currentBinding._managedRevision!==undefined && checkedInbox?.operation==="policy"
+      ? JSON.stringify(["policy",meta.provider,meta.slot])
+      : JSON.stringify([meta.operationId,meta.provider,meta.slot,meta.attempt]);
     const used=inboxDispatched.get(meta.legacyAuthority!) ?? new Set<string>();
     if(used.has(identity))throw new ModelAccountingError("INBOX_REPLAY_DENIED");
+    if(ordinaryKB && fresh)claimInboxRead(meta.managedRead!,{
+      company:fresh.company,tenant:fresh.managed!.tenant,conversation:fresh.conversation,
+      operation:meta.operationId,endpoint:url,requestBody:meta.request,revision:fresh.managed!.revision
+    },new Headers(preparedInit.headers));
     used.add(identity);inboxDispatched.set(meta.legacyAuthority!,used);
   }
   // Cancellation is checked after the last asynchronous permission recheck.
@@ -323,6 +387,14 @@ export async function accountedModelFetch(
   }
   onDispatch?.();
   const response=await upstream(url, (mode==="authenticated_preview" || mode==="authenticated_inbox") ? {...preparedInit,redirect:"error"} : preparedInit);
+  if(ordinaryKB && response.ok) {
+    const bound=await finishInboxRead(response,meta.managedRead!,meta.request,url);
+    const current=await authenticatedInboxIdentity(db,meta.legacyAuthority,meta.companyId,meta.conversationId);
+    ordinaryStep(current,meta);
+    if(bound.grounded && current.operation==="policy")
+      ordinaryProof.set(meta.legacyAuthority!,Math.min(current.expires,Date.now()+60_000));
+    return bound.response;
+  }
   if(kbPermit) {
     const s=permits.get(kbPermit)!;
     if(s.apiPolicy){

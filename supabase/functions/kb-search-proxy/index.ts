@@ -606,7 +606,7 @@ Deno.serve(async (req) => {
     const endpoint = resolveKBEndpoint();
     if (!endpoint) return jsonResponse({ error: "kb_config_missing" }, 500, req);
 
-    const result = await diagnostic.run("retrieval_execution", () => fetchKBRag({ query: derived.query, top_k: topK }, scope, endpoint, {signal:budget.signal,uatContext:{conversationId:conversationId ?? "",operationId:`kb:kb-search-proxy:${conversationId}:${diagnosticId}`}}));
+    const result = await diagnostic.run("retrieval_execution", () => fetchKBRag({ query: derived.query, top_k: topK }, scope, endpoint, {signal:budget.signal,timeoutMs:scope.managedBinding ? 24_000 : undefined,uatContext:{conversationId:conversationId ?? "",operationId:`kb:kb-search-proxy:${conversationId}:${diagnosticId}`}}));
     if (!result.success) {
       if (result.error_code === "KB_TIMEOUT") {
         return jsonResponse({ error: "kb_api_timeout", failure:result.failure }, 504, req);
@@ -633,7 +633,7 @@ Deno.serve(async (req) => {
     budget.check();
     const expandedResults = await uatMap(scope.aiCompanyId,
       expansions.map((expandedQuery) => () =>
-        fetchKBRag({ query: expandedQuery, top_k: topK }, scope, endpoint, {signal:budget.signal,uatContext:{conversationId:conversationId ?? "",operationId:`kb:kb-search-proxy:${conversationId}:${crypto.randomUUID()}`}})
+        fetchKBRag({ query: expandedQuery, top_k: topK }, scope, endpoint, {signal:budget.signal,timeoutMs:scope.managedBinding ? 24_000 : undefined,uatContext:{conversationId:conversationId ?? "",operationId:`kb:kb-search-proxy:${conversationId}:${crypto.randomUUID()}`}})
       ),
     );
     const successfulExpanded = expandedResults.filter((r) => r.success);

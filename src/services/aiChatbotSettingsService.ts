@@ -85,7 +85,8 @@ function deriveChannel(row: LiveChannelConfigRow): ChannelConfig {
   };
 }
 
-function daysFromMinutes(m: number | null | undefined): 1 | 3 | 7 {
+function daysFromMinutes(m: number | null | undefined): 0 | 1 | 3 | 7 {
+  if (m === 0) return 0;
   const d = Math.round((m ?? 1440) / 1440);
   if (d <= 1) return 1;
   if (d <= 3) return 3;

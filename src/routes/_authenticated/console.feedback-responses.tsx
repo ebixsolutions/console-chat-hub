@@ -172,7 +172,7 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
       <div className="rounded-xl border bg-white p-4">
         <button type="button" disabled={loading || exporting || Boolean(error)} onClick={exportFiltered}
           className="mb-3 rounded border px-3 py-1.5 text-xs disabled:opacity-40">
-          {exporting ? (lang === "zh" ? "正在匯出…" : "Exporting…") : (lang === "zh" ? "匯出篩選結果 CSV" : "Export filtered CSV")}
+          {exporting ? (lang === "zh" ? "正在匯出…" : "Exporting…") : "Export filtered CSV"}
         </button>
         {exportError && <p role="alert" className="mb-3 text-xs text-red-700">{exportError}</p>}
         <div className="mb-3 text-sm font-semibold">
@@ -188,9 +188,9 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             }}
             className="rounded-md border px-2 py-1.5 text-xs"
           >
-            <option value="">All status</option>
-            <option value="pending">Pending</option>
-            <option value="responded">Responded</option>
+            <option value="">{lang === "zh" ? "所有狀態" : "All status"}</option>
+            <option value="pending">{lang === "zh" ? "待回覆" : "Pending"}</option>
+            <option value="responded">{lang === "zh" ? "已回覆" : "Responded"}</option>
           </select>
           <select
             value={delivery}
@@ -200,10 +200,10 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             }}
             className="rounded-md border px-2 py-1.5 text-xs"
           >
-            <option value="">All delivery</option>
-            <option value="pending">Pending</option>
-            <option value="sent">Sent</option>
-            <option value="delivery_failed">Failed</option>
+            <option value="">{lang === "zh" ? "所有發送狀態" : "All delivery"}</option>
+            <option value="pending">{lang === "zh" ? "待發送" : "Pending"}</option>
+            <option value="sent">{lang === "zh" ? "已發送" : "Sent"}</option>
+            <option value="delivery_failed">{lang === "zh" ? "發送失敗" : "Failed"}</option>
           </select>
           <select
             value={channel}
@@ -213,9 +213,9 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             }}
             className="rounded-md border px-2 py-1.5 text-xs"
           >
-            <option value="">All channels</option>
-            <option value="website_widget">Widget</option>
-            <option value="email">Email</option>
+            <option value="">{lang === "zh" ? "所有渠道" : "All channels"}</option>
+            <option value="website_widget">{lang === "zh" ? "聊天視窗" : "Widget"}</option>
+            <option value="email">{lang === "zh" ? "電郵" : "Email"}</option>
           </select>
           <select
             value={rating}
@@ -225,13 +225,13 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             }}
             className="rounded-md border px-2 py-1.5 text-xs"
           >
-            <option value="">All ratings</option>
+            <option value="">{lang === "zh" ? "所有評分" : "All ratings"}</option>
             {[1, 2, 3, 4, 5].map((n) => (
               <option key={n} value={n}>
                 {n} ★
               </option>
             ))}
-            <option value="none">No rating</option>
+            <option value="none">{lang === "zh" ? "未評分" : "No rating"}</option>
           </select>
           <input
             type="date"
@@ -260,7 +260,7 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             onKeyDown={(e) => {
               if (e.key === "Enter") applyConversation();
             }}
-            placeholder="Conversation UUID"
+            placeholder={lang === "zh" ? "對話識別碼" : "Conversation UUID"}
             className="min-w-0 flex-1 rounded-md border px-2 py-1.5 font-mono text-xs"
           />
           <button
@@ -268,7 +268,7 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
             onClick={applyConversation}
             className="rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white"
           >
-            Search
+            {lang === "zh" ? "搜尋" : "Search"}
           </button>
         </div>
       </div>
@@ -286,21 +286,21 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
         <LoadingState />
       ) : error ? null : rows.length === 0 ? (
         <div className="rounded-xl border bg-white p-10 text-center text-sm text-muted-foreground">
-          No feedback responses found.
+          {lang === "zh" ? "沒有符合條件的客戶回饋。" : "No feedback responses found."}
         </div>
       ) : (
         <div className="overflow-x-auto rounded-xl border bg-white">
           <table className="w-full min-w-[900px] text-left text-xs">
             <thead className="bg-slate-50 text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">Conversation</th>
-                <th className="px-3 py-2">Channel</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Delivery</th>
-                <th className="px-3 py-2">Rating</th>
-                <th className="px-3 py-2">Feedback</th>
-                <th className="px-3 py-2">Responded</th>
-                <th className="px-3 py-2">Created</th>
+                <th className="px-3 py-2">{lang === "zh" ? "對話" : "Conversation"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "渠道" : "Channel"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "狀態" : "Status"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "發送狀態" : "Delivery"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "評分" : "Rating"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "意見" : "Feedback"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "回覆時間" : "Responded"}</th>
+                <th className="px-3 py-2">{lang === "zh" ? "建立時間" : "Created"}</th>
               </tr>
             </thead>
             <tbody>
@@ -316,8 +316,8 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
                     </Link>
                   </td>
                   <td className="px-3 py-2">{row.channel ?? "—"}</td>
-                  <td className="px-3 py-2">{row.status ?? "—"}</td>
-                  <td className="px-3 py-2">{row.delivery_status ?? "—"}</td>
+                  <td className="px-3 py-2">{(lang === "zh" ? statusZh[row.status ?? ""] : undefined) ?? row.status ?? "—"}</td>
+                  <td className="px-3 py-2">{(lang === "zh" ? statusZh[row.delivery_status ?? ""] : undefined) ?? row.delivery_status ?? "—"}</td>
                   <td className="px-3 py-2">
                     {row.rating == null ? "—" : `${row.rating} ★`}
                   </td>
@@ -346,7 +346,7 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
                 className="rounded border px-2 py-1 disabled:opacity-40"
               >
-                ← Prev
+                {lang === "zh" ? "← 上一頁" : "← Prev"}
               </button>
               <span className="px-2 py-1">
                 {page + 1} / {totalPages}
@@ -359,7 +359,7 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
                 }
                 className="rounded border px-2 py-1 disabled:opacity-40"
               >
-                Next →
+                {lang === "zh" ? "下一頁 →" : "Next →"}
               </button>
             </div>
           </div>
@@ -368,3 +368,12 @@ function FeedbackResponsesContent({ lang }: { lang: "en" | "zh" }) {
     </div>
   );
 }
+
+const statusZh: Readonly<Record<string, string>> = {
+  pending: "待處理",
+  sent: "已發送",
+  responded: "已回覆",
+  delivery_failed: "發送失敗",
+  scheduled: "已排程",
+  cancelled: "已取消",
+};

@@ -74,14 +74,14 @@ type ActivityEvent = {
 };
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-const FILTERS: { key: string | null; label: string }[] = [
-  { key: null, label: "All" },
-  { key: "waiting_human", label: "Waiting for Human" },
-  { key: "human_control", label: "Human Control" },
-  { key: "ai_handling", label: "AI Handling" },
-  { key: "escalation_risk", label: "Escalation Risk" },
-  { key: "unresolved", label: "Unresolved" },
-  { key: "resolved", label: "Resolved" },
+const filtersFor = (lang: "zh" | "en"): { key: string | null; label: string }[] => [
+  { key: null, label: (lang === "zh" ? "全部" : "All") },
+  { key: "waiting_human", label: (lang === "zh" ? "等候真人客服" : "Waiting for Human") },
+  { key: "human_control", label: (lang === "zh" ? "真人處理中" : "Human Control") },
+  { key: "ai_handling", label: (lang === "zh" ? "AI 處理中" : "AI Handling") },
+  { key: "escalation_risk", label: (lang === "zh" ? "升級風險" : "Escalation Risk") },
+  { key: "unresolved", label: (lang === "zh" ? "未解決" : "Unresolved") },
+  { key: "resolved", label: (lang === "zh" ? "已結案" : "Resolved") },
 ];
 const HANDOFF_KEYWORDS = [
   "human",
@@ -107,14 +107,14 @@ function isHumanNeeded(c: Conv) {
   if (c.status === "pending") return !c.assigned_agent_id;
   return ["unresolved", "human_needed", "escalation_risk"].includes(c.status);
 }
-function relTime(iso: string) {
+function relTime(iso: string, lang: "zh" | "en") {
   const diff = Date.now() - new Date(iso).getTime();
   const m = Math.floor(diff / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
+  if (m < 1) return (lang === "zh" ? "剛剛" : "just now");
+  if (m < 60) return lang === "zh" ? `${m} 分鐘前` : `${m}m ago`;
   const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
+  if (h < 24) return lang === "zh" ? `${h} 小時前` : `${h}h ago`;
+  return lang === "zh" ? `${Math.floor(h / 24)} 天前` : `${Math.floor(h / 24)}d ago`;
 }
 function getVisitorLabel(c: Conv) {
   const rawMeta = c.visitor_session?.visitor_metadata;
@@ -139,15 +139,16 @@ function getInitials(label: string) {
 
 // ─── StatusBadge ─────────────────────────────────────────────────────────────
 function StatusBadge({ status }: { status: string }) {
+  const lang = useConsoleLang();
   const map: Record<string, { bg: string; color: string; label: string }> = {
-    open: { bg: "#dbeafe", color: "#1d4ed8", label: "Open" },
-    human_needed: { bg: "#fee2e2", color: "#991b1b", label: "🔴 Human Needed" },
-    ai_handling: { bg: "#d1fae5", color: "#065f46", label: "🤖 AI Handling" },
-    escalation_risk: { bg: "#fef3c7", color: "#92400e", label: "⚠ Escalation Risk" },
-    human_control: { bg: "#ede9fe", color: "#5b21b6", label: "🟣 Human Control" },
-    pending: { bg: "#fef3c7", color: "#92400e", label: "Pending" },
-    unresolved: { bg: "#fee2e2", color: "#991b1b", label: "Unresolved" },
-    resolved: { bg: "#f0fdf4", color: "#166534", label: "✓ Resolved" },
+    open: { bg: "#dbeafe", color: "#1d4ed8", label: (lang === "zh" ? "進行中" : "Open") },
+    human_needed: { bg: "#fee2e2", color: "#991b1b", label: (lang === "zh" ? "🔴 需要真人客服" : "🔴 Human Needed") },
+    ai_handling: { bg: "#d1fae5", color: "#065f46", label: (lang === "zh" ? "🤖 AI 處理中" : "🤖 AI Handling") },
+    escalation_risk: { bg: "#fef3c7", color: "#92400e", label: (lang === "zh" ? "⚠ 升級風險" : "⚠ Escalation Risk") },
+    human_control: { bg: "#ede9fe", color: "#5b21b6", label: (lang === "zh" ? "🟣 真人處理中" : "🟣 Human Control") },
+    pending: { bg: "#fef3c7", color: "#92400e", label: (lang === "zh" ? "待處理" : "Pending") },
+    unresolved: { bg: "#fee2e2", color: "#991b1b", label: (lang === "zh" ? "未解決" : "Unresolved") },
+    resolved: { bg: "#f0fdf4", color: "#166534", label: (lang === "zh" ? "✓ 已結案" : "✓ Resolved") },
   };
   const s = map[status] || { bg: "#f1f5f9", color: "#475569", label: status };
   return (
@@ -210,8 +211,8 @@ function HandoffBanner({
       <div style={{ padding: "9px 12px", display: "flex", alignItems: "center", gap: 8, background: headerBg }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: headerColor }}>
           {isHumanControl
-            ? "🟣 Human Control Active — Knowledge Helper available for internal reference only"
-            : "🔴 Handoff Status — Human Review Required"}
+            ? (lang === "zh" ? "🟣 真人處理中，知識庫只供內部參考" : "🟣 Human Control Active — Knowledge Helper available for internal reference only")
+            : (lang === "zh" ? "🔴 交接狀態：需要真人覆核" : "🔴 Handoff Status — Human Review Required")}
         </span>
       </div>
       <div style={{ padding: "10px 12px", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10, fontSize: 12 }}>
@@ -225,11 +226,11 @@ function HandoffBanner({
               marginBottom: 5,
             }}
           >
-            Customer
+            {lang === "zh" ? "客戶" : "Customer"}
           </div>
           <div style={{ lineHeight: 1.5, fontSize: 11 }}>{getVisitorLabel(conv)}</div>
           <div style={{ fontSize: 10, color: "#888", marginTop: 2 }}>
-            {conv.channel_config?.name || "Web"} · {visitorCount} msg · AI replied {aiCount}×
+            {conv.channel_config?.name || (lang === "zh" ? "網站" : "Web")} · {visitorCount} {lang === "zh" ? "則訊息 · AI 已回覆" : "msg · AI replied"} {aiCount}×
           </div>
         </div>
         <div>
@@ -242,18 +243,18 @@ function HandoffBanner({
               marginBottom: 5,
             }}
           >
-            Latest customer message (quotation)
+            {lang === "zh" ? "客戶最新訊息（原文）" : "Latest customer message (quotation)"}
           </div>
           <div style={{ lineHeight: 1.6, fontSize: 11, color: "#1a1a1a", whiteSpace: "pre-wrap" }}>
-            {latestVisitor ? <q data-source-message-id={latestVisitor.id}>{latestVisitor.content}</q> : "No customer message is currently loaded."}
+            {latestVisitor ? <q data-source-message-id={latestVisitor.id}>{latestVisitor.content}</q> : (lang === "zh" ? "暫未載入客戶訊息。" : "No customer message is currently loaded.")}
           </div>
         </div>
         <div>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#888", marginBottom: 4 }}>
-            Persisted handoff summary
+            {lang === "zh" ? "已儲存的交接摘要" : "Persisted handoff summary"}
           </div>
           <div style={{ fontSize: 11 }}>
-            Review this ticket’s saved handoff summary and latest corrections. Message keywords alone do not establish a refund request, sentiment, entitlement or required action.
+            {lang === "zh" ? "請核對本票的交接摘要及最新更正。不能單靠關鍵字判斷退款要求、情緒、權益或所需行動。" : "Review this ticket’s saved handoff summary and latest corrections. Message keywords alone do not establish a refund request, sentiment, entitlement or required action."}
           </div>
         </div>
       </div>
@@ -271,16 +272,16 @@ function HandoffBanner({
         {isHumanControl ? (
           <>
             <span style={{ fontSize: 11, color: "#6d28d9", marginRight: "auto" }}>
-              🟣 AI will not reply directly. Knowledge Helper remains available for internal reference only.
+              {lang === "zh" ? "🟣 AI 不會直接回覆。知識助手只供內部參考。" : <>🟣 AI will not reply directly. Knowledge Helper remains available for internal reference only.</>}
             </span>
-            <BannerBtn label="↩ Return to AI" onClick={onReturnToAi} />
-            <BannerBtn label="Keep Human Control" onClick={() => toast.info("Human control maintained")} />
-            <BannerBtn label="✓ Resolve Ticket" bg="#2d7d4f" color="#fff" onClick={onResolve} />
+            <BannerBtn label={lang === "zh" ? "↩ 交回 AI" : "↩ Return to AI"} onClick={onReturnToAi} />
+            <BannerBtn label={lang === "zh" ? "維持真人處理" : "Keep Human Control"} onClick={() => toast.info((lang === "zh" ? "已維持真人處理" : "Human control maintained"))} />
+            <BannerBtn label={lang === "zh" ? "✓ 結案" : "✓ Resolve Ticket"} bg="#2d7d4f" color="#fff" onClick={onResolve} />
           </>
         ) : (
           <>
-            <BannerBtn label="🤝 Take Over" bg="#ef4444" color="#fff" onClick={onTakeOver} />
-            <BannerBtn label="Assign to Me" onClick={onTakeOver} />
+            <BannerBtn label={lang === "zh" ? "🤝 接管" : "🤝 Take Over"} bg="#ef4444" color="#fff" onClick={onTakeOver} />
+            <BannerBtn label={lang === "zh" ? "指派給我" : "Assign to Me"} onClick={onTakeOver} />
           </>
         )}
       </div>
@@ -431,12 +432,12 @@ function SinglePageInbox() {
     const base = list.map(c => ({
       ...c,
       assigned_agent_name: assignedLabel(c, {}),
-      latest_preview: "(preview loading…)",
+      latest_preview: (lang === "zh" ? "（正在載入預覽…）" : "(preview loading…)"),
     })) as Conv[];
     // The full counted ticket list can now render independently of later reads.
     setConversations(base);
     let warning: string | null = relationUnavailable
-      ? "Ticket details unavailable; showing your authorized tickets without optional names."
+      ? (lang === "zh" ? "未能顯示全部詳情，現只顯示獲授權的對話。" : "Ticket details unavailable; showing your authorized tickets without optional names.")
       : null;
     setError(warning);
 
@@ -466,16 +467,16 @@ function SinglePageInbox() {
       setConversations(base.map(c => ({
         ...c,
         assigned_agent_name: assignedLabel(c, agentMap),
-        latest_preview: "(preview unavailable)",
+        latest_preview: (lang === "zh" ? "（預覽暫不可用）" : "(preview unavailable)"),
       })));
-      setError("Ticket previews unavailable: " + previewResult.error.message + "; ticket list remains accessible.");
+      setError((lang === "zh" ? "對話預覽暫不可用：" : "Ticket previews unavailable: ") + previewResult.error.message + "; ticket list remains accessible.");
       return;
     }
     const previews = previewResult.data;
     setConversations(list.map(c => ({
       ...c,
       assigned_agent_name: assignedLabel(c, agentMap),
-      latest_preview: previews[c.id] || "(no messages yet)",
+      latest_preview: previews[c.id] || (lang === "zh" ? "（暫無訊息）" : "(no messages yet)"),
     })) as Conv[]);
     setError(warning);
   }
@@ -497,7 +498,7 @@ function SinglePageInbox() {
         .neq("content", "__THINKING__")
         .order("created_at", { ascending: true });
       if (stale()) return;
-      if (error) { setMessagesError("Messages unavailable. Retry this ticket’s history."); return; }
+      if (error) { setMessagesError((lang === "zh" ? "無法顯示訊息，請重新載入對話紀錄。" : "Messages unavailable. Retry this ticket’s history.")); return; }
       setMessages((data as Msg[]) ?? []);
       setMessagesConversationId(convId);
       setMessagesError(null);
@@ -507,7 +508,7 @@ function SinglePageInbox() {
         }, 50);
       }
     } catch {
-      if (!stale()) setMessagesError("Messages unavailable. Retry this ticket’s history.");
+      if (!stale()) setMessagesError((lang === "zh" ? "無法顯示訊息，請重新載入對話紀錄。" : "Messages unavailable. Retry this ticket’s history."));
     } finally {
       if (!stale()) setLoadingMessages(false);
     }
@@ -674,12 +675,12 @@ function SinglePageInbox() {
     try {
       const { data, error } = await supabase.functions.invoke(name, { body });
       if (error || data?.success !== true) {
-        toast.error("Operation not confirmed. Refresh the ticket before further action.");
+        toast.error((lang === "zh" ? "操作尚未確認，請先重新整理對話。" : "Operation not confirmed. Refresh the ticket before further action."));
         return false;
       }
       return true;
     } catch {
-      toast.error("Operation outcome unconfirmed. Check the ticket before further action.");
+      toast.error((lang === "zh" ? "操作結果未確認，請先核對對話。" : "Operation outcome unconfirmed. Check the ticket before further action."));
       return false;
     }
   }
@@ -687,7 +688,7 @@ function SinglePageInbox() {
     const ticketId = selectedId;
     if (!ticketId) return;
     if (await replyDraft.send()) {
-      toast.success("Reply saved");
+      toast.success((lang === "zh" ? "已儲存回覆" : "Reply saved"));
       void loadMessages(ticketId, false, true);
     }
   }
@@ -710,7 +711,7 @@ function SinglePageInbox() {
     if (!ticketId) return;
     const ok = await replyDraft.send(ticket => callEF("take-over-conversation", { conversation_id: ticket }));
     setSendGuardOpen(false);
-    if (ok) toast.success("Take over confirmed and reply saved");
+    if (ok) toast.success((lang === "zh" ? "已接管並儲存回覆" : "Take over confirmed and reply saved"));
     void loadConversations();
     void loadMessages(ticketId, false, true);
   }
@@ -718,14 +719,14 @@ function SinglePageInbox() {
     const conversationId = selectedId;
     if (!conversationId) return;
     if (await callEF("resolve-conversation", { conversation_id: conversationId })) {
-      toast.success("Marked resolved");
+      toast.success((lang === "zh" ? "已結案" : "Marked resolved"));
       try {
         const schedResult = await feedbackService.scheduleFeedbackRequest(conversationId);
         if (schedResult && !schedResult.ok) {
-          toast.warning("Conversation resolved, but feedback scheduling failed.");
+          toast.warning((lang === "zh" ? "對話已結案，但未能安排評分邀請。" : "Conversation resolved, but feedback scheduling failed."));
         }
       } catch {
-        toast.warning("Conversation resolved, but feedback scheduling failed.");
+        toast.warning((lang === "zh" ? "對話已結案，但未能安排評分邀請。" : "Conversation resolved, but feedback scheduling failed."));
       }
       loadConversations();
     }
@@ -733,21 +734,21 @@ function SinglePageInbox() {
   async function handleUnresolve() {
     if (!selectedId) return;
     if (await callEF("mark-unresolved", { conversation_id: selectedId })) {
-      toast.success("Marked unresolved");
+      toast.success((lang === "zh" ? "已標記為未解決" : "Marked unresolved"));
       loadConversations();
     }
   }
   async function handleAssign(targetId: string) {
     if (!selectedId) return;
     if (await callEF("assign-conversation", { conversation_id: selectedId, target_agent_id: targetId })) {
-      toast.success("Assigned");
+      toast.success((lang === "zh" ? "已指派" : "Assigned"));
       loadConversations();
     }
   }
   async function handleTransfer(targetId: string) {
     if (!selectedId) return;
     if (await callEF("transfer-conversation", { conversation_id: selectedId, to_agent_id: targetId })) {
-      toast.success("Transferred");
+      toast.success((lang === "zh" ? "已轉交" : "Transferred"));
       loadConversations();
       loadMessages(selectedId, false, true);
     }
@@ -761,7 +762,7 @@ function SinglePageInbox() {
     const message = messages.find(m => m.id === messageId && m.role === role && !m.is_recalled);
     if (!message || !["visitor", "agent", "assistant"].includes(role)) return;
     if (role === "visitor" && !ADMIN_ONLY.has(myAgent.role)) {
-      toast.error("Only admins can recall visitor messages");
+      toast.error((lang === "zh" ? "只有管理員可撤回訪客訊息" : "Only admins can recall visitor messages"));
       return;
     }
     let confirmed = false;
@@ -773,7 +774,7 @@ function SinglePageInbox() {
         `\n\nTicket: ${ticketId}\nMessage: ${messageId}\n\n${message.content.slice(0, 160)}`,
       );
     } catch {
-      toast.error("Recall confirmation unavailable. No recall request was sent.");
+      toast.error((lang === "zh" ? "無法確認撤回，未有送出要求。" : "Recall confirmation unavailable. No recall request was sent."));
       return;
     }
     if (!confirmed || recallInFlightRef.current || selectedIdRef.current !== ticketId ||
@@ -783,7 +784,7 @@ function SinglePageInbox() {
     try {
       const confirmedByServer = await callEF("recall-message", { message_id: messageId });
       if (selectedIdRef.current !== ticketId || liveInboxScopeKey.current !== scope) return;
-      if (confirmedByServer) toast.success("Message recalled");
+      if (confirmedByServer) toast.success((lang === "zh" ? "已撤回訊息" : "Message recalled"));
       // Re-read after success OR an unknown/error response; never retry the mutation automatically.
       await loadMessages(ticketId, false, true);
     } finally {
@@ -794,7 +795,7 @@ function SinglePageInbox() {
   async function handleTakeOver() {
     if (!selectedId) return;
     if (await callEF("take-over-conversation", { conversation_id: selectedId })) {
-      toast.success("Conversation taken over");
+      toast.success((lang === "zh" ? "已接管對話" : "Conversation taken over"));
       loadConversations();
       loadMessages(selectedId, false, true);
     }
@@ -802,21 +803,21 @@ function SinglePageInbox() {
   async function handleReturnToAi() {
     if (!selectedId || !selectedConv) return;
     if (selectedConv.status !== "pending" || !selectedConv.assigned_agent_id) {
-      toast.error("Return to AI is available only while a human agent owns the conversation.");
+      toast.error((lang === "zh" ? "只可在真人處理期間交回 AI。" : "Return to AI is available only while a human agent owns the conversation."));
       return;
     }
     const issueResolved = window.confirm(
-      "Return to AI checklist 1/2: Has the human-handled issue been resolved or sufficiently addressed?",
+      (lang === "zh" ? "交回 AI 前確認 1/2：真人跟進的問題已解決或妥善處理嗎？" : "Return to AI checklist 1/2: Has the human-handled issue been resolved or sufficiently addressed?"),
     );
     if (!issueResolved) {
-      toast.info("Keep Human Control until the issue is addressed, or resolve the ticket.");
+      toast.info((lang === "zh" ? "請維持真人處理直至問題解決，或將對話結案。" : "Keep Human Control until the issue is addressed, or resolve the ticket."));
       return;
     }
     const lowRiskFollowup = window.confirm(
       "Return to AI checklist 2/2: Is the remaining follow-up low-risk and appropriate for AI handling?",
     );
     if (!lowRiskFollowup) {
-      toast.info("Keep Human Control for non-low-risk follow-up, or resolve the ticket.");
+      toast.info((lang === "zh" ? "非低風險跟進請維持真人處理，或將對話結案。" : "Keep Human Control for non-low-risk follow-up, or resolve the ticket."));
       return;
     }
     if (
@@ -825,7 +826,7 @@ function SinglePageInbox() {
         closure_checklist: { issue_resolved: true, low_risk_followup: true },
       })
     ) {
-      toast.success("Returned to AI after closure checklist confirmation");
+      toast.success((lang === "zh" ? "完成確認，已交回 AI" : "Returned to AI after closure checklist confirmation"));
       loadConversations();
       loadMessages(selectedId, false, true);
     }
@@ -859,7 +860,7 @@ function SinglePageInbox() {
         if (statusRes.error) console.error("[activity] conversation_status_log:", statusRes.error.message);
         if (assignRes.error) console.error("[activity] conversation_assignment:", assignRes.error.message);
         if (handoffRes.error) console.error("[activity] handoff_event:", handoffRes.error.message);
-        toast.error("Failed to load conversation activity");
+        toast.error((lang === "zh" ? "未能載入對話活動" : "Failed to load conversation activity"));
         setActivityError(true);
         setActivityRows([]);
         return;
@@ -871,7 +872,7 @@ function SinglePageInbox() {
         events.push({
           ts: r.created_at || "",
           kind: "status",
-          label: `Status: ${r.old_status ?? "?"} → ${r.new_status}`,
+          label: `${lang === "zh" ? "狀態" : "Status"}: ${r.old_status ?? "?"} → ${r.new_status}`,
           detail: r.reason || "",
           actor: nameOf(r.changed_by),
         });
@@ -880,7 +881,7 @@ function SinglePageInbox() {
         events.push({
           ts: r.assigned_at || "",
           kind: "assignment",
-          label: `Assignment created → ${nameOf(r.agent_id)}`,
+          label: `${lang === "zh" ? "已指派" : "Assignment created"} → ${nameOf(r.agent_id)}`,
           detail: r.assigned_by ? `by ${nameOf(r.assigned_by)}` : "",
           actor: nameOf(r.assigned_by),
         });
@@ -888,8 +889,8 @@ function SinglePageInbox() {
           events.push({
             ts: r.unassigned_at,
             kind: "assignment",
-            label: `Assignment ended (${nameOf(r.agent_id)})`,
-            detail: r.is_active ? "still active" : "",
+            label: `${lang === "zh" ? "指派結束" : "Assignment ended"} (${nameOf(r.agent_id)})`,
+            detail: r.is_active ? (lang === "zh" ? "仍然有效" : "still active") : "",
             actor: nameOf(r.assigned_by),
           });
         }
@@ -898,7 +899,7 @@ function SinglePageInbox() {
         events.push({
           ts: r.created_at || "",
           kind: "handoff",
-          label: `Handoff (${r.handoff_type}): ${nameOf(r.from_agent_id)} → ${nameOf(r.to_agent_id)}`,
+          label: `${lang === "zh" ? "轉交" : "Handoff"} (${r.handoff_type}): ${nameOf(r.from_agent_id)} → ${nameOf(r.to_agent_id)}`,
           detail: r.handoff_reason || "",
           actor: nameOf(r.from_agent_id),
         });
@@ -908,7 +909,7 @@ function SinglePageInbox() {
     } catch (err) {
       if (stale()) return;
       console.error("[activity] unexpected error:", err);
-      toast.error("Failed to load conversation activity");
+      toast.error((lang === "zh" ? "未能載入對話活動" : "Failed to load conversation activity"));
       setActivityError(true);
       setActivityRows([]);
     } finally {
@@ -1039,13 +1040,13 @@ function SinglePageInbox() {
           <B12VerificationDialog />
           <div style={{ display: "flex", gap: 12, fontSize: 10.5, color: "#555" }}>
             <span>
-              <b style={{ color: "#991b1b" }}>{stats.pending_human}</b> Pending
+              <b style={{ color: "#991b1b" }}>{stats.pending_human}</b> {lang === "zh" ? "待處理" : "Pending"}
             </span>
             <span>
-              <b style={{ color: "#92400e" }}>{stats.high_priority}</b> High
+              <b style={{ color: "#92400e" }}>{stats.high_priority}</b> {lang === "zh" ? "高風險" : "High"}
             </span>
             <span>
-              <b style={{ color: "#6d28d9" }}>{stats.human_control}</b> Human
+              <b style={{ color: "#6d28d9" }}>{stats.human_control}</b> {lang === "zh" ? "真人" : "Human"}
             </span>
             <span>
               <b style={{ color: "#065f46" }}>{stats.ai_handling}</b> AI
@@ -1056,7 +1057,7 @@ function SinglePageInbox() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="🔍 Search conversations..."
+            placeholder={lang === "zh" ? "🔍 搜尋對話…" : "🔍 Search conversations..."}
             style={{
               width: "100%",
               fontSize: 11.5,
@@ -1079,7 +1080,7 @@ function SinglePageInbox() {
             flexShrink: 0,
           }}
         >
-          {FILTERS.map((f) => (
+          {filtersFor(lang).map((f) => (
             <button
               key={f.label}
               onClick={() => setFilter(f.key)}
@@ -1098,7 +1099,7 @@ function SinglePageInbox() {
             flexShrink: 0,
           }}
         >
-          Showing {filtered?.length ?? 0} conversation{filtered?.length !== 1 ? "s" : ""}
+          {lang === "zh" ? "顯示" : "Showing"} {filtered?.length ?? 0} {lang === "zh" ? "則對話" : <>conversation{filtered?.length !== 1 ? "s" : ""}</>}
         </div>
         {error && (
           <div
@@ -1124,10 +1125,10 @@ function SinglePageInbox() {
               ))}
             </div>
           )}
-          {search.trim() && (historySearch.query!==search.trim() || historySearch.state==="loading") && <div role="status" style={{padding:16}}>Searching conversation history…</div>}
-          {search.trim() && historySearch.query===search.trim() && historySearch.state==="error" && <div role="alert" style={{padding:16}}>Message search unavailable: {historySearch.error}. <button type="button" onClick={()=>setSearchRefresh(n=>n+1)}>Retry message search</button></div>}
+          {search.trim() && (historySearch.query!==search.trim() || historySearch.state==="loading") && <div role="status" style={{padding:16}}>{lang === "zh" ? "正在搜尋對話紀錄…" : "Searching conversation history…"}</div>}
+          {search.trim() && historySearch.query===search.trim() && historySearch.state==="error" && <div role="alert" style={{padding:16}}>{lang === "zh" ? "無法搜尋訊息：" : "Message search unavailable:"} {historySearch.error}. <button type="button" onClick={()=>setSearchRefresh(n=>n+1)}>{lang === "zh" ? "重新搜尋訊息" : "Retry message search"}</button></div>}
           {filtered && filtered.length === 0 && (!search.trim() || (historySearch.query===search.trim() && historySearch.state==="ready")) && (
-            <div style={{ padding: 40, textAlign: "center", fontSize: 12, color: "#888" }}>No conversations found</div>
+            <div style={{ padding: 40, textAlign: "center", fontSize: 12, color: "#888" }}>{lang === "zh" ? "找不到對話" : "No conversations found"}</div>
           )}
           {filtered?.map((c) => {
             const active = c.id === selectedId;
@@ -1163,7 +1164,7 @@ function SinglePageInbox() {
                       fontWeight: slaBreached ? 600 : 400,
                     }}
                   >
-                    {c.updated_at ? relTime(c.updated_at) : "—"}
+                    {c.updated_at ? relTime(c.updated_at, lang) : "—"}
                     {slaBreached && " ⚠"}
                   </span>
                 </div>
@@ -1192,7 +1193,7 @@ function SinglePageInbox() {
                         borderRadius: 20,
                       }}
                     >
-                      🔴 Human Needed
+                      {lang === "zh" ? "🔴 需要真人客服" : "🔴 Human Needed"}
                     </span>
                   )}
                   {c.channel_config?.name && (
@@ -1211,13 +1212,13 @@ function SinglePageInbox() {
                 </div>
                 <div style={{ marginTop: 4, fontSize: 10, color: active ? "rgba(255,255,255,0.4)" : "#92400e" }}>
                   {c.assigned_agent_name === "AI Chatbot"
-                    ? "🤖 AI Chatbot"
+                    ? (lang === "zh" ? "🤖 AI 客服" : "🤖 AI Chatbot")
                     : c.assigned_agent_name === "Needs assignment"
-                      ? "⚠ Needs assignment"
+                      ? (lang === "zh" ? "⚠ 待指派" : "⚠ Needs assignment")
                       : c.assigned_agent_name === "—"
                         ? ""
                         : c.assigned_agent_name === "Unassigned"
-                          ? "— Unassigned"
+                          ? (lang === "zh" ? "— 未指派" : "— Unassigned")
                           : `👤 ${c.assigned_agent_name}`}
                 </div>
               </div>
@@ -1249,9 +1250,9 @@ function SinglePageInbox() {
             }}
           >
             <div style={{ fontSize: 40 }}>💬</div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: "#374151" }}>Select a conversation</div>
+            <div style={{ fontSize: 14, fontWeight: 600, color: "#374151" }}>{lang === "zh" ? "請選擇一個對話" : "Select a conversation"}</div>
             <div style={{ fontSize: 11, color: "#9ca3af", textAlign: "center" as const, maxWidth: 240 }}>
-              Choose a conversation from the left panel to view messages and reply
+              {lang === "zh" ? "從左側選擇對話，即可查看訊息及回覆" : "Choose a conversation from the left panel to view messages and reply"}
             </div>
           </div>
         ) : (
@@ -1282,7 +1283,7 @@ function SinglePageInbox() {
                 {selectedConv?.assigned_agent_id ? (
                   <span style={{ fontSize: 10.5, color: "#555" }}>👤 {assignedName}</span>
                 ) : (
-                  <span style={{ fontSize: 10.5, color: "#92400e" }}>Unassigned</span>
+                  <span style={{ fontSize: 10.5, color: "#92400e" }}>{lang === "zh" ? "未指派" : "Unassigned"}</span>
                 )}
                 {selectedConv && <StatusBadge status={selectedConv.status} />}
                 {isHumanControl && (
@@ -1296,7 +1297,7 @@ function SinglePageInbox() {
                       borderRadius: 20,
                     }}
                   >
-                    Human Control Active
+                    {lang === "zh" ? "真人處理中" : "Human Control Active"}
                   </span>
                 )}
                 <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" as const }}>
@@ -1314,7 +1315,7 @@ function SinglePageInbox() {
                         cursor: "pointer",
                       }}
                     >
-                      ↩ Return to AI
+                      {lang === "zh" ? "↩ 交回 AI" : "↩ Return to AI"}
                     </button>
                   ) : (
                     <button
@@ -1331,7 +1332,7 @@ function SinglePageInbox() {
                         cursor: selectedConv?.status === "resolved" ? "not-allowed" : "pointer",
                       }}
                     >
-                      Take Over
+                      {lang === "zh" ? "接管" : "Take Over"}
                     </button>
                   )}
                   {selectedConv?.status !== "resolved" && (
@@ -1339,7 +1340,7 @@ function SinglePageInbox() {
                       {!selectedConv?.assigned_agent_id && isElevated && (
                         <Select onValueChange={handleAssign}>
                           <SelectTrigger className="h-7 text-xs w-24">
-                            <SelectValue placeholder="Assign to" />
+                            <SelectValue placeholder={lang === "zh" ? "指派給" : "Assign to"} />
                           </SelectTrigger>
                           <SelectContent>
                             {agents.map((a) => (
@@ -1353,7 +1354,7 @@ function SinglePageInbox() {
                       {selectedConv?.assigned_agent_id && (
                         <Select onValueChange={handleTransfer}>
                           <SelectTrigger className="h-7 text-xs w-28">
-                            <SelectValue placeholder="Transfer to" />
+                            <SelectValue placeholder={lang === "zh" ? "轉交給" : "Transfer to"} />
                           </SelectTrigger>
                           <SelectContent>
                             {transferableAgents.map((a) => (
@@ -1368,12 +1369,12 @@ function SinglePageInbox() {
                   )}
                   {selectedConv?.status !== "unresolved" && (
                     <Button size="sm" variant="outline" onClick={handleUnresolve}>
-                      Mark Unresolved
+                      {lang === "zh" ? "標記為未解決" : "Mark Unresolved"}
                     </Button>
                   )}
                   {selectedConv?.status !== "resolved" && (
                     <Button size="sm" variant="outline" onClick={handleResolve}>
-                      Resolve
+                      {lang === "zh" ? "結案" : "Resolve"}
                     </Button>
                   )}
                   {(myAgent?.role === "admin" || myAgent?.role === "supervisor" || myAgent?.role === "super_admin") && (
@@ -1390,7 +1391,7 @@ function SinglePageInbox() {
                         cursor: "pointer",
                       }}
                     >
-                      Activity
+                      {lang === "zh" ? "活動紀錄" : "Activity"}
                     </button>
                   )}
                 </div>
@@ -1412,10 +1413,10 @@ function SinglePageInbox() {
                 </div>
               )}
               {messagesError && <div role="alert" className="text-sm text-red-700">
-                {messagesError}<button type="button" onClick={() => { if (selectedId) void loadMessages(selectedId, true); }}>Retry messages</button>
+                {messagesError}<button type="button" onClick={() => { if (selectedId) void loadMessages(selectedId, true); }}>{lang === "zh" ? "重新載入訊息" : "Retry messages"}</button>
               </div>}
               {!loadingMessages && !messagesError && messagesConversationId === selectedId && messages.length === 0 && (
-                <div className="text-sm text-muted-foreground text-center py-8">No messages yet.</div>
+                <div className="text-sm text-muted-foreground text-center py-8">{lang === "zh" ? "暫無訊息。" : "No messages yet."}</div>
               )}
               {(messagesConversationId === selectedId ? messages : []).map((m) => {
                 const isVisitor = m.role === "visitor",
@@ -1492,9 +1493,9 @@ function SinglePageInbox() {
                       }}
                     >
                       {isVisitor
-                        ? "Customer"
+                        ? (lang === "zh" ? "客戶" : "Customer")
                         : isAgent
-                          ? `Human Agent · ${agentName || "You"}`
+                          ? `Human Agent · ${agentName || (lang === "zh" ? "你" : "You")}`
                           : isLowConf
                             ? `AI (low confidence ${confScore}%)`
                             : "AI"}
@@ -1574,7 +1575,7 @@ function SinglePageInbox() {
                       padding: "3px 10px",
                     }}
                   >
-                    🟣 Human Control Active — AI is assisting only
+                    {lang === "zh" ? "🟣 真人處理中，AI 只提供輔助" : "🟣 Human Control Active — AI is assisting only"}
                   </span>
                 </div>
               )}
@@ -1584,12 +1585,12 @@ function SinglePageInbox() {
               <SavedResponses key={`${user?.id}:${selectedId}`} conversationId={selectedId!}
                 variables={{customer_name: (()=>{const meta=selectedConv?.visitor_session?.visitor_metadata;return meta&&typeof meta==="object"&&"name" in meta&&typeof meta.name==="string"?meta.name:null;})(), agent_name: myAgent?.display_name, channel_name: selectedConv?.channel_config?.name}}
                 onInsert={text=>{if(reply.trim()&&reply.trim()!==text.trim()){setPendingUseText(text);setUseConfirmOpen(true);}else setReply(text);}} />
-              {replyDraft.notice && <div role="alert">{replyDraft.notice}<button type="button" onClick={async () => { if (selectedId) await loadMessages(selectedId, false); replyDraft.checked(); }}>Check reply status</button></div>}
+              {replyDraft.notice && <div role="alert">{replyDraft.notice}<button type="button" onClick={async () => { if (selectedId) await loadMessages(selectedId, false); replyDraft.checked(); }}>{lang === "zh" ? "檢查回覆狀態" : "Check reply status"}</button></div>}
               <Textarea
                 ref={replyRef}
                 value={reply}
                 onChange={(e) => setReply(e.target.value)}
-                placeholder="Type your reply…"
+                placeholder={lang === "zh" ? "輸入回覆…" : "Type your reply…"}
                 rows={2}
                 maxLength={4000}
                 className="mb-2 text-sm"
@@ -1617,10 +1618,10 @@ function SinglePageInbox() {
                   {sending ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Sending…
+                      {lang === "zh" ? "發送中…" : "Sending…"}
                     </>
                   ) : (
-                    "Send"
+                    (lang === "zh" ? "發送" : "Send")
                   )}
                 </Button>
               </div>
@@ -1643,7 +1644,7 @@ function SinglePageInbox() {
                   }
                 : null
             }
-            visitorLabel={visitorLabel || "Visitor"}
+            visitorLabel={visitorLabel || (lang === "zh" ? "訪客" : "Visitor")}
             onResolve={handleResolve}
             boundedContext={boundedContext}
             contextRevisionKey={contextRevisionKey}
@@ -1737,14 +1738,14 @@ function SinglePageInbox() {
       <Dialog open={resolvedWarningOpen} onOpenChange={setResolvedWarningOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Conversation Resolved</DialogTitle>
+            <DialogTitle>{lang === "zh" ? "對話已結案" : "Conversation Resolved"}</DialogTitle>
             <DialogDescription>
-              This conversation is resolved. Please mark it as unresolved before replying.
+              {lang === "zh" ? "請先將對話標記為未解決，然後再回覆。" : "This conversation is resolved. Please mark it as unresolved before replying."}
             </DialogDescription>
           </DialogHeader>
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 8 }}>
             <Button size="sm" onClick={() => setResolvedWarningOpen(false)}>
-              OK
+              {lang === "zh" ? "確定" : "OK"}
             </Button>
           </div>
         </DialogContent>
@@ -1752,23 +1753,23 @@ function SinglePageInbox() {
       <Dialog open={sendGuardOpen} onOpenChange={setSendGuardOpen}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Take Over Conversation?</DialogTitle>
+            <DialogTitle>{lang === "zh" ? "接管對話？" : "Take Over Conversation?"}</DialogTitle>
             <DialogDescription>
-              This conversation is not currently under your control. Take over before sending this message?
+              {lang === "zh" ? "目前由其他人或 AI 處理，是否先接管再發送？" : "This conversation is not currently under your control. Take over before sending this message?"}
             </DialogDescription>
           </DialogHeader>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
             <Button variant="outline" size="sm" onClick={() => setSendGuardOpen(false)} disabled={sending}>
-              Cancel
+              {lang === "zh" ? "取消" : "Cancel"}
             </Button>
             <Button size="sm" onClick={handleTakeOverAndSend} disabled={sending}>
               {sending ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Processing…
+                  {lang === "zh" ? "處理中…" : "Processing…"}
                 </>
               ) : (
-                "Take Over & Send"
+                (lang === "zh" ? "接管並發送" : "Take Over & Send")
               )}
             </Button>
           </div>
@@ -1777,9 +1778,9 @@ function SinglePageInbox() {
       <Dialog open={activityOpen} onOpenChange={setActivityOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Conversation Activity Timeline</DialogTitle>
+            <DialogTitle>{lang === "zh" ? "對話活動時間軸" : "Conversation Activity Timeline"}</DialogTitle>
             <DialogDescription>
-              Showing status, assignment, and handoff events. Full audit_log is reserved for admin audit view.
+              {lang === "zh" ? "顯示狀態、指派及交接事件。完整稽核紀錄只限管理員查閱。" : "Showing status, assignment, and handoff events. Full audit_log is reserved for admin audit view."}
             </DialogDescription>
           </DialogHeader>
           <div style={{ maxHeight: "60vh", overflowY: "auto" }}>
@@ -1790,15 +1791,15 @@ function SinglePageInbox() {
             )}
             {!activityLoading && activityError && (
               <div role="alert" className="p-4 text-sm text-red-700">
-                Conversation activity unavailable. History has not been confirmed.
+                {lang === "zh" ? "暫無法核實對話活動。" : "Conversation activity unavailable. History has not been confirmed."}
                 <Button type="button" variant="outline" className="ml-2" onClick={() => selectedId && loadActivity(selectedId)}>
-                  Retry activity
+                  {lang === "zh" ? "重新載入活動紀錄" : "Retry activity"}
                 </Button>
               </div>
             )}
             {!activityLoading && !activityError && activityRows.length === 0 && (
               <div style={{ padding: 24, textAlign: "center", fontSize: 13, color: "#888" }}>
-                No status, assignment, or handoff activity recorded for this conversation.
+                {lang === "zh" ? "此對話尚無狀態、指派或交接紀錄。" : "No status, assignment, or handoff activity recorded for this conversation."}
               </div>
             )}
             {!activityLoading &&

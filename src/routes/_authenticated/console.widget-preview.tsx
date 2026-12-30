@@ -851,6 +851,8 @@ function PreviewWidget({
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState(false);
+  useEffect(() => { setUploadNotice(false); }, [mode,scopeCompanyId,scopeChannelId,open]);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [history, setHistory] = useState<LiveAiHistoryItem[]>([]);
@@ -1185,24 +1187,38 @@ function PreviewWidget({
         pending = false;
       } finally { inFlight = false; }
     };
-    const changes = supabase.channel(`widget-live-events-${testConversationId}`)
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let disconnects = 0;
+    let subscription = 0;
+    const connect = (): ReturnType<typeof supabase.channel> => {
+      const current = ++subscription;
+      return supabase.channel(`widget-live-events-${testConversationId}`)
       .on("postgres_changes", {event:"*", schema:"public", table:"messages",
         filter:`conversation_id=eq.${testConversationId}`}, () => { void poll(); })
       .on("postgres_changes", {event:"UPDATE", schema:"public", table:"conversations",
         filter:`id=eq.${testConversationId}`}, () => { void poll(); })
       .subscribe(status => {
-        if (!active) return;
+        if (!active || current !== subscription) return;
         // A subscribed snapshot closes the initial-load/subscribe race and
         // reconciles a real reconnect, never an every-N-seconds history read.
-        if (status === "SUBSCRIBED") { failures = 0; void poll(); }
+        if (status === "SUBSCRIBED") { disconnects = 0; failures = 0; void poll(); }
         if (status === "TIMED_OUT" || status === "CHANNEL_ERROR" || status === "CLOSED")
           setConversationFailure(true);
+        if (status === "CLOSED" && ++disconnects <= 5) {
+          subscription++;
+          reconnect = setTimeout(() => {
+            if (active && currentScope.current === storageKey) changes = connect();
+          }, 1000 * 2 ** (disconnects - 1));
+        }
       });
+    };
+    let changes = connect();
     const resume = () => { if (!document.hidden) { failures = 0; void poll(); } };
     document.addEventListener("visibilitychange", resume);
     void poll();
     return () => {
       active = false; pending = false; controller.abort();
+      clearTimeout(reconnect);
       document.removeEventListener("visibilitychange", resume);
       void supabase.removeChannel(changes);
     };
@@ -1799,23 +1815,21 @@ function PreviewWidget({
             <Smile className="h-4 w-4" />
           </button>
 
+          {uploadNotice && !menuOpen && (
+            <div role="status" className="absolute bottom-12 left-0 z-20 w-60 rounded-lg border bg-white p-3 text-xs shadow">
+              {lang === "zh" ? "系統提示：預覽不會上載附件，請在嵌入網站測試。" :
+                "System notice: Uploads are disabled in preview. Test attachments on the embedded website."}
+              <button type="button" className="ml-2" aria-label={lang === "zh" ? "關閉提示" : "Dismiss notice"}
+                onClick={() => setUploadNotice(false)}>×</button>
+            </div>
+          )}
           {menuOpen && (
             <div className="absolute bottom-12 left-0 z-20 w-56 rounded-xl border bg-white p-1 shadow-xl">
               <button
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  setMessages((value) => [
-                    ...value,
-                    {
-                      id: `image-${Date.now()}`,
-                      role: "visitor",
-                      content:
-                        mode === "live"
-                          ? "[Image upload is not sent in isolated Live AI Test]"
-                          : "[Image upload simulated in Preview]",
-                    },
-                  ]);
+                  setUploadNotice(true);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-50"
               >
@@ -1827,17 +1841,7 @@ function PreviewWidget({
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  setMessages((value) => [
-                    ...value,
-                    {
-                      id: `video-${Date.now()}`,
-                      role: "visitor",
-                      content:
-                        mode === "live"
-                          ? "[Video upload is not sent in isolated Live AI Test]"
-                          : "[Video upload simulated in Preview]",
-                    },
-                  ]);
+                  setUploadNotice(true);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-50"
               >
@@ -1849,17 +1853,7 @@ function PreviewWidget({
                 type="button"
                 onClick={() => {
                   setMenuOpen(false);
-                  setMessages((value) => [
-                    ...value,
-                    {
-                      id: `file-${Date.now()}`,
-                      role: "visitor",
-                      content:
-                        mode === "live"
-                          ? "[File upload is not sent in isolated Live AI Test]"
-                          : "[File upload simulated in Preview]",
-                    },
-                  ]);
+                  setUploadNotice(true);
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-50"
               >

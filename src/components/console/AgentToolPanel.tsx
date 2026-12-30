@@ -73,6 +73,7 @@ export function AgentToolPanel({
   const lang = useConsoleLang();
   const tc = (k: TCK) => TOOL_COPY[k]?.[lang] ?? TOOL_COPY[k]?.en ?? k;
   const [cs, setCs] = useState<"draft" | "selected" | "custom">("custom");
+  const [targetChoice, setTargetChoice] = useState<"auto" | "en" | "zh-TW">("auto");
   const [ci, setCi] = useState("");
   const [tr, setTr] = useState<{ type: string; data: Record<string, unknown> } | null>(null);
   const [tl, setTl] = useState(false);
@@ -94,6 +95,7 @@ export function AgentToolPanel({
     handoffReqIdRef.current += 1;
     handoffPendingRef.current = false;
     setCs("custom");
+    setTargetChoice("auto");
     setBoundedToolMode(false);
     setCi("");
     setTr(null);
@@ -151,10 +153,12 @@ export function AgentToolPanel({
     return ci.trim();
   };
   const ac = gc();
+  const autoTarget = /\p{Script=Han}/u.test(ac) ? "en" : "zh-TW";
+  const targetLanguage = targetChoice === "auto" ? autoTarget : targetChoice;
   const hc = ac.length > 0 && ac.length <= AGENT_ASSIST_MAX_CONTENT;
   const tooLong = ac.length > AGENT_ASSIST_MAX_CONTENT;
-  const latestInputs = useRef({scope:[] as unknown[],language:lang,mode:cs,content:ac,selectedId:selectedMessage?.id,revision:contextRevisionKey,draft:draftText,boundedToolMode});
-  latestInputs.current={scope:[conversationId,convStatus,toolScopeKey],language:lang,mode:cs,content:ac,selectedId:cs==="selected"?selectedMessage?.id:undefined,revision:contextRevisionKey,draft:draftText,boundedToolMode};
+  const latestInputs = useRef({scope:[] as unknown[],language:targetLanguage,mode:cs,content:ac,selectedId:selectedMessage?.id,revision:contextRevisionKey,draft:draftText,boundedToolMode});
+  latestInputs.current={scope:[conversationId,convStatus,toolScopeKey],language:targetLanguage,mode:cs,content:ac,selectedId:cs==="selected"?selectedMessage?.id:undefined,revision:contextRevisionKey,draft:draftText,boundedToolMode};
   const resultSnapshot=useRef<{key:string;type:string;draft:string}|null>(null);
   const keyFor=(type:string,v=latestInputs.current)=>{return JSON.stringify([v.scope,type,type==="translate"?v.language:null,v.mode,v.content,v.selectedId,["suggest_reply","knowledge_helper","check_policy"].includes(type)?v.revision:null,["suggest_reply","knowledge_helper","check_policy"].includes(type)?v.boundedToolMode:null]);};
   const renderedInputs=latestInputs.current;
@@ -163,7 +167,7 @@ export function AgentToolPanel({
   const useResult=(content:string)=>{if(resultSnapshot.current===displayedResultSnapshot && validResult() && resultSnapshot.current?.draft===latestInputs.current.draft && convStatus!=="resolved")onUseDraft(content);};
   useEffect(()=>{
     if(resultSnapshot.current && !validResult()){toolReqIdRef.current++;resultSnapshot.current=null;toolPending.current=false;setTr(null);setTl(false);setTe("");}
-  },[conversationId,convStatus,toolScopeKey,lang,cs,ac,selectedMessage?.id,contextRevisionKey]);
+  },[conversationId,convStatus,toolScopeKey,lang,targetLanguage,cs,ac,selectedMessage?.id,contextRevisionKey]);
 
   useEffect(()=>{handoffReqIdRef.current++;handoffPendingRef.current=false;handoffSnapshot.current=null;setHandoffContext(null);setHandoffLoading(false);},[toolScopeKey,convStatus,contextRevisionKey]);
   useEffect(()=>()=>{toolReqIdRef.current++;handoffReqIdRef.current++;toolPending.current=false;handoffPendingRef.current=false;resultSnapshot.current=null;handoffSnapshot.current=null;},[]);
@@ -179,22 +183,62 @@ export function AgentToolPanel({
     setTe("");
     setTr(null);
     try {
-      const { data, error } = await supabase.functions.invoke("agent-assist", {
+      const { data: raw, error } = await supabase.functions.invoke("agent-assist", {
         body: { tool_type: tt, conversation_id: conversationId, content: ac, ...((["suggest_reply", "knowledge_helper", "check_policy"].includes(tt)) ? { context_mode: cs === "custom" ? "manual" : cs === "draft" ? "draft" : "conversation", bounded_mode:boundedToolMode } : {}), ...extra },
       });
       if (!valid()) return;
+      let data = raw;
+      if (tt === "grammar" && !error) {
+        // Decode at most one JSON text layer. Never accept an HTTP/error wrapper as a correction.
+        if (typeof raw === "string") {
+          try { data = raw.length <= 32768 ? JSON.parse(raw) : null; } catch { data = null; }
+        }
+        const result = data?.result;
+        if (data?.success !== true || (data.tool_type !== undefined && data.tool_type !== "grammar") ||
+            typeof result?.corrected_text !== "string" || !result.corrected_text.trim() ||
+            result.corrected_text.length > AGENT_ASSIST_MAX_CONTENT ||
+            [result.summary, result.tone_assessment].some(v => v !== undefined && typeof v !== "string")) {
+          setTe(lang === "zh" ? "文法結果格式不符，未套用修正。 (G-FORMAT)" : "Invalid grammar response. No correction applied. (G-FORMAT)");
+          setTl(false); toolPending.current=false;
+          return;
+        }
+      }
       if (error || !data?.success) {
-        if (data?.result?.status === "insufficient_evidence") {
+        let failure = data;
+        if (error?.context instanceof Response) {
+          try { failure = await error.context.clone().json(); } catch { /* non-JSON gateway error */ }
+        }
+        if (!valid()) return;
+        if (failure?.error === "translation_unchanged") {
+          setTe(lang === "zh" ? "結果同原文相同，請確認目標語言。" : "Text unchanged. Check the target language.");
+        } else if (failure?.failure?.code === "INBOX_PAID_SCOPE_DENIED" || error?.context?.status === 403) {
+          setTe(lang === "zh" ? "此對話未獲授權使用這項工具。" : "This tool is not authorized for this ticket.");
+        } else if (error?.context?.status === 504) {
+          setTe(lang === "zh" ? "知識庫查詢逾時，未能確認結果。" : "Knowledge search timed out. No result was verified.");
+        } else if (tt === "grammar") {
+          const code = failure?.error==="grammar_parse_failed" ? "G-DECODE" :
+            failure?.error==="grammar_failed" ? "G-MODEL" : "G-TRANSPORT";
+          setTe((lang === "zh" ? "未收到可用的文法結果。" : "No grammar result received.")+" ("+code+")");
+        } else if (data?.result?.status === "insufficient_evidence") {
           setTr({ type: tt, data: data.result });
-        } else if (String(data?.error ?? "").endsWith("_kb_tenant_unresolved")) {
+        } else if (String(failure?.error ?? "").endsWith("_kb_tenant_unresolved")) {
           setTe(tc("kbTenantUnresolved"));
-        } else if (String(data?.error ?? "").includes("insufficient_evidence")) {
+        } else if (String(failure?.error ?? "").includes("insufficient_evidence")) {
           setTe(tc("kbInsufficientEvidence"));
-        } else if (String(data?.error ?? "").endsWith("_kb_unavailable")) {
+        } else if (String(failure?.error ?? "").endsWith("_kb_unavailable")) {
           setTe(tc("kbUnavailable"));
         } else {
           setTe(tc("reqFailed"));
         }
+      } else if (tt === "grammar") {
+        const receipt=typeof data.receipt==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(data.receipt)
+          ? data.receipt : undefined;
+        setTr({type:tt,data:{corrected_text:data.result.corrected_text,summary:data.result.summary,
+          tone_assessment:data.result.tone_assessment,receipt}});
+      } else if (tt === "translate" && ((data.result?.target_language !== undefined && data.result.target_language !== targetLanguage) ||
+        typeof data.result?.translated_text !== "string" || !data.result.translated_text.trim() ||
+        data.result.translated_text.trim() === ac)) {
+        setTe(lang === "zh" ? "未取得有效翻譯，請確認目標語言。" : "No verified translation. Check the target language.");
       } else {
         setTr({ type: tt, data: data.result });
       }
@@ -211,7 +255,7 @@ export function AgentToolPanel({
       k: "translate",
       l: tc("translate"),
       i: "🌐",
-      a: () => runTool("translate", { target_language: lang === "zh" ? "en" : "zh-TW" }),
+      a: () => runTool("translate", { target_language: targetLanguage }),
     },
     { k: "grammar", l: tc("grammar"), i: "✏️", a: () => runTool("grammar") },
     { k: "suggest_reply", l: tc("suggestReply"), i: "💬", a: () => runTool("suggest_reply") },
@@ -262,6 +306,10 @@ export function AgentToolPanel({
         }}
       >
         {tc("panelTitle")}
+        <details style={{fontWeight:400, fontSize:11}}>
+          <summary>{lang === "zh" ? "知識庫搜尋用對話 ID" : "Ticket ID for Knowledge Helper"}</summary>
+          <code style={{userSelect:"all",overflowWrap:"anywhere"}}>{conversationId}</code>
+        </details>
       </div>
       <button type="button" role="switch" aria-checked={boundedToolMode}
         disabled={tl} aria-label="One provider attempt per C4 tool call"
@@ -385,6 +433,15 @@ export function AgentToolPanel({
               flexShrink: 0,
             }}
           >
+            <label style={{width:"100%",fontSize:12}}>
+              {lang === "zh" ? "翻譯至 " : "Translate to "}
+              <select value={targetChoice} disabled={tl}
+                onChange={e => setTargetChoice(e.target.value === "en" ? "en" : e.target.value === "zh-TW" ? "zh-TW" : "auto")}>
+                <option value="auto">{lang === "zh" ? "自動" : "Auto"} → {autoTarget === "en" ? "English" : "繁體中文"}</option>
+                <option value="en">English</option>
+                <option value="zh-TW">繁體中文</option>
+              </select>
+            </label>
             {TOOLS.map((t) => (
               <button
                 key={t.k}
@@ -474,6 +531,8 @@ export function AgentToolPanel({
         {visibleResult?.type === "grammar" && (
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 600, color: "#16a34a", marginBottom: 4 }}>{tc("gramResult")}</div>
+            {typeof visibleResult.data.receipt === "string" &&
+              <small style={{userSelect:"all"}}>Ref {visibleResult.data.receipt.slice(0,12)}</small>}
             <div
               style={{
                 background: "#f0fdf4",

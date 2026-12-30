@@ -13,14 +13,19 @@ export async function fetchTrustedCustomerContext(input: {
     "CUSTOMER360_INTERNAL_TOKEN",
     "c3_customer360_internal_token",
   );
-  if (!url || !token) return null;
+  // The gateway validates the project JWT. The adapter separately verifies the internal token.
+  const gatewayJwt = Deno.env.get("SUPABASE_ANON_KEY")?.trim();
+  if (!url || !token || !gatewayJwt || !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url) ||
+      !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(gatewayJwt)) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), input.timeout_ms ?? 5000);
   try {
     const response = await fetch(`${url}/functions/v1/customer360-adapter`, {
       method: "POST",
+      redirect: "error",
       headers: {
         "Content-Type": "application/json",
+        Authorization: "Bearer " + gatewayJwt,
         "X-Internal-Service-Token": token,
       },
       body: JSON.stringify({ conversation_id: input.conversation_id }),

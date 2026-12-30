@@ -17,6 +17,8 @@ export function OrdinaryWidgetPreview({ channel, actorId, lang }: { channel: Liv
   useEffect(() => {
     let disposed = false;
     let revision = 0;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let disconnects = 0;
     let subscribed: string | null = null;
     let events: ReturnType<typeof supabase.channel> | null = null;
     const watchConversation = async (conversationId: unknown, target: Window) => {
@@ -42,7 +44,19 @@ export function OrdinaryWidgetPreview({ channel, actorId, lang }: { channel: Liv
           filter:`conversation_id=eq.${conversationId}`}, notify)
         .on("postgres_changes", {event:"UPDATE",schema:"public",table:"conversations",
           filter:`id=eq.${conversationId}`}, notify)
-        .subscribe(status => { if (status === "SUBSCRIBED") notify(); });
+        .subscribe(status => {
+          if (disposed || request !== revision) return;
+          if (status === "SUBSCRIBED") { disconnects = 0; notify(); }
+          // The SDK rejoins on transport errors. CLOSED is terminal.
+          if (status !== "CLOSED") return;
+          subscribed = null;
+          const closed = ++revision;
+          if (++disconnects > 5) return;
+          reconnect = setTimeout(() => {
+            if (!disposed && closed === revision && target === frame.current?.contentWindow)
+              void watchConversation(conversationId, target).catch(() => {});
+          }, 1000 * 2 ** (disconnects - 1));
+        });
     };
     const onMessage = async (event: MessageEvent) => {
       const data=event.data;
@@ -75,6 +89,7 @@ export function OrdinaryWidgetPreview({ channel, actorId, lang }: { channel: Liv
     window.addEventListener("message",onMessage);
     return () => {
       disposed = true; revision++; subscribed = null;
+      clearTimeout(reconnect);
       window.removeEventListener("message",onMessage);
       if (events) void supabase.removeChannel(events);
     };

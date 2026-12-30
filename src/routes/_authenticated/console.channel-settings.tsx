@@ -1,3 +1,4 @@
+import { useConsoleLang } from "@/hooks/useEffectiveRole";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
@@ -24,6 +25,7 @@ const cardStyle: CSSProperties = {
 };
 
 function LiveBadge({ label = "Live" }: { label?: string }) {
+  const lang = useConsoleLang();
   return (
     <span
       style={{
@@ -37,12 +39,13 @@ function LiveBadge({ label = "Live" }: { label?: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {label}
+      {lang === "zh" && label === "Live" ? "運作中" : label}
     </span>
   );
 }
 
 function ComingSoonBadge() {
+  const lang = useConsoleLang();
   return (
     <span
       style={{
@@ -55,12 +58,13 @@ function ComingSoonBadge() {
         whiteSpace: "nowrap",
       }}
     >
-      Coming Soon
+      {lang === "zh" ? "即將推出" : "Coming Soon"}
     </span>
   );
 }
 
 function ConsoleChannelSettings() {
+  const lang = useConsoleLang();
   const { role: productionRole, loading: roleLoading } = useCurrentRole();
 
   if (roleLoading) return <LoadingState />;
@@ -68,13 +72,14 @@ function ConsoleChannelSettings() {
   // Authorization uses production DB role only (defense in depth).
   const canView = productionRole === "admin" || productionRole === "supervisor";
   if (!canView) {
-    return <PermissionDenied message="You do not have permission to manage channel settings." />;
+    return <PermissionDenied message={lang === "zh" ? "你沒有權限管理渠道設定。" : "You do not have permission to manage channel settings."} />;
   }
 
   return <ChannelSettingsContent canManage={productionRole === "admin"} />;
 }
 
 function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
+  const lang = useConsoleLang();
   const [channels, setChannels] = useState<ChannelConfig[]>([]);
   const [source, setSource] = useState<"live" | "error" | "unconfigured" | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -163,7 +168,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
             fontSize: 11.5,
           }}
         >
-          ⚠️ Channel configuration unavailable. No fallback data is shown.{" "}
+          {lang === "zh" ? "⚠️ 無法取得渠道設定。" : "⚠️ Channel configuration unavailable. No fallback data is shown."}{" "}
           {loadError ? <span style={{ opacity: 0.75 }}>({loadError})</span> : null}
         </div>
       )}
@@ -194,10 +199,10 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
           lineHeight: 1.6,
         }}
       >
-        <b>Live channel configuration</b>
+        <b>{lang === "zh" ? "正式渠道設定" : "Live channel configuration"}</b>
         <br />
-        Only channels returned by the production backend are shown. Website Widget is live;
-        unsupported channel types remain explicitly marked Coming Soon.
+        {lang === "zh" ? "只顯示正式環境傳回的渠道。網站小工具已啟用，未支援的渠道會標示為即將推出。" : <>Only channels returned by the production backend are shown. Website Widget is live;
+        unsupported channel types remain explicitly marked Coming Soon.</>}
       </div>
 
       <div
@@ -225,7 +230,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
             <div
               title={
                 !ch.recall_supported
-                  ? "Message Recall not available. Correction Message will be used instead."
+                  ? (lang === "zh" ? "無法撤回訊息，請改為發送更正訊息。" : "Message Recall not available. Correction Message will be used instead.")
                   : undefined
               }
               style={{
@@ -241,8 +246,8 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
               {ch.recall_supported
                 ? `✅ Recall Supported (${ch.recall_time_limit_minutes} min)`
                 : ch.channel_type === "email"
-                  ? "❌ Correction only"
-                  : "❌ Recall not guaranteed"}
+                  ? (lang === "zh" ? "❌ 只可更正" : "❌ Correction only")
+                  : (lang === "zh" ? "❌ 未能保證撤回" : "❌ Recall not guaranteed")}
             </div>
             <div
               style={{
@@ -256,7 +261,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
               }}
             >
               <div style={{ fontWeight: 700, marginBottom: ch.company_id ? 0 : 6 }}>
-                {ch.company_id ? "✅ Company identity bound" : "⚠️ Company identity required"}
+                {ch.company_id ? (lang === "zh" ? "✅ 已綁定公司" : "✅ Company identity bound") : (lang === "zh" ? "⚠️ 須綁定公司" : "⚠️ Company identity required")}
               </div>
               {ch.company_id ? (
                 <div style={{ fontFamily: "monospace", opacity: 0.8 }}>
@@ -279,41 +284,41 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
                     opacity: source !== "live" ? 0.5 : 1,
                   }}
                 >
-                  {bindingChannelId === ch.id ? "Binding…" : "Bind to my company"}
+                  {bindingChannelId === ch.id ? (lang === "zh" ? "綁定中…" : "Binding…") : (lang === "zh" ? "綁定至我的公司" : "Bind to my company")}
                 </button>
               ) : (
-                <div style={{ fontSize: 10, color: "#64748b" }}>Admin permission is required to bind this channel.</div>
+                <div style={{ fontSize: 10, color: "#64748b" }}>{lang === "zh" ? "只有管理員可綁定渠道。" : "Admin permission is required to bind this channel."}</div>
               )}
             </div>
             {ch.notes && <div style={{ fontSize: 10.5, color: "#888", marginBottom: 8 }}>{ch.notes}</div>}
             {ch.channel_type === "website_widget" && (
               <div style={{ marginBottom: 10 }}>
-                <div style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>Allowed Origins</div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>{lang === "zh" ? "允許的來源網址" : "Allowed Origins"}</div>
                 {ch.allowed_origins.length ? ch.allowed_origins.map((origin) => (
                   <div key={origin} style={{ fontFamily: "monospace", fontSize: 10, marginBottom: 2, color: origin === "*" ? "#991b1b" : "#475569" }}>
-                    {origin}{origin === "*" ? " — INVALID / must be replaced" : ""}
+                    {origin}{origin === "*" ? (lang === "zh" ? "— 無效，請更換" : " — INVALID / must be replaced") : ""}
                   </div>
-                )) : <div style={{ fontSize: 10, color: "#991b1b" }}>No allowed origin configured</div>}
+                )) : <div style={{ fontSize: 10, color: "#991b1b" }}>{lang === "zh" ? "未設定允許的來源" : "No allowed origin configured"}</div>}
               </div>
             )}
             {canManage && (editingChannelId === ch.id ? (
               <div style={{ background: "#f8fafc", border: "0.5px solid #cbd5e1", borderRadius: 8, padding: 10, marginTop: 8 }}>
-                <div style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>Channel name</div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>{lang === "zh" ? "渠道名稱" : "Channel name"}</div>
                 <input value={editName} onChange={(e) => setEditName(e.target.value)} style={{ width: "100%", boxSizing: "border-box", fontSize: 11, padding: 6, marginBottom: 8 }} />
                 {ch.channel_type === "website_widget" && <>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>Allowed origins — one HTTPS origin per line</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>{lang === "zh" ? "允許的來源網址，每行一個 HTTPS 來源" : "Allowed origins — one HTTPS origin per line"}</div>
                   <textarea value={editOrigins} onChange={(e) => setEditOrigins(e.target.value)} rows={3} style={{ width: "100%", boxSizing: "border-box", fontSize: 10.5, padding: 6, marginBottom: 8, fontFamily: "monospace" }} />
                 </>}
                 <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 10.5, marginBottom: 8 }}>
-                  <input type="checkbox" checked={editActive} onChange={(e) => setEditActive(e.target.checked)} /> Active
+                  <input type="checkbox" checked={editActive} onChange={(e) => setEditActive(e.target.checked)} /> {lang === "zh" ? "啟用" : "Active"}
                 </label>
                 <div style={{ display: "flex", gap: 6 }}>
-                  <button type="button" disabled={savingChannelId === ch.id} onClick={() => void saveChannel(ch)} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 9px", border: 0, borderRadius: 6, background: "#166534", color: "#fff", cursor: "pointer" }}>{savingChannelId === ch.id ? "Saving…" : "Save"}</button>
-                  <button type="button" onClick={() => setEditingChannelId(null)} style={{ fontSize: 10.5, padding: "5px 9px", border: "0.5px solid #cbd5e1", borderRadius: 6, background: "#fff", cursor: "pointer" }}>Cancel</button>
+                  <button type="button" disabled={savingChannelId === ch.id} onClick={() => void saveChannel(ch)} style={{ fontSize: 10.5, fontWeight: 700, padding: "5px 9px", border: 0, borderRadius: 6, background: "#166534", color: "#fff", cursor: "pointer" }}>{savingChannelId === ch.id ? (lang === "zh" ? "儲存中…" : "Saving…") : (lang === "zh" ? "儲存" : "Save")}</button>
+                  <button type="button" onClick={() => setEditingChannelId(null)} style={{ fontSize: 10.5, padding: "5px 9px", border: "0.5px solid #cbd5e1", borderRadius: 6, background: "#fff", cursor: "pointer" }}>{lang === "zh" ? "取消" : "Cancel"}</button>
                 </div>
               </div>
             ) : (
-              <button type="button" onClick={() => beginEdit(ch)} style={{ fontSize: 10.5, fontWeight: 600, padding: "5px 10px", borderRadius: 8, border: "0.5px solid #cbd5e1", background: "#fff", cursor: "pointer", marginRight: 6, marginTop: 4 }}>Edit Settings</button>
+              <button type="button" onClick={() => beginEdit(ch)} style={{ fontSize: 10.5, fontWeight: 600, padding: "5px 10px", borderRadius: 8, border: "0.5px solid #cbd5e1", background: "#fff", cursor: "pointer", marginRight: 6, marginTop: 4 }}>{lang === "zh" ? "編輯設定" : "Edit Settings"}</button>
             ))}
             {ch.channel_type === "website_widget" && (
               <button
@@ -330,7 +335,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
                   marginTop: 4,
                 }}
               >
-                Channel Details
+                {lang === "zh" ? "渠道詳情" : "Channel Details"}
               </button>
             )}
             {ch.channel_type === "website_widget" && ch.is_active && ch.company_id && ch.allowed_origins.length > 0 && !ch.allowed_origins.includes("*") && (
@@ -339,7 +344,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
                 onClick={() => { window.location.href = "/console/widget-preview"; }}
                 style={{ fontSize: 11, fontWeight: 700, padding: "5px 12px", borderRadius: 8, border: "none", background: "#2563eb", color: "#fff", cursor: "pointer", marginLeft: 6, marginTop: 4 }}
               >
-                Open Real Test
+                {lang === "zh" ? "開啟實際測試" : "Open Real Test"}
               </button>
             )}
           </div>
@@ -378,8 +383,8 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
                 marginBottom: 12,
               }}
             >
-              <div style={{ fontSize: 15, fontWeight: 700 }}>{previewChannel.channel_name} — Channel Details</div>
-              <LiveBadge label={previewChannel.status === "live" ? "Live" : "Configured"} />
+              <div style={{ fontSize: 15, fontWeight: 700 }}>{previewChannel.channel_name} {lang === "zh" ? "— 渠道詳情" : "— Channel Details"}</div>
+              <LiveBadge label={previewChannel.status === "live" ? (lang === "zh" ? "運作中" : "Live") : (lang === "zh" ? "已設定" : "Configured")} />
             </div>
             <div
               style={{
@@ -393,8 +398,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
                 lineHeight: 1.6,
               }}
             >
-              This panel reflects the current production channel row. It does not fabricate
-              unavailable channel capabilities or preview traffic.
+              {lang === "zh" ? "本頁顯示正式環境的渠道資料。未提供的功能及預覽流量不會以模擬資料代替。" : "This panel reflects the current production channel row. It does not fabricate unavailable channel capabilities or preview traffic."}
             </div>
             <div
               style={{
@@ -405,19 +409,19 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
               }}
             >
               <div style={{ marginBottom: 6 }}>
-                <b>Channel:</b> {previewChannel.channel_name}
+                <b>{lang === "zh" ? "渠道：" : "Channel:"}</b> {previewChannel.channel_name}
               </div>
               <div style={{ marginBottom: 6 }}>
-                <b>Phase:</b> {previewChannel.phase}
+                <b>{lang === "zh" ? "階段：" : "Phase:"}</b> {previewChannel.phase}
               </div>
               <div style={{ marginBottom: 6 }}>
-                <b>Recall:</b>{" "}
+                <b>{lang === "zh" ? "撤回：" : "Recall:"}</b>{" "}
                 {previewChannel.recall_supported
                   ? `Supported (${previewChannel.recall_time_limit_minutes} min window)`
-                  : "Not available in Phase 1"}
+                  : (lang === "zh" ? "第一期未提供" : "Not available in Phase 1")}
               </div>
               <div>
-                <b>Status:</b> {previewChannel.status === "live" ? "Live" : "Coming Soon"}
+                <b>{lang === "zh" ? "狀態：" : "Status:"}</b> {previewChannel.status === "live" ? (lang === "zh" ? "運作中" : "Live") : (lang === "zh" ? "即將推出" : "Coming Soon")}
               </div>
             </div>
             <button
@@ -433,7 +437,7 @@ function ChannelSettingsContent({ canManage }: { canManage: boolean }) {
                 cursor: "pointer",
               }}
             >
-              Close
+              {lang === "zh" ? "關閉" : "Close"}
             </button>
           </div>
         </div>

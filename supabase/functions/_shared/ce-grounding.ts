@@ -319,7 +319,7 @@ async function runRag(
   let result: KBRagResponse;
   try {
     result = await fetchKBRag({ query: query.slice(0, 500), top_k: 12 }, tenant.scope, endpoint, {
-      timeoutMs: 15000,
+      timeoutMs: tenant.scope.managedBinding ? 24_000 : 15000,
       uatContext:{conversationId,operationId:`kb:ce-grounding:${conversationId}:${crypto.randomUUID()}`},
     });
   } catch {

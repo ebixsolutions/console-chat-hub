@@ -48,11 +48,11 @@ const COPY = {
     close: "Close",
     // Add Agent dialog
     addTitle: "Add Agent",
-    addDesc: "Look up an existing authenticated user by email, then assign a role.",
+    addDesc: "Ask the person to register and confirm their email first, then look up their email to assign a role.",
     emailLabel: "Email",
     lookup: "Look up",
     userFound: "User found",
-    userNotFound: "No user with that email",
+    userNotFound: "No user with that email. Ask them to register and confirm their email first.",
     profileExists: "This user already has an agent profile.",
     displayNameLabel: "Display name",
     roleLabel: "Role",
@@ -99,11 +99,11 @@ const COPY = {
     cancel: "取消",
     close: "關閉",
     addTitle: "新增客服",
-    addDesc: "以電子郵件查找已註冊使用者，然後指派角色。",
+    addDesc: "請對方先登記並確認電郵，再用電郵搜尋及指派角色。",
     emailLabel: "電子郵件",
     lookup: "查找",
     userFound: "已找到使用者",
-    userNotFound: "找不到此電子郵件的使用者",
+    userNotFound: "找不到此電郵的使用者，請對方先登記並確認電郵。",
     profileExists: "此使用者已有客服檔案。",
     displayNameLabel: "顯示名稱",
     roleLabel: "角色",
@@ -557,7 +557,7 @@ function AddAgentDialog({
               <Input
                 type="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => { setFound(null); setDialogError(null); setEmail(e.target.value); }}
                 placeholder="name@company.com"
                 disabled={lookupLoading || addLoading}
               />

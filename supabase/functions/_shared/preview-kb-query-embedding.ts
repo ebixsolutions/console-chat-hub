@@ -235,7 +235,19 @@ type ManagedRagReadInput = {
   endpoint:string; requestBody:string;
 };
 type ManagedRagSnapshot = {revision:number; secretRef:string};
-type ManagedRagRead = ManagedRagReadInput & ManagedRagSnapshot & {db:any; expires:number};
+type ManagedRagRead = ManagedRagReadInput & ManagedRagSnapshot & {db:any; expires:number; matches:(headers:Headers)=>boolean};
+const claimedInboxReads = new WeakSet<object>();
+const inboxResponses = new WeakSet<Response>();
+export function isBoundInboxResponse(r:Response):boolean {return inboxResponses.has(r);}
+export function claimInboxRead(token:object, expected:ManagedRagReadInput & {revision:number}, headers:Headers):void {
+  const r=managedRagReads.get(token);
+  if(!r || claimedInboxReads.has(token) || r.expires<=Date.now() ||
+     r.company!==expected.company || r.tenant!==expected.tenant || r.conversation!==expected.conversation ||
+     r.revision!==expected.revision || r.operation!==expected.operation ||
+     r.endpoint!==expected.endpoint || r.requestBody!==expected.requestBody ||
+     !r.matches(headers))return ragAuthorityFailure("KB_RAG_TENANT_CONFLICT");
+  claimedInboxReads.add(token);
+}
 const managedRagReads = new WeakMap<object,ManagedRagRead>();
 const managedUuid = (v:unknown):v is string => typeof v==="string" &&
   /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
@@ -275,7 +287,10 @@ export async function prepareManagedRagServiceRead(db:any,input:ManagedRagReadIn
   if(before.revision!==after.revision || before.secretRef!==after.secretRef)
     return ragAuthorityFailure("KB_RAG_TENANT_CONFLICT");
   const authority=Object.freeze({});
-  managedRagReads.set(authority,{...input,...after,db,expires:Date.now()+60_000});
+  managedRagReads.set(authority,{...input,...after,db,expires:Date.now()+60_000,
+    matches:h=>!h.has("x-service-role-secret") &&
+      (h.get("x-api-key")===data && !h.has("authorization") ||
+       !h.has("x-api-key") && h.get("authorization")==="Bearer "+data)});
   return {credential:data,authority};
 }
 /** Consume only the same successful response/request after current binding
@@ -283,6 +298,15 @@ export async function prepareManagedRagServiceRead(db:any,input:ManagedRagReadIn
  * This does not bypass the existing transport/paid/tenant admission in any way. */
 export async function bindManagedRagApiResponse(response:Response,authority:object,
   requestBody:string,endpoint:string):Promise<Response> {
+  return (await finishManagedRead(response,authority,requestBody,endpoint)).response;
+}
+export async function finishInboxRead(response:Response,authority:object,requestBody:string,endpoint:string){
+  if(!claimedInboxReads.has(authority))return ragAuthorityFailure("KB_RAG_AUTHORITY_MISSING");
+  const bound=await finishManagedRead(response,authority,requestBody,endpoint);
+  inboxResponses.add(bound.response);
+  return bound;
+}
+async function finishManagedRead(response:Response,authority:object,requestBody:string,endpoint:string){
   const read=managedRagReads.get(authority);
   managedRagReads.delete(authority);
   if(!read || read.expires<=Date.now() || read.requestBody!==requestBody || read.endpoint!==endpoint ||
@@ -296,7 +320,7 @@ export async function bindManagedRagApiResponse(response:Response,authority:obje
   const current=await readManagedRagSnapshot(read.db,read);
   if(current.revision!==read.revision || current.secretRef!==read.secretRef || read.expires<=Date.now())
     return ragAuthorityFailure("KB_RAG_TENANT_CONFLICT");
-  return bound.response;
+  return bound;
 }
 
 async function bindManagedAggregation(data:any,tenant:string):Promise<{response:Response;grounded:boolean}> {

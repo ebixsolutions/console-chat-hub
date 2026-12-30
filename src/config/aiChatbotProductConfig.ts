@@ -26,7 +26,7 @@ export interface MessageTemplate {
 
 export interface FeedbackAutomationConfig {
   is_enabled: boolean;
-  send_after_days: 1 | 3 | 7;
+  send_after_days: 0 | 1 | 3 | 7;
   channels_enabled: string[];
   rating_type: RatingType;
   message_template_zh: string;

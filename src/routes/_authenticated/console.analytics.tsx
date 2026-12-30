@@ -1,3 +1,4 @@
+import { useConsoleLang } from "@/hooks/useEffectiveRole";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
@@ -27,6 +28,7 @@ interface AnalyticsSummary {
 }
 
 function AnalyticsPage() {
+  const lang = useConsoleLang();
   const { role, loading: roleLoading } = useCurrentRole();
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -85,20 +87,20 @@ function AnalyticsPage() {
   }, [allowed, roleLoading, readRevision]);
 
   if (roleLoading) {
-    return <Centered icon={<Loader2 className="animate-spin" />} text="Loading analytics…" />;
+    return <Centered icon={<Loader2 className="animate-spin" />} text={lang === "zh" ? "正在載入分析…" : "Loading analytics…"} />;
   }
 
   if (!allowed) {
     return (
       <Centered
         icon={<AlertCircle size={34} style={{ color: "#ef4444" }} />}
-        text="Analytics is available to Admin and Supervisor roles."
+        text={lang === "zh" ? "只有管理員及主管可查看分析。" : "Analytics is available to Admin and Supervisor roles."}
       />
     );
   }
 
   if (state === "loading") {
-    return <Centered icon={<Loader2 className="animate-spin" />} text="Loading live analytics…" />;
+    return <Centered icon={<Loader2 className="animate-spin" />} text={lang === "zh" ? "正在載入即時分析…" : "Loading live analytics…"} />;
   }
 
   if (state === "error") {
@@ -106,13 +108,13 @@ function AnalyticsPage() {
       <Centered
         icon={<AlertCircle size={34} style={{ color: "#ef4444" }} />}
         text={`Analytics unavailable: ${error}`}
-        action={<button className="rounded-md border bg-white px-3 py-2 text-sm" type="button" onClick={() => setReadRevision(v => v + 1)}>Retry</button>}
+        action={<button className="rounded-md border bg-white px-3 py-2 text-sm" type="button" onClick={() => setReadRevision(v => v + 1)}>{lang === "zh" ? "重試" : "Retry"}</button>}
       />
     );
   }
 
   if (!summary) {
-    return <Centered icon={<BarChart3 size={34} />} text="No analytics data available." />;
+    return <Centered icon={<BarChart3 size={34} />} text={lang === "zh" ? "未有分析資料。" : "No analytics data available."} />;
   }
 
   const humanQueue =
@@ -124,32 +126,32 @@ function AnalyticsPage() {
 
   const cards = [
     {
-      label: "Visitor Sessions",
+      label: (lang === "zh" ? "訪客工作階段" : "Visitor Sessions"),
       value: summary.total_sessions,
       icon: <Users size={18} />,
     },
     {
-      label: "Conversations",
+      label: (lang === "zh" ? "對話" : "Conversations"),
       value: summary.total_conversations,
       icon: <MessageSquare size={18} />,
     },
     {
-      label: "Messages",
+      label: (lang === "zh" ? "訊息" : "Messages"),
       value: summary.total_messages,
       icon: <MessageSquare size={18} />,
     },
     {
-      label: "Human Queue",
+      label: (lang === "zh" ? "等候真人客服" : "Human Queue"),
       value: humanQueue,
       icon: <Users size={18} />,
     },
     {
-      label: "Feedback",
+      label: (lang === "zh" ? "意見回饋" : "Feedback"),
       value: summary.feedback_count,
       icon: <Star size={18} />,
     },
     {
-      label: "Avg Rating",
+      label: (lang === "zh" ? "平均評分" : "Avg Rating"),
       value:
         summary.average_rating == null
           ? "—"
@@ -173,11 +175,11 @@ function AnalyticsPage() {
           <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
             <BarChart3 size={23} style={{ color: "#2563eb" }} />
             <h1 style={{ margin: 0, fontSize: 21, color: "#111827" }}>
-              Live Analytics
+              {lang === "zh" ? "即時分析" : "Live Analytics"}
             </h1>
           </div>
           <p style={{ margin: "6px 0 0", fontSize: 12.5, color: "#6b7280" }}>
-            Tenant-scoped production conversation, visitor and feedback metrics.
+            {lang === "zh" ? "本公司正式環境的對話、訪客及回饋統計。" : "Tenant-scoped production conversation, visitor and feedback metrics."}
           </p>
         </div>
 
@@ -187,7 +189,7 @@ function AnalyticsPage() {
           ["total_messages", summary.total_messages], ["feedback_count", summary.feedback_count],
           ["average_rating", summary.average_rating],
           ...Object.entries(summary.status_counts).sort(([a], [b]) => a.localeCompare(b)).map(([status, count]) => [`status:${status}`, count]),
-        ])} className="rounded border px-3 py-2 text-xs">Export summary CSV</button>
+        ])} className="rounded border px-3 py-2 text-xs">{lang === "zh" ? "匯出摘要 CSV" : "Export summary CSV"}</button>
         <Link
           to="/console/visitor-analytics"
           style={{
@@ -197,7 +199,7 @@ function AnalyticsPage() {
             fontWeight: 600,
           }}
         >
-          Visitor detail →
+          {lang === "zh" ? "訪客詳情 →" : "Visitor detail →"}
         </Link>
       </div>
 
@@ -249,13 +251,13 @@ function AnalyticsPage() {
         }}
       >
         <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 12 }}>
-          Conversation Status
+          {lang === "zh" ? "對話狀態" : "Conversation Status"}
         </div>
         {Object.keys(summary.status_counts).length > 0 && (
-          <div role="img" aria-label="Conversation status chart" style={{ marginBottom: 16 }}>
+          <div role="img" aria-label={lang === "zh" ? "對話狀態圖" : "Conversation status chart"} style={{ marginBottom: 16 }}>
             {Object.entries(summary.status_counts).sort(([a], [b]) => a.localeCompare(b)).map(([status, count]) => (
               <div key={status} style={{ marginBottom: 8 }}>
-                <div style={{ fontSize: 12 }}>{status}: {count}</div>
+                <div style={{ fontSize: 12 }}>{(lang === "zh" ? statusZh[status ?? ""] : undefined) ?? status}: {count}</div>
                 <div style={{ height: 12, background: "#e2e8f0", borderRadius: 4 }}>
                   <div style={{ height: "100%", borderRadius: 4, background: "#2563eb",
                     width: `${100 * count / Math.max(1, ...Object.values(summary.status_counts))}%` }} />
@@ -266,7 +268,7 @@ function AnalyticsPage() {
         )}
         {Object.keys(summary.status_counts).length === 0 ? (
           <div style={{ fontSize: 12, color: "#9ca3af" }}>
-            No conversations yet.
+            {lang === "zh" ? "暫無對話。" : "No conversations yet."}
           </div>
         ) : (
           <div
@@ -336,3 +338,12 @@ function Centered({
     </div>
   );
 }
+
+const statusZh: Readonly<Record<string, string>> = {
+  open: "進行中",
+  human_needed: "需要真人客服",
+  ai_handling: "AI 處理中",
+  resolved: "已結案",
+  unresolved: "未解決",
+  pending: "待處理",
+};

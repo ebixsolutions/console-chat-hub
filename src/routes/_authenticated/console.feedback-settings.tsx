@@ -1,3 +1,4 @@
+import { useConsoleLang } from "@/hooks/useEffectiveRole";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
@@ -91,6 +92,7 @@ function MockBadge({ label = "Mock" }: { label?: string }) {
 }
 
 function ComingSoonBadge() {
+  const lang = useConsoleLang();
   return (
     <span
       style={{
@@ -103,12 +105,13 @@ function ComingSoonBadge() {
         whiteSpace: "nowrap",
       }}
     >
-      Coming Soon
+      {lang === "zh" ? "即將推出" : "Coming Soon"}
     </span>
   );
 }
 
 function ConsoleFeedbackAutomation() {
+  const lang = useConsoleLang();
   const { role: productionRole, loading: roleLoading } = useCurrentRole();
 
   if (roleLoading) return <LoadingState />;
@@ -116,13 +119,14 @@ function ConsoleFeedbackAutomation() {
   // Authorization uses production DB role only (defense in depth).
   const canView = productionRole === "admin" || productionRole === "supervisor";
   if (!canView) {
-    return <PermissionDenied message="You do not have permission to manage feedback automation." />;
+    return <PermissionDenied message={lang === "zh" ? "你沒有權限管理評分自動化。" : "You do not have permission to manage feedback automation."} />;
   }
 
   return <FeedbackAutomationContent />;
 }
 
 function FeedbackAutomationContent() {
+  const lang = useConsoleLang();
   const [config, setConfig] = useState<FeedbackAutomationConfig | null>(null);
   const [requests, setRequests] = useState<FeedbackRequest[]>([]);
   const [source, setSource] = useState<"live" | "unconfigured" | "error" | null>(null);
@@ -189,12 +193,12 @@ function FeedbackAutomationContent() {
   }, []);
 
   if (source === null) {
-    return <div style={{ padding: 24, fontSize: 12, color: "#555" }}>Loading feedback automation…</div>;
+    return <div style={{ padding: 24, fontSize: 12, color: "#555" }}>{lang === "zh" ? "正在載入評分自動化…" : "Loading feedback automation…"}</div>;
   }
   if (source === "error" || !config) {
     return (
       <div style={{ padding: 24, fontSize: 12, color: "#991b1b" }}>
-        Feedback configuration unavailable. No fallback data is shown.
+        {lang === "zh" ? "無法載入評分設定。" : "Feedback configuration unavailable. No fallback data is shown."}
         {loadError ? ` (${loadError})` : ""}
       </div>
     );
@@ -246,7 +250,7 @@ function FeedbackAutomationContent() {
       setConfig(res.data);
       setSource("live");
       setLoadError(null);
-      const msg = `Settings saved (Enable=${res.data.is_enabled ? "ON" : "OFF"}, ${res.data.send_after_days}d)`;
+      const msg = lang === "zh" ? "設定已儲存" : `Settings saved (Enable=${res.data.is_enabled ? "ON" : "OFF"}, ${res.data.send_after_days}d)`;
       setSaveStatus({ kind: "success", message: msg });
       toast.success(msg);
       window.setTimeout(() => {
@@ -272,12 +276,12 @@ function FeedbackAutomationContent() {
             fontSize: 11.5,
           }}
         >
-          ℹ️ No saved feedback configuration exists yet. These disabled defaults become active only after Save.{" "}
+          {lang === "zh" ? "ℹ️ 暫無已儲存的設定，儲存後才會套用以下設定。" : "ℹ️ No saved feedback configuration exists yet. These disabled defaults become active only after Save."}{" "}
           {loadError ? <span style={{ opacity: 0.75 }}>({loadError})</span> : null}
         </div>
       )}
       <div style={cardStyle}>
-        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 2 }}>Post-Resolution Feedback Automation</div>
+        <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 2 }}>{lang === "zh" ? "結案後自動邀請評分" : "Post-Resolution Feedback Automation"}</div>
         <div style={{ fontSize: 11, color: "#888", marginBottom: 12 }}>對話結案後自動發送客戶評分請求</div>
         <label
           style={{
@@ -294,20 +298,20 @@ function FeedbackAutomationContent() {
             checked={config.is_enabled}
             onChange={(e) => setConfig({ ...config, is_enabled: e.target.checked })}
           />
-          Enable Feedback Automation
+          {lang === "zh" ? "啟用自動邀請評分" : "Enable Feedback Automation"}
         </label>
       </div>
 
       <div style={cardStyle}>
-        <div style={sectionTitleStyle}>Send Timing</div>
+        <div style={sectionTitleStyle}>{lang === "zh" ? "發送時間" : "Send Timing"}</div>
         <div style={{ fontSize: 12, display: "flex", alignItems: "center", gap: 8 }}>
-          Send after (days):
+          {lang === "zh" ? "結案後發送" : "Send after (days):"}
           <select
             value={config.send_after_days}
             onChange={(e) =>
               setConfig({
                 ...config,
-                send_after_days: Number(e.target.value) as 1 | 3 | 7,
+                send_after_days: Number(e.target.value) as 0 | 1 | 3 | 7,
               })
             }
             style={{
@@ -317,18 +321,19 @@ function FeedbackAutomationContent() {
               borderRadius: 8,
             }}
           >
-            <option value={1}>1 day</option>
-            <option value={3}>3 days</option>
-            <option value={7}>7 days</option>
+            <option value={0}>{lang === "zh" ? "結案後即時" : "Immediately after resolution"}</option>
+            <option value={1}>{lang === "zh" ? "1 天後" : "1 day"}</option>
+            <option value={3}>{lang === "zh" ? "3 天後" : "3 days"}</option>
+            <option value={7}>{lang === "zh" ? "7 天後" : "7 days"}</option>
           </select>
-          after resolved
+          {lang === "zh" ? null : "after resolved"}
         </div>
       </div>
 
       <div style={cardStyle}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={sectionTitleStyle}>Channels</span>
-          <span style={{ fontSize: 10, color: "#166534", fontWeight: 700 }}>Production</span>
+          <span style={sectionTitleStyle}>{lang === "zh" ? "渠道" : "Channels"}</span>
+          <span style={{ fontSize: 10, color: "#166534", fontWeight: 700 }}>{lang === "zh" ? "正式環境" : "Production"}</span>
         </div>
         {FEEDBACK_CHANNELS.filter((ch) =>
           ch.key === "website_widget" || ch.key === "email"
@@ -356,16 +361,16 @@ function FeedbackAutomationContent() {
                 })
               }
             />
-            {ch.label}
+            {lang === "zh" ? (ch.key === "email" ? "電郵" : "網站聊天視窗") : ch.label}
             <span style={{ fontSize: 10, color: "#888" }}>
-              {ch.key === "website_widget" ? "Available" : "Email provider required"}
+              {ch.key === "website_widget" ? (lang === "zh" ? "可用" : "Available") : (lang === "zh" ? "需要電郵服務供應商" : "Email provider required")}
             </span>
           </label>
         ))}
       </div>
 
       <div style={cardStyle}>
-        <div style={sectionTitleStyle}>Rating Type</div>
+        <div style={sectionTitleStyle}>{lang === "zh" ? "評分方式" : "Rating Type"}</div>
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
           {RATING_TYPES.map((r) => (
             <label
@@ -388,7 +393,7 @@ function FeedbackAutomationContent() {
                   setTemplateTab(r.key);
                 }}
               />
-              {r.label}
+              {lang === "zh" && r.key === "stars_1_5" ? "1 至 5 星" : lang === "zh" && r.key === "survey" ? "問卷" : r.label}
               {r.suffix && r.suffixStyle === "plain" && <span style={{ fontSize: 9, color: "#888" }}>{r.suffix}</span>}
               {r.suffix && r.suffixStyle === "badge_blue" && (
                 <span
@@ -410,8 +415,8 @@ function FeedbackAutomationContent() {
 
       <div style={cardStyle}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-          <span style={sectionTitleStyle}>Message Template</span>
-          <MockBadge label="Preview Only" />
+          <span style={sectionTitleStyle}>{lang === "zh" ? "訊息範本" : "Message Template"}</span>
+          <MockBadge label={lang === "zh" ? "只供預覽" : "Preview Only"} />
         </div>
 
         <div
@@ -440,53 +445,53 @@ function FeedbackAutomationContent() {
                 whiteSpace: "nowrap",
               }}
             >
-              {tb.label}
+              {lang === "zh" && tb.key === "stars_1_5" ? "1 至 5 星" : lang === "zh" && tb.key === "survey" ? "問卷" : tb.label}
             </button>
           ))}
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
           <div>
-            <div style={labelUpperStyle("#555")}>Email Subject</div>
+            <div style={labelUpperStyle("#555")}>{lang === "zh" ? "電郵主旨" : "Email Subject"}</div>
             <input value={tpl.subject} onChange={(e) => updateTpl("subject", e.target.value)} style={inputStyle} />
-            <div style={labelUpperStyle("#555")}>Message Body (EN)</div>
+            <div style={labelUpperStyle("#555")}>{lang === "zh" ? "訊息內容（英文）" : "Message Body (EN)"}</div>
             <textarea
               value={tpl.bodyEn}
               onChange={(e) => updateTpl("bodyEn", e.target.value)}
               rows={2}
               style={textareaStyle}
             />
-            <div style={labelUpperStyle("#555")}>Message Body (繁中)</div>
+            <div style={labelUpperStyle("#555")}>{lang === "zh" ? "訊息內容（繁中）" : <>Message Body (繁中)</>}</div>
             <textarea
               value={tpl.bodyZh}
               onChange={(e) => updateTpl("bodyZh", e.target.value)}
               rows={2}
               style={textareaStyle}
             />
-            <div style={labelUpperStyle("#555")}>CTA Button Text</div>
+            <div style={labelUpperStyle("#555")}>{lang === "zh" ? "按鈕文字" : "CTA Button Text"}</div>
             <input value={tpl.ctaEn} onChange={(e) => updateTpl("ctaEn", e.target.value)} style={inputStyle} />
-            <div style={labelUpperStyle("#555")}>Thank You Message (EN)</div>
+            <div style={labelUpperStyle("#555")}>{lang === "zh" ? "致謝訊息（英文）" : "Thank You Message (EN)"}</div>
             <textarea
               value={tpl.thankEn}
               onChange={(e) => updateTpl("thankEn", e.target.value)}
               rows={2}
               style={textareaStyle}
             />
-            <div style={labelUpperStyle("#555")}>Thank You Message (繁中)</div>
+            <div style={labelUpperStyle("#555")}>{lang === "zh" ? "感謝訊息（繁中）" : <>Thank You Message (繁中)</>}</div>
             <textarea
               value={tpl.thankZh}
               onChange={(e) => updateTpl("thankZh", e.target.value)}
               rows={2}
               style={textareaStyle}
             />
-            <div style={labelUpperStyle("#dc2626")}>Low Rating Follow-up (EN)</div>
+            <div style={labelUpperStyle("#dc2626")}>{lang === "zh" ? "低評分跟進（英文）" : "Low Rating Follow-up (EN)"}</div>
             <textarea
               value={tpl.lowRatingEn}
               onChange={(e) => updateTpl("lowRatingEn", e.target.value)}
               rows={2}
               style={textareaStyle}
             />
-            <div style={labelUpperStyle("#dc2626")}>Low Rating Follow-up (繁中)</div>
+            <div style={labelUpperStyle("#dc2626")}>{lang === "zh" ? "低分跟進（繁中）" : <>Low Rating Follow-up (繁中)</>}</div>
             <textarea
               value={tpl.lowRatingZh}
               onChange={(e) => updateTpl("lowRatingZh", e.target.value)}
@@ -497,7 +502,7 @@ function FeedbackAutomationContent() {
             {templateTab === "survey" && (
               <div style={{ marginTop: 14 }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: "#1a1a1a", marginBottom: 10 }}>
-                  Survey Questions (max 5)
+                  {lang === "zh" ? "問卷問題（最多 5 題）" : "Survey Questions (max 5)"}
                 </div>
                 {surveyQuestions.map((q, i) => (
                   <div
@@ -522,7 +527,7 @@ function FeedbackAutomationContent() {
                           border: "0.5px solid #e8e6e0",
                         }}
                       >
-                        {q.text} <span style={{ fontSize: 9.5, color: "#888" }}>({q.type}) — fixed</span>
+                        {q.text} <span style={{ fontSize: 9.5, color: "#888" }}>({q.type}{lang === "zh" ? "）— 固定" : ") — fixed"}</span>
                       </div>
                     ) : (
                       <>
@@ -533,7 +538,7 @@ function FeedbackAutomationContent() {
                               prev.map((sq, si) => (si === i ? { ...sq, text: e.target.value } : sq)),
                             )
                           }
-                          placeholder="Custom question..."
+                          placeholder={lang === "zh" ? "自訂問題…" : "Custom question..."}
                           style={{
                             flex: 1,
                             fontSize: 11.5,
@@ -563,9 +568,9 @@ function FeedbackAutomationContent() {
                             borderRadius: 7,
                           }}
                         >
-                          <option value="text">Open text</option>
-                          <option value="yes_no">Yes/No</option>
-                          <option value="rating">Rating 1-5</option>
+                          <option value="text">{lang === "zh" ? "文字回答" : "Open text"}</option>
+                          <option value="yes_no">{lang === "zh" ? "是／否" : "Yes/No"}</option>
+                          <option value="rating">{lang === "zh" ? "評分 1 至 5" : "Rating 1-5"}</option>
                         </select>
                       </>
                     )}
@@ -592,7 +597,7 @@ function FeedbackAutomationContent() {
                     cursor: "pointer",
                   }}
                 >
-                  Preview: {m === "email" ? "Email" : "Chat Widget"}
+                  {lang === "zh" ? "預覽：" : "Preview:"} {m === "email" ? (lang === "zh" ? "電郵" : "Email") : (lang === "zh" ? "聊天視窗" : "Chat Widget")}
                 </button>
               ))}
               <span
@@ -605,7 +610,7 @@ function FeedbackAutomationContent() {
                   fontWeight: 600,
                 }}
               >
-                Phase 1
+                {lang === "zh" ? "第一期" : "Phase 1"}
               </span>
             </div>
             {previewMode === "email" ? (
@@ -626,13 +631,13 @@ function FeedbackAutomationContent() {
                     borderBottom: "0.5px solid #e8e6e0",
                   }}
                 >
-                  <div>From: Customer Support &lt;support@brand.com&gt;</div>
+                  <div>{lang === "zh" ? "寄件人：客戶服務 <support@brand.com>" : "From: Customer Support &lt;support@brand.com&gt;"}</div>
                   <div>
-                    Subject: <b>{tpl.subject}</b>
+                    {lang === "zh" ? "主旨：" : "Subject:"} <b>{tpl.subject}</b>
                   </div>
                 </div>
                 <div style={{ padding: "12px 14px" }}>
-                  <div style={{ fontSize: 12, color: "#1a1a1a", marginBottom: 10 }}>Hi Frankie,</div>
+                  <div style={{ fontSize: 12, color: "#1a1a1a", marginBottom: 10 }}>{lang === "zh" ? "你好，Frankie！" : "Hi Frankie,"}</div>
                   <div style={{ fontSize: 12, color: "#555", lineHeight: 1.6, marginBottom: 14 }}>{tpl.bodyEn}</div>
                   <div
                     style={{
@@ -678,10 +683,10 @@ function FeedbackAutomationContent() {
                         <div key={q.id} style={{ marginBottom: 8 }}>
                           <div style={{ fontSize: 11, marginBottom: 4 }}>{q.text}</div>
                           {q.type === "text" ? (
-                            <input aria-label={q.text} placeholder="Your answer" disabled style={{ width: "100%", fontSize: 11 }} />
+                            <input aria-label={q.text} placeholder={lang === "zh" ? "你的答案" : "Your answer"} disabled style={{ width: "100%", fontSize: 11 }} />
                           ) : (
                             <div style={{ display: "flex", gap: 4 }}>
-                              {(q.type === "yes_no" ? ["Yes", "No"] : ["1", "2", "3", "4", "5"]).map((answer) => (
+                              {(q.type === "yes_no" ? [(lang === "zh" ? "是" : "Yes"), (lang === "zh" ? "否" : "No")] : ["1", "2", "3", "4", "5"]).map((answer) => (
                                 <button key={answer} type="button" disabled aria-label={`${q.text}: ${answer}`}>{answer}</button>
                               ))}
                             </div>
@@ -700,7 +705,7 @@ function FeedbackAutomationContent() {
                     )}
                   </div>
                   <input
-                    placeholder="Share your feedback..."
+                    placeholder={lang === "zh" ? "分享你的意見…" : "Share your feedback..."}
                     style={{
                       width: "100%",
                       fontSize: 11,
@@ -734,12 +739,12 @@ function FeedbackAutomationContent() {
 
       <div style={cardStyle}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-          <span style={sectionTitleStyle}>Recent Requests</span>
-          <span style={{ fontSize: 10, color: "#166534", fontWeight: 700 }}>Live</span>
+          <span style={sectionTitleStyle}>{lang === "zh" ? "最近的評分邀請" : "Recent Requests"}</span>
+          <span style={{ fontSize: 10, color: "#166534", fontWeight: 700 }}>{lang === "zh" ? "即時" : "Live"}</span>
         </div>
         {requests.length === 0 && (
           <div style={{ fontSize: 11.5, color: "#888", padding: "6px 0" }}>
-            No feedback requests yet.
+            {lang === "zh" ? "暫無評分邀請。" : "No feedback requests yet."}
           </div>
         )}
         {requests.map((r) => (
@@ -767,7 +772,7 @@ function FeedbackAutomationContent() {
                 borderRadius: 20,
               }}
             >
-              {r.request_status} / {r.delivery_status}
+              {(lang === "zh" ? statusZh[r.request_status ?? ""] : undefined) ?? r.request_status} / {(lang === "zh" ? statusZh[r.delivery_status ?? ""] : undefined) ?? r.delivery_status}
             </span>
           </div>
         ))}
@@ -784,8 +789,8 @@ function FeedbackAutomationContent() {
           fontSize: 11.5,
         }}
       >
-        Website Widget feedback delivery is implemented. Email remains unavailable until a verified
-        email provider contract is configured; unsupported channels are not offered for scheduling.
+        {lang === "zh" ? "網站小工具可發送評分邀請。電郵服務尚未完成驗證，未支援的渠道暫不提供排程。" : <>Website Widget feedback delivery is implemented. Email remains unavailable until a verified
+        email provider contract is configured; unsupported channels are not offered for scheduling.</>}
       </div>
 
       <button
@@ -803,7 +808,7 @@ function FeedbackAutomationContent() {
           opacity: saving ? 0.6 : 1,
         }}
       >
-        {saving ? "Saving…" : "Save Settings"}
+        {saving ? (lang === "zh" ? "儲存中…" : "Saving…") : (lang === "zh" ? "儲存設定" : "Save Settings")}
       </button>
       {saveStatus.kind === "success" && (
         <div
@@ -834,9 +839,18 @@ function FeedbackAutomationContent() {
             display: "inline-block",
           }}
         >
-          ❌ Failed to save: {saveStatus.message}
+          {lang === "zh" ? "❌ 儲存失敗：" : "❌ Failed to save:"} {saveStatus.message}
         </div>
       )}
     </div>
   );
 }
+
+const statusZh: Readonly<Record<string, string>> = {
+  pending: "待處理",
+  sent: "已發送",
+  responded: "已回覆",
+  delivery_failed: "發送失敗",
+  scheduled: "已排程",
+  cancelled: "已取消",
+};

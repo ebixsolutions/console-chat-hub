@@ -527,7 +527,7 @@ export const getFeedbackConfigFn = createServerFn({ method: "GET" })
 
 const updateFeedbackInput = z.object({
   is_active: z.boolean().optional(),
-  delay_minutes: z.number().int().min(1440).max(43200).optional(),
+  delay_minutes: z.union([z.literal(0), z.number().int().min(1440).max(43200)]).optional(),
   config: z.record(z.string(), z.any()).optional(),
 });
 
