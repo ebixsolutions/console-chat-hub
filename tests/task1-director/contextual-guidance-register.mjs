@@ -92,9 +92,14 @@ export function registerContextualGuidanceCases({test,assert,fixture,uuid,root})
     assert.equal(commit.metadata.response_route,'customer_guidance');assert.equal(kb.length,0);
     assert.equal(commit.content,row.answer,'the real general-generation path did not deliver its supplied draft');
     assert(!/面積|尺寸|已落單/u.test(commit.content));
+    const audits=f.requests.filter(request=>request.url.endsWith(':generateContent') &&
+     request.body.generationConfig?.responseSchema?.properties?.action_status &&
+     !request.body.generationConfig.responseSchema.properties.grounded);
+    assert.equal(audits.length,1,'one independent action review required');
+    assert.equal(JSON.parse(audits[0].body.contents[0].parts[0].text).draft,commit.content);
     const generated=f.requests.filter(request=>request.url.endsWith(':generateContent') &&
      !request.body.systemInstruction?.parts?.[0]?.text?.includes('You are a multilingual commerce semantic interpreter.') &&
-     !request.body.generationConfig?.responseSchema?.properties?.grounded);
+     !request.body.generationConfig?.responseSchema?.properties?.grounded && !audits.includes(request));
     assert.equal(generated.length,1,'one general answer generation must follow interpretation');
     const prompt=generated[0].body.systemInstruction.parts[0].text;
     assert(prompt.includes('answer the actual question first with useful trade-offs'));

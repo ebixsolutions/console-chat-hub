@@ -395,6 +395,7 @@ export interface B2DatabaseClient {
 }
 
 export interface B2PersistenceInput<T> {
+  reviewBeforeCommit?: (text:string)=>Promise<boolean>;
   client: B2DatabaseClient;
   conversation_id: string;
   source_message_id: string;
@@ -2335,6 +2336,9 @@ export async function executeB2PersistenceGate<T>(
     return {committed:false,decision:{decision:"block",code:"CUSTOMER_COUNT_ORIGINAL_SOURCE_MISMATCH"},snapshot:initial.snapshot};
   if (!await verifyCustomerObservationRecapOriginal(input.client,{...input,snapshot:initial.snapshot}))
     return {committed:false,decision:{decision:"block",code:"CUSTOMER_OBSERVATION_RECAP_SOURCE_MISMATCH"},snapshot:initial.snapshot};
+  // Review only a locally admissible draft. Re-read state after the network wait.
+  if (input.reviewBeforeCommit && !await input.reviewBeforeCommit(input.proposed_response))
+    return {committed:false,decision:{decision:"block",code:"GUIDANCE_ACTION_HOLD"},snapshot:initial.snapshot};
   const revalidated = await loadB2Snapshot(
     input.client,
     input.conversation_id,

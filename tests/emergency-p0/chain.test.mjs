@@ -199,9 +199,15 @@ function fixture(text,options={}) {
    if(body.systemInstruction?.parts?.[0]?.text?.includes('You are a multilingual commerce semantic interpreter.'))assert.equal(body.generationConfig.thinkingConfig?.thinkingBudget,company==='4e0ea9f6-11d5-4968-97f6-f0ed8bf7cfec'&&!options.originalPreview?1024:0);
    if(options.fullChain && !body.systemInstruction?.parts?.[0]?.text?.includes('You are a multilingual commerce semantic interpreter.')) {
     const verifier=body.generationConfig.responseSchema?.properties?.grounded;
+    if (!verifier && body.generationConfig.responseSchema?.properties?.action_status) {
+      if(options.auditError)return Response.json({}, {status:options.auditError})
+      const text=options.noDisclosure?'{}':options.badJson?'not json':JSON.stringify({action_status:'none',actions:[],...options.disclosure})
+      return Response.json({candidates:[{content:{parts:[{text}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:40,candidatesTokenCount:30}})
+    }
     const isRepair=body.systemInstruction?.parts?.[0]?.text?.includes('previous draft was NOT delivered');
     const verifierShape=verifier&&Array.isArray(options.verifierResponses)?options.verifierResponses[Math.min(verifierIndex++,options.verifierResponses.length-1)]:null;
     let text=verifier?JSON.stringify(verifierShape??{grounded:options.verifierGrounded??true,unsupported_claims:options.verifierGrounded===false?['unsupported merchant claim']:[],evidence_chunk_ids:options.verifierIds??['E1'],...(options.omitQuestionResolution?{}:{question_resolution:options.verifierResolution??'supported'}),...(options.verifierDemandResolutions!==undefined?{demand_resolutions:options.verifierDemandResolutions}:{})}):isRepair&&options.repairAnswer?options.repairAnswer:options.answers?.[generationIndex++]??options.answer??'CW-SUL70BA 的能源效益資料請參閱官方能源標籤；目前文件未列出能源級別，我不會估計。';
+    if(verifier && !options.noAudit)try{text=JSON.stringify({action_status:'none',actions:[],...JSON.parse(text),...options.audit})}catch{}
     if(!verifier && options.humanAfterFirstDraft && generationIndex===1)conversation.status='human_control';
     if(!verifier && options.newSourceAfterFirstDraft && generationIndex===1)tables.messages.unshift({...visitor,id:uuid(999),content:'A newer customer question',created_at:'2026-10-14T01:00:01.000Z'});
     return Response.json({candidates:[{content:{parts:[{text}]},finishReason:!verifier?(options.generationFinishReason??'STOP'):'STOP'}],...(!verifier&&options.generationNoUsage?{}:{usageMetadata:{promptTokenCount:40,candidatesTokenCount:30}})});
@@ -227,7 +233,7 @@ function fixture(text,options={}) {
       assert.equal(item.properties.path.maxItems,'3');assert.deepEqual(item.required,['path',field]);
       assert.deepEqual(item.properties.path.items.required,['key','parent_kind']);
      }
-    assert.deepEqual(Object.keys(semanticSchema.properties),['context_encoding','operation','confidence','demands','containers','strings','numbers','booleans']);
+    assert.deepEqual(Object.keys(semanticSchema.properties),['human_request','request_quote','context_encoding','operation','confidence','demands','containers','strings','numbers','booleans']);
    }
    if(options.enforceSchemaBranchBudget){
     const inspect=s=>{if(s.properties){assert.deepEqual(s.required,Object.keys(s.properties),'typed transport objects have no optional field branches');Object.values(s.properties).forEach(inspect);}if(s.items)inspect(s.items);assert.equal(s.anyOf,undefined);};
@@ -237,7 +243,15 @@ function fixture(text,options={}) {
    if(mode==='timeout')return await new Promise((resolve,reject)=>{if(init.signal?.aborted)return reject(new DOMException('isolated','AbortError'));init.signal?.addEventListener('abort',()=>reject(new DOMException('isolated','AbortError')),{once:true})});
    if(mode==='malformed')return Response.json({candidates:[{content:{parts:[{text:'{broken'}]},finishReason:'STOP'}]});
    const semantic=options.semantic || {operation:'ASK_FACT',confidence:0.96,delta_json:JSON.stringify({intent:'merchant_policy',requested_facts:['published policy']})};
-   return Response.json({candidates:[{content:{parts:[{text:options.semanticRaw ?? JSON.stringify(semantic)}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:40,candidatesTokenCount:30}});
+   const extend=v=>{
+     if(v?.context_encoding!=='semantic_demands_v8')return v
+     const now=v.strings?.some(row=>row.path?.length===1&&row.path[0].key==='intent'&&row.text==='request_human_now')
+     return {human_request:now?'now':'no',request_quote:now?visitor.content:'',...v}
+   }
+   const raw=options.semanticRaw??JSON.stringify(semantic)
+   let wrapped=raw
+   try{wrapped=JSON.stringify(extend(JSON.parse(raw)))}catch{}
+   return Response.json({candidates:[{content:{parts:[{text:wrapped}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:40,candidatesTokenCount:30}});
   }
   if(options.fullChain && url.origin==='https://py.ebixmall.com') {
    if(options.originalRagResponse)return Response.json(options.originalRagResponse);
@@ -271,6 +285,8 @@ function fixture(text,options={}) {
    if(rpc==='c3_uat_reserve_dispatch')return options.rpcMissing ? Response.json({code:'PGRST202',message:'PRIVATE-SECRET'},{status:404}) : Response.json({dispatch:true,run_id:env.C3_TEMP_UAT_RUN_ID,identity:body.p_identity,state:'reserved',expires_epoch:Date.now()/1000+60});
    if(rpc==='c3_uat_finalize_dispatch')return Response.json({state:body.p_state});
    if(['explicit_handoff_tx','required_escalation_handoff_tx'].includes(rpc)){
+    if(options.txFails)return Response.json({code:"DENIED"},{status:403});
+    if(rpc==="explicit_handoff_tx"&&!options.noEvent)tables.handoff_event.push({id:uuid(9002),conversation_id:ticket,source_message_id:source,handoff_type:'ai_to_agent',escalation_rule:'R1',conversations:{company_id:company}});
     if(options.handoffSetsHumanControl)conversation.status='human_control';
     return Response.json({result:'success'});
    }
@@ -394,7 +410,7 @@ function fixture(text,options={}) {
   assert(table in tables,'unhandled isolated table '+table);
   let rows=tables[table];
   for(const [field,value] of url.searchParams){
-   const get=r=>field.includes('->>')?r[field.split('->>')[0]]?.[field.split('->>')[1]]:r[field];
+   const get=r=>field==='conversations.company_id'?r.conversations?.company_id:field.includes('->>')?r[field.split('->>')[0]]?.[field.split('->>')[1]]:r[field];
    if(value.startsWith('eq.')) rows=rows.filter(r=>(field==='metadata'?JSON.stringify(get(r)):String(get(r)))===value.slice(3));
    if(value==='is.null')rows=rows.filter(r=>get(r)===null);
    if(value.startsWith('neq.')) rows=rows.filter(r=>String(r[field])!==value.slice(4));
@@ -920,7 +936,7 @@ for(const variant of ['valid-repair','still-invalid','merchant-claim','human-con
  assert(!f.commits.some(x=>x.content===invalid),'B2-rejected first or second draft must never persist');
  if(variant==='valid-repair'){
   assert.equal(r.status,200,JSON.stringify(r));assert.equal(f.commits.length,1);assert.equal(f.commits[0].content,answer);assert.equal(f.commits[0].metadata.b2_gate_contract,'executeB2PersistenceGate:allow_after_revalidation');
-  assert.equal(modelCalls.length,3);await f.run();assert.equal(f.commits.length,1);assert.equal(f.requests.filter(x=>x.url.endsWith(':generateContent')).length,3,'idempotent replay must not dispatch again');
+  assert.equal(modelCalls.length,4);await f.run();assert.equal(f.commits.length,1);assert.equal(f.requests.filter(x=>x.url.endsWith(':generateContent')).length,4,'idempotent replay must not dispatch again');
  }else if(['human-control','superseded-source'].includes(variant)){assert.equal(f.commits.length,0);assert.equal(modelCalls.length,2);}
  else {assert(!f.commits.some(x=>x.content===answer||x.content==='訂單已確認。'));assert(modelCalls.length<=3);}
  assert(!f.requests.some(x=>x.url.includes('context-search')));
@@ -996,9 +1012,9 @@ for (const company of ['3d6e17b5-ec79-4f75-aa7f-eaa824ff8493','4e0ea9f6-11d5-496
  const answer='按你提供的180平方呎及HK$6,000預算，可先比較夜間低速聲量、使用時段與能源效益。現場記下門窗尺寸、安裝位置、電源及去水路線；實際匹數和安裝可行性仍須核實。';
  const f=fixture(text,{company,originalPreview:true,fullChain:true,answer,semantic:{operation:'ASK_FACT',confidence:0.97,intent:'customer_guidance',customer_facts:[{key:'room_area',value:{amount:180,unit:'平方呎'}},{key:'budget',value:{amount:6000,unit:'HKD'}}],entities:[{name:'冷氣',kind:'physical_product',confidence:0.97}],requested_facts:['measurement_checklist']}});
  const r=await f.run(); assert.equal(r.status,200,JSON.stringify(r));assert.equal(f.commits.length,1);assert.equal(f.commits[0].content,answer);assert.equal(f.commits[0].metadata.b2_gate_contract,'executeB2PersistenceGate:allow_after_revalidation');
- const calls=f.requests.filter(x=>x.url.endsWith(':generateContent'));assert.equal(calls.length,2,'normal draft must not depend on paid repair');
+ const calls=f.requests.filter(x=>x.url.endsWith(':generateContent'));assert.equal(calls.length,3,'normal draft must not depend on paid repair');
  const request=calls[1].body,system=request.systemInstruction.parts.map(p=>p.text).join('\n');assert(!system.includes('[C3 SERVICE PLAN — DATA, NOT CUSTOMER-FACING INSTRUCTIONS]'));assert(system.includes('Do not ask again for a supplied'));assert.equal(request.generationConfig.thinkingConfig.thinkingBudget,0);
- assert(!f.requests.some(x=>x.url.includes('context-search')));await f.run();assert.equal(f.commits.length,1);assert.equal(f.requests.filter(x=>x.url.endsWith(':generateContent')).length,2);
+ assert(!f.requests.some(x=>x.url.includes('context-search')));await f.run();assert.equal(f.commits.length,1);assert.equal(f.requests.filter(x=>x.url.endsWith(':generateContent')).length,3);
 });
 
 for(const company of ['3d6e17b5-ec79-4f75-aa7f-eaa824ff8493','4e0ea9f6-11d5-4968-97f6-f0ed8bf7cfec'])for(const wording of ['explain how to prioritise simple training versus detailed permissions','tell me how to balance a short learning curve against detailed permissions'])test('Hosted 982e91d1 mixed correction keeps the actual advice question ahead of update-only recap: '+company+' '+wording,async()=>{
@@ -3009,7 +3025,7 @@ test("W1 current language preference wins over Cantonese surface form in origina
  const f=fixture(text,{semantic:providerWire({intent:"request_human_now",requested_facts:[]},"NO_STATE_CHANGE")});
  const r=await f.run();assert.equal(r.body.escalation_rule,"R1",JSON.stringify(r));
  const handoff=f.requests.find(x=>x.url.endsWith("/rpc/explicit_handoff_tx"));
- assert(handoff);assert.match(handoff.body.p_safe_reply_content,/I've handed this conversation to a human/i);
+ assert(handoff);assert.match(handoff.body.p_safe_reply_content,/Please stay in this chat for human support/i);
 });
 test("W1 latest previously explicit visitor language preference controls current acknowledgement",async()=>{
  const history=[{id:uuid(9500),conversation_id:ticket,role:"visitor",content:"Please reply in English from now on.",
@@ -3017,7 +3033,7 @@ test("W1 latest previously explicit visitor language preference controls current
  const f=fixture("我想搵真人客服",{history,semantic:providerWire({intent:"request_human_now",requested_facts:[]},"NO_STATE_CHANGE")});
  const r=await f.run();assert.equal(r.body.escalation_rule,"R1",JSON.stringify(r));
  const handoff=f.requests.find(x=>x.url.endsWith("/rpc/explicit_handoff_tx"));
- assert(handoff);assert.match(handoff.body.p_safe_reply_content,/I've handed this conversation to a human/i);
+ assert(handoff);assert.match(handoff.body.p_safe_reply_content,/Please stay in this chat for human support/i);
 });
 function w1CommittedConfirmationHistory({locale="en",companyId=company,revision=0,role="assistant"}={}){
  const confirmedSource=uuid(9601),created_at="2026-10-14T00:59:01.000Z";
@@ -3077,7 +3093,7 @@ for(const text of [
  assert.equal(r.body.handoff_persisted,true);
  assert.equal(f.requests.filter(x=>x.url.endsWith("/rpc/explicit_handoff_tx")).length,1);
  assert.equal(f.requests.filter(x=>x.url.includes("/rag/context-search")).length,0);
- if(text.startsWith("我不想"))assert.match(f.requests.find(x=>x.url.endsWith("/rpc/explicit_handoff_tx")).body.p_safe_reply_content,/已將本對話轉交真人客服/);
+ if(text.startsWith("我不想"))assert.match(f.requests.find(x=>x.url.endsWith("/rpc/explicit_handoff_tx")).body.p_safe_reply_content,/請在此對話等候真人客服/);
 });
 for(const text of ["Don't transfer me to a human","I don't need an agent","I don't want to talk to a person","不要轉真人","我不需要真人","如果冇貨先搵真人","What are the human support hours?"]){
  test("W1 original negative/condition/info keeps original no-transfer rule: "+text,async()=>{

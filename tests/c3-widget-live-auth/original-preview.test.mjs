@@ -419,7 +419,7 @@ function providerWireV8(delta){
       }),
     }))]));
   };
-  return {...old,context_encoding:'semantic_demands_v8',...annotate(old),
+  return {human_request:'no',request_quote:'',...old,context_encoding:'semantic_demands_v8',...annotate(old),
     demands:old.demands.map(({constraints,...fixed})=>({...fixed,constraints:annotate(constraints)}))};
 }
 

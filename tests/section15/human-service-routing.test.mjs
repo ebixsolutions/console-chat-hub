@@ -170,7 +170,9 @@ async function runPreflight(question, { compliance = false, commitResult = { ok:
       if (ctx.verified_local_risk_classification && ctx.topic_risk_level === 'high') return new Response(JSON.stringify({ rule: 'E1' }));
       return null;
     },
-    persistExplicitR1IfRequested: async (_, ticket, sourceId, latestMessage, options, proof) => {
+    persistExplicitR1IfRequested: async (tenant, admin, ticket, sourceId, latestMessage, options, proof) => {
+      assert.equal(tenant, 'tenant');
+      assert.ok(admin && typeof admin === 'object');
       calls.push(['R1', ticket, sourceId, latestMessage, options, proof]); return new Response(JSON.stringify({ rule: 'R1' }));
     },
     commitAiReplyWithControlGate: async (...args) => { calls.push(['B2', ...args]); return commitResult; },

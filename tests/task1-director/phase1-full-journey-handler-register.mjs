@@ -126,7 +126,7 @@ export function registerFullJourneyHandlerTests({ test, assert, fixture, uuid, r
   function modelRequests(f) { return f.requests.filter(request => request.url.endsWith(':generateContent')); }
   function generated(f) {
     return modelRequests(f).filter(request => !request.body.systemInstruction?.parts?.[0]?.text?.includes('You are a multilingual commerce semantic interpreter.') &&
-      !request.body.generationConfig?.responseSchema?.properties?.grounded);
+      !request.body.generationConfig?.responseSchema?.properties?.action_status && !request.body.generationConfig?.responseSchema?.properties?.grounded);
   }
   function gates(f) {
     return f.events.flat().filter(value => typeof value === 'string').flatMap(value => {

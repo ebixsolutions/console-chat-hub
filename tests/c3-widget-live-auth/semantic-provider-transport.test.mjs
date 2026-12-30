@@ -789,7 +789,14 @@ function v8(delta={},operation='ASK_FACT'){
     demands:legacy.demands.map(({constraints,...fixed})=>({...fixed,constraints:annotate(constraints)}))};
 }
 test('v8 active Vertex schema owns all demand envelopes and all ancestor kinds',()=>{
-  assert.equal(COMMERCE_SEMANTIC_PROVIDER_SCHEMA,COMMERCE_SEMANTIC_PROVIDER_V8_SCHEMA);
+  // The transport wraps V8. Check the entire resulting schema, including order.
+  const expected=structuredClone(COMMERCE_SEMANTIC_PROVIDER_V8_SCHEMA);
+  assert(Array.isArray(expected.properties.demands.items.propertyOrdering));
+  delete expected.properties.demands.items.propertyOrdering;
+  expected.properties={human_request:{type:'STRING',enum:['now','no','uncertain']},request_quote:{type:'STRING'},...expected.properties};
+  expected.required=['human_request','request_quote',...expected.required];
+  expected.propertyOrdering=['human_request','request_quote',...expected.propertyOrdering];
+  assert.deepEqual(COMMERCE_SEMANTIC_PROVIDER_SCHEMA,expected);
   const config=buildVertexGenerationConfig(4096,true,COMMERCE_SEMANTIC_PROVIDER_SCHEMA,0,'gemini-2.5-flash');
   assert.deepEqual(config.responseSchema.properties.context_encoding.enum,['semantic_demands_v8']);
   assert.deepEqual(config.responseSchema.properties.demands.items.required,[...v6DemandFields,'constraints']);

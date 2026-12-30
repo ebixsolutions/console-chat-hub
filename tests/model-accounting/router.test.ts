@@ -248,7 +248,7 @@ Deno.test("actual grounding verifier retry remains legacy; identity denial prohi
         return Response.json({
           content: [{
             type: "text",
-            text: providers === 1 ? "可以提供保養協助。" : '{"grounded":true}',
+            text: providers === 1 ? "可以提供保養協助。" : '{"grounded":true,"action_status":"none","actions":[]}',
           }],
           usage: { input_tokens: 1, output_tokens: 1 },
           stop_reason: "end_turn",
