@@ -1,3 +1,4 @@
+import {hkBoundary} from "@/lib/console/hk-day";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
@@ -146,9 +147,9 @@ export const listFeedbackResponsesFn = createServerFn({ method: "POST" })
       query = query.eq("conversation_id", data.conversation_id);
     }
     if (data.from) {
-      query = query.gte("created_at", `${data.from}T00:00:00.000Z`);
+      query = query.gte("created_at", hkBoundary(data.from));
     }
-    if (data.to) query = query.lt("created_at", nextDayUtc(data.to));
+    if (data.to) query = query.lt("created_at", hkBoundary(nextDayUtc(data.to).slice(0,10)));
 
     const offset = data.page * data.page_size;
     const { data: rows, error, count } = await (query as any)

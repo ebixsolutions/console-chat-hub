@@ -1553,13 +1553,6 @@ function PreviewWidget({
         </button>
       </div>
 
-      {mode === "live" && humanState === "waiting" && queue && (
-        <div className="border-b bg-amber-50 px-4 py-2 text-xs" aria-live="polite">
-          {lang === "zh" ? "排隊位置" : "Queue position"}: {queue.queue_position ?? "—"}
-          {" · "}{lang === "zh" ? "預計等候分鐘" : "Estimated minutes"}: {queue.estimated_wait_minutes ?? "—"}
-          {queue.estimate_deadline && Number.isFinite(Date.parse(queue.estimate_deadline)) && <> · {Math.max(0, Math.ceil((Date.parse(queue.estimate_deadline) - clock - queueClockOffset) / 1000))}s</>}
-        </div>
-      )}
       {humanState !== "none" && (
         <div
           className={

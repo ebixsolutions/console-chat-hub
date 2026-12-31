@@ -1,3 +1,4 @@
+import {evaluationFailure,waitForEvaluation} from "@/lib/console/evaluation-result";
 import { CeBatchControls } from "@/components/console/ce/CeBatchControls";
 /**
  * Conversation Evaluation console — PR29 Task 2 automatic evaluation UX.
@@ -16,7 +17,7 @@ import { CeDetailPanel } from "@/components/console/ce/CeDetailPanel";
 import { LoadingState, PermissionDenied } from "@/components/console/PageStates";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { ceExecution, scheduleDwell, parseFunctionResponse, type RequestTuple } from "@/lib/ce-evaluation-execution";
+import { ceExecution, parseFunctionResponse, type RequestTuple } from "@/lib/ce-evaluation-execution";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -65,7 +66,7 @@ export const Route = createFileRoute("/_authenticated/console/conversation-evalu
 
 function ConversationEvaluationIndex() {
   const { role, loading } = useCurrentRole();
-  const { t } = useConsoleLang();
+  const { t, lang } = useConsoleLang();
   if (loading) return <LoadingState />;
   if (!roleCan(role, "ce.evaluation.read_sanitized")) {
     return <PermissionDenied message={t(COPY.ce.permissionDenied)} />;
@@ -85,10 +86,10 @@ async function invokeAuto(
 ): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; code: string }> {
   try {
     const result = await parseFunctionResponse(await supabase.functions.invoke("ce-evaluation-control", {
-      body: { conversation_id: conversationId, source }, timeout: 15000,
+      body: { conversation_id: conversationId, source }, timeout: 75000,
     }));
     const body = result.body as Record<string, unknown> | null;
-    if (result.classification !== "success" || !body || body.error) return { ok: false, code: String(body?.error ?? result.classification) };
+    if (result.classification !== "success" || !body || body.error) return { ok: false, code: String(body?.detail ?? body?.error ?? result.classification) };
     return { ok: true, data: body };
   } catch { return { ok: false, code: "transport_unknown" }; }
 }
@@ -157,7 +158,7 @@ function TabPill({ label, count, active, onClick }: {
 }
 
 function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: boolean }) {
-  const { t } = useConsoleLang();
+  const { t, lang } = useConsoleLang();
   type PillType = "all" | "evaluated" | "not_evaluated" | "needs_review";
   const [pill, setPill] = useState<PillType>("all");
   const [search, setSearch] = useState("");
@@ -176,15 +177,15 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
   const [reloadKey, setReloadKey] = useState(0);
   const [detailReloadKey, setDetailReloadKey] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  const [autoEvaluationFor, setAutoEvaluationFor] = useState<string | null>(null);
-  useEffect(() => { if (!canRun) setAutoEvaluationFor(null); }, [canRun]);
+
+
   const [runId, setRunId] = useState("");
   const [running, setRunning] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [freshness, setFreshness] = useState<Record<string, FreshRow>>({});
-  const dwellGeneration = useRef(0);
+
   const viewEpoch = useRef(0);
-  useEffect(() => () => { viewEpoch.current++; dwellGeneration.current++; }, []);
+  useEffect(() => () => { viewEpoch.current++;  }, []);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
   const reloadAll = useCallback(() => {
@@ -266,11 +267,10 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
     const visibleIds = new Set(pageRows.map((row) => row.conversation_id));
     if (selected && visibleIds.has(selected)) return;
     const next = pageRows[0]?.conversation_id ?? null;
-    dwellGeneration.current += 1;
+
     viewEpoch.current++;
     setRunning(false);
     setSelected(next);
-    setAutoEvaluationFor(null);
     setRunId(next ?? "");
   }, [selected, pageRows]);
 
@@ -282,8 +282,7 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
   const targetEvaluationAvailable = targetRow?.evaluation_available === true;
 
   const selectConversation = (conversationId: string) => {
-    setAutoEvaluationFor(null);
-    dwellGeneration.current += 1;
+
     viewEpoch.current++;
     setRunning(false);
     setSelected(conversationId);
@@ -298,12 +297,15 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
     setFreshness(prev => ({ ...prev, [id]: { ...prev[id], conversation_id: id, state: "evaluating",
       last_success_at: prev[id]?.last_success_at ?? null, last_error_code: null } }));
     try {
-      const res = await invokeAuto(id, tuple.source);
+      const res = await waitForEvaluation(()=>invokeAuto(id,"manual"), async()=>{
+        const abort=AbortSignal.timeout(5000);
+        const {data,error}=await supabase.from("ce_evaluation_state").select("conversation_id,state,last_success_at,last_error_code,revision").eq("conversation_id",id).abortSignal(abort).maybeSingle();
+        return !error && data?.conversation_id===id ? data : null;
+      },()=>epoch===viewEpoch.current,freshness[id]);
       if (epoch !== viewEpoch.current) return false;
       if (!res.ok) {
         if (!silent) {
-          const key = res.code as keyof typeof COPY.ce.errors;
-          toast.error(t(COPY.ce.errors[key] ?? COPY.ce.errors.unknown));
+          toast.error(evaluationFailure(res.code,lang==="zh"));
         }
         setFreshness(prev => ({ ...prev, [id]: { ...prev[id], conversation_id: id, state: "failed",
           last_success_at: prev[id]?.last_success_at ?? null, last_error_code: res.code } }));
@@ -311,39 +313,25 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
       }
       if (!silent) {
         const status = String(res.data.status ?? "");
-        if (status === "up_to_date") toast.info(t(C.run.alreadyEvaluated));
+        if (status === "up_to_date") toast.success(t(C.run.completed));
         else if (status === "queued") toast.info("Evaluation queued");
         else toast.success(t(C.run.completed));
       }
       reloadAll(); return true;
     } finally { ceExecution.finish(tuple); if (epoch === viewEpoch.current) setRunning(false); }
-  }, [reloadAll, t]);
+  }, [reloadAll, t,lang,freshness]);
 
-  const selectedReady = rows.find(r => r.conversation_id === selected)?.evaluation_available === true;
-  const selectedState = selected ? freshness[selected]?.state : undefined;
-  const selectedRevision = selected ? freshness[selected]?.revision : undefined;
-  useEffect(() => {
-    // Failed/unknown outcomes never re-arm automatic work; no whole-object dependency.
-    if (batchBusy || !canRun || !selected || autoEvaluationFor !== selected || !selectedReady || selectedRevision === undefined ||
-        !["never_evaluated", "dirty", "stale_version"].includes(selectedState ?? "")) return;
-    const tuple = ceExecution.capture(selected, String(selectedRevision), "ce_dwell");
-    if (!ceExecution.canAuto(tuple)) return;
-    const generation = ++dwellGeneration.current;
-    const cancel = scheduleDwell(ceExecution, tuple, captured => { void executeEvaluation(captured, true); },
-      { setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: timer => window.clearTimeout(timer as number) },
-      () => generation === dwellGeneration.current);
-    return () => { cancel(); dwellGeneration.current++; };
-  }, [batchBusy, canRun, selected, autoEvaluationFor, selectedReady, selectedState, selectedRevision, executeEvaluation]);
-
+  const failed=(id:string)=>freshness[id]?.state==="failed"||(freshness[id]?.state==="dirty"&&!!freshness[id]?.last_error_code);
+  const label=(id:string)=>failed(id)?evaluationFailure(freshness[id]?.last_error_code||"",lang==="zh"):freshnessLabel(freshness[id]?.state);
   const runEvaluation = async () => {
     const id = runId.trim().toLowerCase();
     if (!UUID_RE.test(id)) { toast.error(t(C.run.invalidId)); return; }
     const exact = rows.find(r => r.conversation_id.toLowerCase() === id);
     if (!exact || !exact.evaluation_available) { toast.error(t(C.run.disabled)); return; }
-    // Draft is captured once; pending dwell is cancelled before explicit intent.
+    // Capture one ticket before dispatch.
     const tuple = ceExecution.capture(exact.conversation_id, String(freshness[exact.conversation_id]?.revision ?? "unknown"), "manual");
     if (ceExecution.inFlight(tuple)) return;
-    dwellGeneration.current++; viewEpoch.current++;
+     viewEpoch.current++;
     setSelected(exact.conversation_id);
     await executeEvaluation(tuple, false);
   };
@@ -357,12 +345,6 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
     <div className="h-[calc(100vh-4rem)] min-h-0 bg-[#f7f6f2] p-4">
       <div className="flex h-full min-h-0 flex-col gap-4 lg:flex-row">
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto lg:basis-[40%]">
-          <label className="text-xs text-slate-600">
-            <input type="checkbox" disabled={!canRun || !selected || !selectedReady}
-              checked={Boolean(selected && autoEvaluationFor === selected)}
-              onChange={e => setAutoEvaluationFor(e.target.checked ? selected : null)} />
-            {t({ en: "Auto-refresh this conversation with AI", zh: "以 AI 自動更新這張對話評估" })}
-          </label>
           <div className="flex flex-wrap items-center gap-2">
             <TabPill label={t(C.pills.all)} count={error ? null : counts.total} active={pill === "all"} onClick={() => setPill("all")} />
             <TabPill label={t(C.pills.evaluated)} count={error ? null : counts.evaluated} active={pill === "evaluated"} onClick={() => setPill("evaluated")} />
@@ -376,7 +358,7 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
           <CeBatchControls allowed={canRun} disabled={loading || running}
             targets={pageRows.map(row=>({id:row.conversation_id,label:row.customer_label+" · "+row.conversation_id.slice(0,8),
               available:row.evaluation_available===true,revision:String(freshness[row.conversation_id]?.revision??"unknown")}))}
-            onBusy={value=>{setBatchBusy(value);if(value){setAutoEvaluationFor(null);dwellGeneration.current++;}}}
+            onBusy={value=>{setBatchBusy(value);}}
             execute={target=>executeEvaluation(ceExecution.capture(target.id,target.revision,"manual"),false)} />
           <div className="space-y-2.5 rounded-[10px] border border-[#e8e6e0] bg-white p-3">
             <div className="relative">
@@ -392,13 +374,13 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
                     className="h-7 min-w-0 flex-1 rounded-md border border-[#e8e6e0] bg-white px-2 font-mono text-[11px] text-slate-700 outline-none placeholder:text-slate-400 focus:border-slate-300" />
                   <button type="button" disabled={batchBusy || running || !targetEvaluationAvailable} onClick={() => void runEvaluation()}
                     className="h-7 shrink-0 rounded-md bg-slate-900 px-2.5 text-[11px] font-medium text-white disabled:opacity-50">
-                    {running ? t(C.run.running) : t(C.run.action)}
+                    {running ? t(C.run.running) : failed(runId)?(lang==="zh"?"重試":"Retry"):t(C.run.action)}
                   </button>
                 </div>
                 {runId && UUID_RE.test(runId) && (
                   <div className={cn("text-[10px] font-medium", freshnessClass(freshness[runId]?.state))}>
-                    {freshnessLabel(freshness[runId]?.state)}
-                    {freshness[runId]?.state === "dirty" ? " · auto-refresh after 3s on selected row" : ""}
+                    {label(runId)}
+
                   </div>
                 )}
                 {!targetEvaluationAvailable && (
@@ -482,7 +464,7 @@ function ReviewConsole({ canRun, canReview }: { canRun: boolean; canReview: bool
                           <td className="px-2 py-2"><span className={cn("inline-block rounded-full border px-1.5 py-[2px] text-[10px] font-medium capitalize",CONV_STATUS_PILL[r.conversation_status]??"border-[#e8e6e0] bg-[#f5f4f0] text-slate-600")}>{r.conversation_status}</span></td>
                           <td className="px-2 py-2">
                             {hasEval?<span className={cn("text-[12px] font-bold",scoreTextClass(r.overall_score!))}>{r.overall_score!.toFixed(1)}</span>:<span className="text-[11px] text-slate-400">{t(C.detail.notEvaluated)}</span>}
-                            {fs && fs!=="up_to_date" && <div className={cn("max-w-[110px] truncate text-[9px]",freshnessClass(fs))}>{freshnessLabel(fs)}</div>}
+                            {fs && fs!=="up_to_date" && <div className={cn("max-w-[110px] truncate text-[9px]",freshnessClass(fs))}>{label(r.conversation_id)}</div>}
                           </td>
                           <td className="px-2 py-2">{hasEval?<span className={cn("inline-block rounded-full border px-1.5 py-[2px] text-[10px] font-medium capitalize",SEVERITY_PILL[r.severity!]??"")}>{r.severity}</span>:<span className="text-[11px] text-slate-400">—</span>}</td>
                           <td className="px-3 py-2">{hasEval?<span className={cn("inline-block rounded-full border px-1.5 py-[2px] text-[10px] font-medium",STATUS_PILL[r.review_status!]??"")}>{r.needs_review?t(C.pills.needsReview):r.review_status}</span>:<span className="text-[11px] text-slate-400">{t(C.detail.notEvaluated)}</span>}</td>

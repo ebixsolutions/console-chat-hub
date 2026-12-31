@@ -62,3 +62,9 @@ verify_jwt = true
 
 [functions.model-attempt-accounting]
 verify_jwt = false
+
+[functions.agent-attachment]
+verify_jwt = true
+
+[functions.widget-attachment]
+verify_jwt = false

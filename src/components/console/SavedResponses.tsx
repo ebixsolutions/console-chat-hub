@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { savedResponsesService, type SavedResponse } from "@/lib/api/saved-responses.service";
-import { expandSavedResponse } from "@/lib/console/saved-response-variables";
+import {supabase} from "@/integrations/supabase/client";
+import { expandSavedResponse, insertionError } from "@/lib/console/saved-response-variables";
 export function SavedResponses({
   conversationId,
+  zh=false,
   variables,
   onInsert,
 }: {
   conversationId: string;
+  zh?:boolean;
   variables: Record<string, string | null | undefined>;
   onInsert: (text: string) => void;
 }) {
@@ -18,12 +21,13 @@ export function SavedResponses({
     [content, setContent] = useState("");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [channel,setChannel]=useState<{id:string;name:string}|null>(null);
   const epoch = useRef(0),
     writing = useRef(false),
     createRequest = useRef<{ key: string; id: string } | null>(null);
   useEffect(() => {
     epoch.current++;
-    setOpen(false);
+    setOpen(false);setChannel(null);
     writing.current = false;
     createRequest.current = null;
     setRows([]);
@@ -42,7 +46,14 @@ export function SavedResponses({
     setBusy(true);
     setError("");
     try {
+      setChannel(null);
       const r = await savedResponsesService.run({ action: "list" });
+      if(e===epoch.current && r.ok && !variables.channel_name){
+        try{
+          const {data,error}=await (supabase as any).rpc("r6_ticket_channel",{p_ticket:conversationId});
+          if(e===epoch.current&&!error&&data?.length===1&&typeof data[0].name==="string")setChannel({id:conversationId,name:data[0].name});
+        }catch{ /* other templates remain available */ }
+      }
       if (e !== epoch.current) return;
       if (!r.ok) setError(r.error);
       else setRows(r.rows);
@@ -158,10 +169,10 @@ export function SavedResponses({
                   disabled={busy}
                   onClick={() => {
                     try {
-                      onInsert(expandSavedResponse(r.content, variables));
+                      onInsert(expandSavedResponse(r.content, {...variables,channel_name:variables.channel_name||(channel?.id===conversationId?channel.name:null)}));
                       setError("");
                     } catch (e) {
-                      setError(e instanceof Error ? e.message : "saved_response_insert_failed");
+                      setError(insertionError(e,zh));
                     }
                   }}
                 >

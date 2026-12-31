@@ -91,23 +91,25 @@ test('Agent handoff context requires explicit AI action and invalidates slow res
   await act(async()=>finish(response({success:true,warm_handoff_package:{customer_goal:'OLD-TICKET-SECRET'}})));
   assert.equal(calls.length,1);assert.ok(!text(root.toJSON()).includes('OLD-TICKET-SECRET'));await act(async()=>root.unmount());
 });
-test('CE browse mounts and selects first dirty row without dispatch; explicit opt-in retains single guarded dwell',async()=>{
-  reset();const root=await mount(components.ce.ReviewConsole,{canRun:true,canReview:true});assert.equal(timers.length,0);assert.equal(calls.length,0);
-  const toggle=root.root.findAllByType('input').find(n=>n.props.type==='checkbox');assert.equal(toggle.props.checked,false);
-  await act(async()=>toggle.props.onChange({target:{checked:true}}));assert.equal(timers.length,1);
-  const fire=timers[0];await act(async()=>fire());assert.equal(calls.length,1);assert.equal(calls[0].body.source,'ce_dwell');
-  await act(async()=>fire());assert.equal(calls.length,1);await act(async()=>root.unmount());
+test('CE browsing never dispatches, explicit click only once',async()=>{
+ reset();const root=await mount(components.ce.ReviewConsole,{canRun:true,canReview:true});
+ assert.equal(timers.length,0);assert.equal(calls.length,0);
+ assert.equal(root.root.findAllByType('input').filter(n=>n.props.type==='checkbox'&&!n.props['aria-label']?.startsWith('Evaluate ')).length,0);
+ const b=button(root,'Evaluate');assert.ok(b&&!b.props.disabled);
+ await act(async()=>{b.props.onClick();b.props.onClick()});assert.equal(calls.length,1);assert.equal(calls[0].body.source,'manual');
+ await act(async()=>root.unmount());
 });
-test('CE role without execution permission cannot opt in or dispatch',async()=>{reset();const root=await mount(components.ce.ReviewConsole,{canRun:false,canReview:false});assert.equal(root.root.findAllByType('input').find(n=>n.props.type==='checkbox').props.disabled,true);assert.equal(timers.length,0);assert.equal(calls.length,0);await act(async()=>root.unmount());});
-test('CE opt-out, selection changes and unmount cancel pending dwell without model calls',async()=>{
+test('CE role without execution permission cannot dispatch',async()=>{
+ reset();const root=await mount(components.ce.ReviewConsole,{canRun:false,canReview:false});
+ assert.ok(!button(root,'Evaluate')||button(root,'Evaluate').props.disabled);
+ assert.equal(root.root.findAllByType('input').filter(n=>n.props.type==='checkbox'&&!n.props['aria-label']?.startsWith('Evaluate ')).length,0);
+ assert.equal(timers.length,0);assert.equal(calls.length,0);await act(async()=>root.unmount());
+});
+test('CE selection changes and unmount never schedule automatic evaluation',async()=>{
   reset();const idC='33333333-3333-4333-8333-333333333333';fixture.rows=[{...fixture.rows[0],conversation_id:idC},{...fixture.rows[0],conversation_id:idB}];fixture.states=[{conversation_id:idC,state:'dirty',revision:2},{conversation_id:idB,state:'dirty',revision:2}];
-  const root=await mount(components.ce.ReviewConsole,{canRun:true,canReview:true});const toggle=()=>root.root.findAllByType('input').find(n=>n.props.type==='checkbox');
-  await act(async()=>toggle().props.onChange({target:{checked:true}}));assert.equal(timers.length,1);
-  await act(async()=>toggle().props.onChange({target:{checked:false}}));assert.equal(timers.length,0);
-  await act(async()=>toggle().props.onChange({target:{checked:true}}));
+  const root=await mount(components.ce.ReviewConsole,{canRun:true,canReview:true});
   await act(async()=>root.root.findAllByType('tr').find(n=>n.props.onClick&&text({children:n.children}).includes('22222222')).props.onClick());
-  assert.equal(toggle().props.checked,false);assert.equal(timers.length,0);assert.equal(calls.length,0);
-  await act(async()=>toggle().props.onChange({target:{checked:true}}));assert.equal(timers.length,1);await act(async()=>root.unmount());assert.equal(timers.length,0);
+  assert.equal(timers.length,0);assert.equal(calls.length,0);await act(async()=>root.unmount());assert.equal(timers.length,0);assert.equal(calls.length,0);
 });
 test('Analytics route denies Agent before any request and permits Supervisor summary without automatic detail',async()=>{
   reset();fixture.role='agent';let root=await mount(components.analytics.Route.component);assert.equal(calls.length,0);assert.ok(text(root.toJSON()).includes('Permission Denied'));await act(async()=>root.unmount());

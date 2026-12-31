@@ -1,3 +1,5 @@
+import {isPreviewHost} from "@/lib/r6-auth";
+import {PasswordForm} from "@/components/console/PasswordForm";
 import { createFileRoute, Outlet, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { LogOut } from "lucide-react";
@@ -288,8 +290,7 @@ function ConsoleLayout() {
   const showSettingsGroup = sidebarRole === "admin" || sidebarRole === "supervisor";
   const showKbDevLink = sidebarRole === "admin" &&
     import.meta.env.VITE_C3_KB_BINDING_DEV_ENABLED === "true" &&
-    typeof window !== "undefined" &&
-    /^(?:localhost|127\.0\.0\.1|(?:[a-z0-9-]+--)?4dbf593e-577e-4af4-a553-460441c34473\.lovableproject\.com|id-preview(?:-[a-z0-9-]+)?--4dbf593e-577e-4af4-a553-460441c34473\.lovable\.app)$/.test(window.location.hostname);
+    isPreviewHost();
   const roleDisplayKey: string | null = sidebarRole === "agent" ? "customer_service" : sidebarRole; // one authoritative role only
   const currentRoleMeta =
     roleDisplayKey && roleDisplayKey in ROLE_META
@@ -345,7 +346,7 @@ function ConsoleLayout() {
         color: "#1a1a1a",
       }}
     >
-      {
+      {isPreviewHost() &&
         <div role="status" style={{ background: "#fef3c7", padding: "3px 12px" }}>{resolveAuthoritativeSupabaseBinding().projectId === "nrfxhqabwblzxoushgnm" ? "PRODUCTION" : "NONPRODUCTION"} · {resolveAuthoritativeSupabaseBinding().projectId} · {import.meta.env.VITE_C3_BUILD_IDENTITY}</div>}
       <div
         style={{
@@ -656,6 +657,7 @@ function ConsoleLayout() {
             </div>
           )}
           <div style={{ padding: "8px 10px", borderTop: "0.5px solid #e8e6e0", flexShrink: 0 }}>
+            {!collapsed && <details className="text-xs"><summary className="cursor-pointer p-2">{lang==="zh"?"更改密碼":"Change password"}</summary><PasswordForm zh={lang==="zh"}/></details>}
             <button
               onClick={handleSignOut}
               style={{

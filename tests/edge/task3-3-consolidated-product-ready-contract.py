@@ -25,7 +25,7 @@ policy = read('supabase/functions/_shared/escalation-policy.ts')
 crm = read('src/components/console/CRMPanel.tsx')
 inbox = read('src/routes/_authenticated/console.conversations.index.tsx')
 detail = read('src/routes/_authenticated/console.conversations.$id.tsx')
-attach_fn = read('src/lib/api/attachments.functions.ts')
+attach_fn = read('supabase/functions/agent-attachment/index.ts')
 attach_sql = read('sql/pr30/pr30_agent_attachment.sql')
 attach_rollback = read('sql/pr30/pr30_agent_attachment.rollback.sql')
 msg_ui = read('src/components/console/MessageAttachment.tsx')
@@ -170,6 +170,58 @@ for marker in [
     'conversation.assigned_agent_id',
 ]:
     assert marker in attach_fn, f"E: attachment server missing {marker}"
+
+# Attachment server only. The generated, unreferenced server client is not a browser entry.
+for directory in ('src', 'public'):
+    for frontend in (r / directory).rglob('*'):
+        if not frontend.is_file() or frontend.suffix not in {'.ts', '.tsx', '.js', '.jsx', '.mjs', '.html'}:
+            continue
+        if frontend == r / 'src/integrations/supabase/client.server.ts':
+            continue
+        code = frontend.read_text()
+        assert not re.search(r'client[.]server\b|SUPABASE_(?:ADMIN_KEY|SECRET_KEY|SERVICE_ROLE)|sb_secret_[a-z0-9_-]{12,}', code, re.I), \
+            f"E: browser attachment admin dependency: {frontend.relative_to(r)}"
+
+# Require authenticated identity before dispatch, not just a named helper.
+for guard in (
+    'req.headers.get("authorization")', 'if (!token) return null',
+    'await admin.auth.getUser(token)', 'return error ? null : data.user?.id',
+    'const userId=await requireSupabaseAuth(req,admin)',
+    'if(!userId) return json({ok:false,error_type:"unauthorized"},401)',
+    'await send(await req.formData(),{userId},admin)', 'await getUrl(await req.json(),userId,admin)',
+    'agent.status !== "active"', '.eq("is_active", true)', 'companyIds.length !== 1',
+    '["admin","supervisor","agent"].includes(m.role)', 'company.is_active !== true',
+    'file.size === 0', 'file.size > MAX_ATTACHMENT_BYTES',
+    '(ALLOWED_ATTACHMENT_MIME as readonly string[]).includes(file.type)',
+    'conversation.status === "closed"', 'if (!conversation.assigned_agent_id)',
+    'String(conversation.assigned_agent_id) !== scope.agentId', 'conversation.status !== "pending"',
+    'await compensate(Boolean(rpcError))', 'await compensate(true)',
+    '.eq("is_recalled", false)', '.eq("conversations.company_id", scope.companyId)',
+    '.eq("message_id", data.message_id)', '.eq("conversation_id", message.conversation_id)',
+    'locator.storage_bucket !== ATTACHMENT_BUCKET', 'storagePath.startsWith(',
+    'SIGNED_URL_TTL_SECONDS = 60;', '.createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS)',
+):
+    assert guard in attach_fn, f"E: attachment guard missing: {guard}"
+assert attach_fn.index('if(!userId)') < min(attach_fn.index('await send('), attach_fn.index('await getUrl('))
+assert attach_fn.count('.eq("company_id", scope.companyId)') == 2
+assert attach_fn.count('await resolveAgentScope(') == 2
+assert attach_fn.count('if (!scope.ok) return scope;') == 2
+# Cleanup also probes the locator table. It cannot stand in for the read boundary.
+send_body = attach_fn.split('export async function send(', 1)[1].split('export async function getUrl(', 1)[0]
+read_body = attach_fn.split('export async function getUrl(', 1)[1].split('export async function requireSupabaseAuth(', 1)[0]
+for operation in (send_body, read_body):
+    assert '.eq("company_id", scope.companyId)' in operation
+    assert 'await resolveAgentScope(' in operation and 'if (!scope.ok) return scope;' in operation
+assert re.search(r'\.from\("message_attachment_private"\s*\)', read_body), "E: private lookup missing in getUrl"
+assert 'const storagePath: string = locator.storage_path' in read_body
+assert '.from(ATTACHMENT_BUCKET)' in read_body and '.createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS)' in read_body
+assert '.eq("storage_bucket", ATTACHMENT_BUCKET).eq("storage_path", storagePath)' in send_body
+assert 'if (probe.error || probe.data) return;' in send_body
+
+responses = re.findall(r'return\s*\{\s*ok:\s*true,(.*?)\};', attach_fn[attach_fn.index('export async function send('):], re.S)
+assert len(responses) == 2
+for response in responses:
+    assert not re.search(r'\b(?:storage_path|storage_bucket|storagePath|locator)\b', response), "E: private locator in attachment response"
 
 sql = attach_sql.lower()
 assert 'create table if not exists public.message_attachment_private' in sql, "F: private attachment table missing"

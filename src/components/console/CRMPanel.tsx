@@ -506,7 +506,7 @@ export function CRMPanel({
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", overflow: "hidden", background: "#fff" }}>
       <div style={{ padding: "8px 12px", borderBottom: "0.5px solid #e8e6e0", fontSize: 10, color: "#555" }}>
-        Knowledge Base: {kbStatusLabel}
+        {lang==="zh"?"知識庫":"Knowledge Base"} · {kbStatusLabel}
       </div>
       <div style={{ display: "flex", borderBottom: "0.5px solid #e8e6e0", overflowX: "auto" }}>
         {TABS.map((tb) => (

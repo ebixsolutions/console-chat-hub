@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
+import {useConsoleLang} from "@/hooks/useEffectiveRole";
 import { Image as ImageIcon, Loader2, Paperclip, Smile } from "lucide-react";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -7,7 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   ALLOWED_ATTACHMENT_MIME,
   MAX_ATTACHMENT_BYTES,
-  sendAgentAttachment,
+  sendAgentAttachment, attachmentError,
   type AgentAttachmentSendResult,
 } from "@/lib/api/attachments.functions";
 
@@ -101,7 +101,8 @@ export function AttachmentButtons({
   disabled?: boolean;
   onSent: () => void | Promise<void>;
 }) {
-  const upload = useServerFn(sendAgentAttachment);
+  const zh = useConsoleLang() === "zh";
+  const sending=useRef(false);
   const [busy, setBusy] = useState(false);
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -110,7 +111,7 @@ export function AttachmentButtons({
     const form = new FormData();
     form.set("conversation_id", conversationIdValue);
     form.set("file", file);
-    return await upload({ data: form });
+    return sendAgentAttachment(form,zh);
   }
 
   async function takeOverConversation(conversationIdValue: string): Promise<boolean> {
@@ -118,30 +119,31 @@ export function AttachmentButtons({
       body: { conversation_id: conversationIdValue },
     });
     if (error || (data && typeof data === "object" && "error" in data && data.error)) {
-      toast.error("Take over failed. Attachment not sent.");
+      toast.error(zh?"接管失敗，未傳送附件。":"Take over failed. Attachment not sent.");
       return false;
     }
     return true;
   }
 
   async function handleFile(file: File | undefined | null) {
-    if (!file || !conversationId) return;
+    if (!file || !conversationId || sending.current || disabled) return;
     if (file.size <= 0 || file.size > MAX_ATTACHMENT_BYTES) {
-      toast.error("File too large (max 10 MB)");
+      toast.error(attachmentError(file.size===0?"empty_file":"file_too_large",zh));
       return;
     }
     if (!(ALLOWED_ATTACHMENT_MIME as readonly string[]).includes(file.type)) {
-      toast.error("Unsupported file type");
+      toast.error(attachmentError("unsupported_file_type",zh));
       return;
     }
 
+    sending.current=true;
     setBusy(true);
     try {
       let result = await uploadOnce(file, conversationId);
 
       if (!result.ok && TAKEOVER_RETRY_ERRORS.has(result.error_type)) {
         const confirmed = window.confirm(
-          "Take Over Conversation?\n\nThis conversation is not currently under your control. Take over before sending this attachment?",
+          zh ? result.error+"。要接管後傳送嗎？" : "Take Over Conversation?\n\nThis conversation is not currently under your control. Take over before sending this attachment?",
         );
         if (!confirmed) return;
 
@@ -158,11 +160,12 @@ export function AttachmentButtons({
         return;
       }
 
-      toast.success("Attachment sent");
+      toast.success(zh?"已傳送附件":"Attachment sent");
       await onSent();
     } catch {
-      toast.error("Attachment upload failed");
+      toast.error(attachmentError("transport_unknown",zh));
     } finally {
+      sending.current=false;
       setBusy(false);
     }
   }

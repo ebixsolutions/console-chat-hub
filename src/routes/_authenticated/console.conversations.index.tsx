@@ -1,5 +1,5 @@
+import {responseValues} from "@/lib/console/saved-response-variables";
 import { SavedResponses } from "@/components/console/SavedResponses";
-import { B12VerificationDialog } from "@/components/console/B12VerificationDialog";
 import { useTicketReply } from "@/hooks/useTicketReply";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -1056,7 +1056,7 @@ function SinglePageInbox() {
         }}
       >
         <div style={{ padding: "10px 12px", borderBottom: "0.5px solid #e8e6e0", flexShrink: 0 }}>
-          <B12VerificationDialog />
+
           <div style={{ display: "flex", gap: 12, fontSize: 10.5, color: "#555" }}>
             <span>
               <b style={{ color: "#991b1b" }}>{stats.pending_human}</b> {lang === "zh" ? "待處理" : "Pending"}
@@ -1603,7 +1603,7 @@ function SinglePageInbox() {
             </div>
             <div style={{ background: "#fff", borderTop: "0.5px solid #e8e6e0", padding: "8px 12px", flexShrink: 0 }}>
               <SavedResponses key={`${user?.id}:${selectedId}`} conversationId={selectedId!}
-                variables={{customer_name: (()=>{const meta=selectedConv?.visitor_session?.visitor_metadata;return meta&&typeof meta==="object"&&"name" in meta&&typeof meta.name==="string"?meta.name:null;})(), agent_name: myAgent?.display_name, channel_name: selectedConv?.channel_config?.name}}
+                zh={lang==="zh"} variables={responseValues(selectedConv,myAgent?.display_name)}
                 onInsert={text=>{if(reply.trim()&&reply.trim()!==text.trim()){setPendingUseText(text);setUseConfirmOpen(true);}else setReply(text);}} />
               {replyDraft.notice && <div role="alert">{replyDraft.notice}<button type="button" onClick={async () => { if (selectedId) await loadMessages(selectedId, false); replyDraft.checked(); }}>{lang === "zh" ? "檢查回覆狀態" : "Check reply status"}</button></div>}
               <Textarea

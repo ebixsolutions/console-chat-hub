@@ -871,52 +871,130 @@
     });
   }
 
+  function fileText(en, zh, cn) {
+    var language = script.getAttribute("data-language") || navigator.language || "en";
+    return /^zh[-_](cn|hans|sg)/i.test(language) ? cn : /^(zh|yue)/i.test(language) ? zh : en;
+  }
+
+  var attachmentPending = new Map();
   function uploadAttachment(file) {
-    if (consolePreview || !file || !state.sessionToken || !state.conversationId) return;
-    if (file.size > 10 * 1024 * 1024) {
-      alert("File too large (max 10 MB).");
+    if (consolePreview || !file || !msgsEl || !state.sessionToken || !state.conversationId) return;
+    var cid = state.conversationId, token = state.sessionToken;
+    var key = JSON.stringify([cid, file.name, file.size, file.type, file.lastModified]);
+    if (attachmentPending.has(key)) return;
+    var id = createClientMessageId(), busy = false;
+    var note = document.createElement("div");
+    note.className = "nx-msg system";
+    note.setAttribute("role", "status");
+    msgsEl.appendChild(note);
+    var types = ["image/jpeg","image/png","image/gif","image/webp","video/mp4","video/webm","video/quicktime",
+      "application/pdf","text/plain","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
+    if (!file.size || file.size > 10 * 1024 * 1024 || types.indexOf(file.type) < 0) {
+      note.textContent = !file.size ? fileText("Empty file","檔案內容為空","文件为空") :
+        file.size > 10 * 1024 * 1024 ? fileText("File exceeds 10 MB","檔案超過 10 MB","文件超过 10 MB") :
+        fileText("Unsupported file type","不支援此檔案類型","不支持此文件类型");
+      msgsEl.scrollTop = msgsEl.scrollHeight;
       return;
     }
+    function current() { return cid === state.conversationId && token === state.sessionToken; }
+    function send() {
+      if (busy || !current() || attachmentPending.has(key)) return;
+      busy = true;
+      attachmentPending.set(key, id);
+      note.textContent = fileText("Uploading… ","正在上載… ","正在上传… ") + file.name;
+      msgsEl.scrollTop = msgsEl.scrollHeight;
+      var form = new FormData();
+      form.append("conversation_id", cid);
+      form.append("session_token", token);
+      form.append("client_message_id", id);
+      form.append("file", file);
+      var controller = new AbortController();
+      var timeout = setTimeout(function(){controller.abort();}, 90000);
+      fetch(apiBase + "/receive-widget-message", {method:"POST",body:form,signal:controller.signal})
+        .then(function(res){ if (!res.ok) throw Error("upload"); return res.json(); })
+        .then(function(body){
+          var data = body && body.data;
+          if (!body || !body.success || !data || !data.message_id) throw Error("upload");
+          note.remove();
+          if (!current()) return;
+          // Use the transaction ID immediately, but let the canonical poll advance the cursor.
+          var cursor = lastMessageId;
+          appendMessageObj({id:data.message_id,role:"visitor",content:file.name,
+            content_type:data.content_type,metadata:{original_name:file.name,mime_type:file.type,size_bytes:file.size},
+            created_at:new Date().toISOString()});
+          lastMessageId = cursor;
+          if (pollActive) executePoll(); else startPolling();
+        })
+        .catch(function(){
+          if (!current()) { note.remove(); return; }
+          note.textContent = fileText("Upload failed. ","上載失敗。","上传失败。") + file.name + " ";
+          var retry = document.createElement("button");
+          retry.type = "button";
+          retry.textContent = fileText("Retry","重試","重试");
+          retry.onclick = send;
+          note.appendChild(retry);
+        })
+        .finally(function(){clearTimeout(timeout);busy=false;attachmentPending.delete(key);});
+    }
+    send();
+  }
 
-    var form = new FormData();
-    form.append("conversation_id", state.conversationId);
-    form.append("session_token", state.sessionToken);
-    form.append("client_message_id", createClientMessageId());
-    form.append("file", file);
-
-    appendMessageObj({
-      id: "system-upload-" + Date.now(),
-      role: "system",
-      content: "Uploading " + file.name + "…",
-      created_at: new Date().toISOString(),
-    });
-
-    fetch(apiBase + "/receive-widget-message", {
-      method: "POST",
-      body: form,
-    })
-      .then(function (response) {
-        return response.json().then(function (body) {
-          return { ok: response.ok, body: body };
-        });
-      })
-      .then(function (res) {
-        if (!res.ok || !res.body || !res.body.success) {
-          throw new Error(
-            (res.body && res.body.error) || "attachment_upload_failed",
-          );
+  function renderAttachment(el, message) {
+    var name = String((message.metadata || {}).original_name || fileText("Attachment","附件","附件")).slice(0,255);
+    var label = document.createElement("span");
+    label.textContent = "📎 " + name + " ";
+    label.style.overflowWrap = "anywhere";
+    el.appendChild(label);
+    if (consolePreview) return;
+    var cid = state.conversationId, token = state.sessionToken;
+    var button = document.createElement("button"), notice = document.createElement("span"), picture;
+    button.type = "button";
+    button.textContent = fileText("Download","下載","下载");
+    el.appendChild(button);
+    el.appendChild(notice);
+    var active = function(){return cid===state.conversationId && token===state.sessionToken && el.isConnected;};
+    async function open(view) {
+      if (button.disabled || !active()) return;
+      button.disabled=true;
+      notice.textContent = fileText(" Loading…"," 載入中…"," 加载中…");
+      var opt={method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",
+        body:JSON.stringify({session_token:token,conversation_id:cid,message_id:message.id})};
+      var controller=new AbortController();
+      opt.signal=controller.signal;
+      var timer=setTimeout(function(){controller.abort();},45000);
+      try {
+        var route=apiBase+"/widget-attachment";
+        var grant=await fetch(route,opt);
+        if (!grant.ok || !active()) throw Error("denied");
+        var info=await grant.json();
+        if (!info.ok || !info.proof || !Number.isSafeInteger(info.until)) throw Error("expired");
+        var res=await fetch(route+"?open=1&until="+info.until+"&proof="+encodeURIComponent(info.proof),opt);
+        if (!res.ok || !active()) throw Error("denied");
+        var blob=await res.blob();
+        if (!active() || !blob.size || blob.size>10485760) throw Error("invalid");
+        if (view && !/^image\/(jpeg|png|gif|webp)$/.test(blob.type)) throw Error("image");
+        var url=URL.createObjectURL(blob);
+        setTimeout(function(){URL.revokeObjectURL(url);},60000);
+        if(view) {
+          picture=document.createElement("img");
+          picture.alt=name;
+          picture.style.cssText="display:block;max-width:100%;max-height:240px;object-fit:contain";
+          picture.src=url;
+          el.insertBefore(picture,label);
+        } else {
+          var link=document.createElement("a");
+          link.download=name.replace(/[\\/\u0000-\u001f]/g,"_");
+          link.href=url;
+          link.click();
         }
-        if (pollActive) executePoll();
-        else startPolling();
-      })
-      .catch(function () {
-        appendMessageObj({
-          id: "system-upload-error-" + Date.now(),
-          role: "system",
-          content: "Attachment upload failed. Please try again.",
-          created_at: new Date().toISOString(),
-        });
-      });
+        notice.textContent="";
+      } catch (_) {
+        notice.textContent=fileText(" Cannot open. Try again."," 無法開啟，請重試。"," 无法打开，请重试。");
+      } finally { clearTimeout(timer);button.disabled=false; }
+    }
+    button.onclick=function(){void open(false);};
+    if(message.content_type==="image")queueMicrotask(function(){void open(true);});
   }
 
   function closePlusMenu() {
@@ -1178,21 +1256,9 @@
     el.className = "nx-msg " + (message.role || "assistant");
     if (message.role === "visitor") el.style.background = getPrimary();
 
-    if (
-      message.role === "visitor" &&
-      (message.content_type === "image" ||
-        message.content_type === "video" ||
-        message.content_type === "file") &&
-      message.metadata &&
-      typeof message.metadata.original_name === "string"
-    ) {
-      var prefix =
-        message.content_type === "image"
-          ? "🖼️ "
-          : message.content_type === "video"
-            ? "🎬 "
-            : "📎 ";
-      el.textContent = prefix + message.metadata.original_name.slice(0, 180);
+    if ((message.role === "agent" || message.role === "visitor") &&
+        ["file","image","video"].indexOf(message.content_type) !== -1) {
+      renderAttachment(el, message);
     } else {
       el.textContent = message.content;
     }

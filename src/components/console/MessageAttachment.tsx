@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
+import {useConsoleLang} from "@/hooks/useEffectiveRole";
 import { FileText, ImageIcon, Loader2, Video } from "lucide-react";
 import { getAgentAttachmentUrl } from "@/lib/api/attachments.functions";
 
@@ -41,7 +41,7 @@ export function MessageAttachment({
   contentType: "image" | "video" | "file";
   metadata: AttachmentMeta | null;
 }) {
-  const fetchUrl = useServerFn(getAgentAttachmentUrl);
+  const zh = useConsoleLang() === "zh";
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,20 +51,20 @@ export function MessageAttachment({
     setLoading(true);
     setError(null);
     try {
-      const result = await fetchUrl({ data: { message_id: messageId } });
+      const result = await getAgentAttachmentUrl(messageId,zh);
       if (!result.ok) {
-        setError("Attachment unavailable");
+        setError(result.error);
         return null;
       }
       setUrl(result.url);
       return result.url;
     } catch {
-      setError("Attachment unavailable");
+      setError(zh?"附件服務暫時無法使用":"Temporary file service error");
       return null;
     } finally {
       setLoading(false);
     }
-  }, [fetchUrl, messageId]);
+  }, [zh, messageId]);
 
   useEffect(() => {
     if (contentType !== "image" || requested.current) return;
@@ -85,13 +85,13 @@ export function MessageAttachment({
         )}
         {url && (
           <img
-            src={url}
+            src={url} onError={()=>{setUrl(null);setError(zh?"無法載入圖片":"Could not load image")}}
             alt={name}
             className="max-h-56 max-w-full rounded-md border object-contain"
             loading="lazy"
           />
         )}
-        {error && <div className="text-xs text-destructive">{error}</div>}
+        {error && <button type="button" disabled={loading} onClick={()=>void load()} className="text-xs text-destructive">{error} · {zh?"重試":"Retry"}</button>}
         <div className="flex items-center gap-1 text-[10px] opacity-70">
           <ImageIcon className="h-3 w-3" />
           <span className="truncate">{name}</span>
@@ -114,11 +114,11 @@ export function MessageAttachment({
         className="text-[11px] underline"
         disabled={loading}
         onClick={async () => {
-          const link = url ?? (await load());
-          if (link) window.open(link, "_blank", "noopener,noreferrer");
+          const link = await load();
+          if (link) { const a=document.createElement("a"); a.href=link; a.target="_blank"; a.rel="noopener noreferrer"; a.download=name; a.click(); }
         }}
       >
-        {loading ? "Preparing…" : "Open"}
+        {loading ? (zh?"準備中…":"Preparing…") : (zh?"開啟":"Open")}
       </button>
       {error && <div className="text-xs text-destructive">{error}</div>}
     </div>

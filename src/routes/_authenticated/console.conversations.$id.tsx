@@ -1,3 +1,4 @@
+import {responseValues} from "@/lib/console/saved-response-variables";
 import { ConversationList } from "@/components/console/ConversationList";
 import { SavedResponses } from "@/components/console/SavedResponses";
 import { useTicketReply } from "@/hooks/useTicketReply";
@@ -57,7 +58,7 @@ type Conversation = {
   status: string;
   assigned_agent_id: string | null;
   channel_config: { name: string } | null;
-  visitor_session: { id: string } | null;
+  visitor_session: { id: string; visitor_metadata?:unknown } | null;
 };
 
 async function readDirectory():Promise<{data:Pick<AgentLite,"id"|"display_name"|"status">[]|null;error:unknown}>{
@@ -121,7 +122,7 @@ function ConversationDetailContent() {
     try {
       const { data, error } = await supabase
         .from("conversations")
-        .select(`id,company_id,status,assigned_agent_id,channel_config:channel_config_id(name),visitor_session:visitor_session_id(id)`)
+        .select(`id,company_id,status,assigned_agent_id,channel_config:channel_config_id(name),visitor_session:visitor_session_id(id,visitor_metadata)`)
         .eq("id", id)
         .single();
       if (stale()) return;
@@ -588,7 +589,7 @@ function ConversationDetailContent() {
 
               <div className="space-y-2">
                 <SavedResponses key={`${user?.id}:${id}`} conversationId={id}
-            variables={{customer_name:null,agent_name:myAgent?.display_name,channel_name:conv?.channel_config?.name}}
+                zh={lang==="zh"} variables={responseValues(conv,myAgent?.display_name)}
             onInsert={text=>{if(liveDraftActionKey.current!==draftActionKey || conv.status==="resolved")return;pendingDraftActionKey.current=draftActionKey;if(reply.trim()&&reply.trim()!==text.trim()){setPendingUseText(text);setUseConfirmOpen(true);}else setReply(text);}} />
               {replyDraft.notice && <div role="alert">{replyDraft.notice}<button type="button" onClick={async () => { await loadMessages(); replyDraft.checked(); }}>{lang === "zh" ? "檢查回覆狀態" : "Check reply status"}</button></div>}
           <Textarea
