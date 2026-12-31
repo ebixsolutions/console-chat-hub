@@ -1,3 +1,4 @@
+import { useActionConfirmation, ticketActions } from "@/lib/useActionConfirmation";
 import {responseValues} from "@/lib/console/saved-response-variables";
 import { SavedResponses } from "@/components/console/SavedResponses";
 import { useTicketReply } from "@/hooks/useTicketReply";
@@ -179,6 +180,7 @@ function HandoffBanner({
   messages,
   onResolve,
   onTakeOver,
+  canTake,
   canManage=true,
   onReturnToAi,
 }: {
@@ -186,6 +188,7 @@ function HandoffBanner({
   messages: Msg[];
   onResolve?: () => void;
   onTakeOver: () => void;
+  canTake: boolean;
   canManage?: boolean;
   onReturnToAi: () => void;
 }) {
@@ -284,7 +287,7 @@ function HandoffBanner({
             <BannerBtn label={lang === "zh" ? "維持真人處理" : "Keep Human Control"} onClick={() => toast.info((lang === "zh" ? "已維持真人處理" : "Human control maintained"))} />
             {canManage && <BannerBtn label={lang === "zh" ? "✓ 結案" : "✓ Resolve Ticket"} bg="#2d7d4f" color="#fff" onClick={onResolve} />}
           </>
-        ) : (
+        ) : canTake && (
           <>
             <BannerBtn label={lang === "zh" ? "🤝 接管" : "🤝 Take Over"} bg="#ef4444" color="#fff" onClick={onTakeOver} />
             <BannerBtn label={lang === "zh" ? "指派給我" : "Assign to Me"} onClick={onTakeOver} />
@@ -740,6 +743,7 @@ function SinglePageInbox() {
     }
   }
   async function handleUnresolve() {
+    if (cannotManage) return;
     if (!selectedId) return;
     if (await callEF("mark-unresolved", { conversation_id: selectedId })) {
       toast.success((lang === "zh" ? "已標記為未解決" : "Marked unresolved"));
@@ -769,18 +773,16 @@ function SinglePageInbox() {
         liveInboxScopeKey.current !== scope) return;
     const message = messages.find(m => m.id === messageId && m.role === role && !m.is_recalled);
     if (!message || !["visitor", "agent", "assistant"].includes(role)) return;
-    if (role === "visitor" && !ADMIN_ONLY.has(myAgent.role)) {
+    if (!actions.recall(message)) return;
+    if (role === "visitor" && currentRole !== "admin") {
       toast.error((lang === "zh" ? "只有管理員可撤回訪客訊息" : "Only admins can recall visitor messages"));
       return;
     }
     let confirmed = false;
     try {
-      confirmed = window.confirm(
-        (lang === "zh"
-          ? "確定撤回這則訊息？這會更改對話內容，並非查看訊息詳情。"
-          : "Recall this message? This changes the conversation; it is not a message-details action.") +
-        `\n\nTicket: ${ticketId}\nMessage: ${messageId}\n\n${message.content.slice(0, 160)}`,
-      );
+      confirmed = await ask("recall", (lang === "zh" ? "收回後會更改對話內容。" : "Recalling changes the conversation.") +
+        '\n' + (lang === "zh" ? "對話 " : "Ticket ") + ticketId + '\n' + (lang === "zh" ? "訊息 " : "Message ") + messageId +
+        '\n\n' + message.content.slice(0, 160));
     } catch {
       toast.error((lang === "zh" ? "無法確認撤回，未有送出要求。" : "Recall confirmation unavailable. No recall request was sent."));
       return;
@@ -800,7 +802,17 @@ function SinglePageInbox() {
       setRecallPending(false);
     }
   }
+  const takeBusy = useRef(false);
   async function handleTakeOver() {
+    if (!selectedId || !selectedConv || !actions.take || takeBusy.current || selectedIdRef.current !== selectedId || liveInboxScopeKey.current !== inboxScopeKey) return;
+    takeBusy.current = true;
+    try {
+      if (actions.rescue && !await ask("takeover", lang === "zh" ? "目前負責人：" + assignedName + " (" + selectedConv.assigned_agent_id + ")。確認由你接管？" : "Current agent: " + assignedName + " (" + selectedConv.assigned_agent_id + "). Take over?")) return;
+      if (selectedIdRef.current !== selectedId || liveInboxScopeKey.current !== inboxScopeKey) return;
+      await takeCurrentTicket();
+    } finally { takeBusy.current = false; }
+  }
+  async function takeCurrentTicket() {
     if (!selectedId) return;
     if (await callEF("take-over-conversation", { conversation_id: selectedId })) {
       toast.success((lang === "zh" ? "已接管對話" : "Conversation taken over"));
@@ -823,29 +835,23 @@ function SinglePageInbox() {
       toast.error((lang === "zh" ? "只可在真人處理期間交回 AI。" : "Return to AI is available only while a human agent owns the conversation."));
       return;
     }
-    const issueResolved = window.confirm(
-      (lang === "zh" ? "交回 AI 前確認 1/2：真人跟進的問題已解決或妥善處理嗎？" : "Return to AI checklist 1/2: Has the human-handled issue been resolved or sufficiently addressed?"),
-    );
-    if (!issueResolved) {
-      toast.info((lang === "zh" ? "請維持真人處理直至問題解決，或將對話結案。" : "Keep Human Control until the issue is addressed, or resolve the ticket."));
-      return;
-    }
-    const lowRiskFollowup = window.confirm(
-      "Return to AI checklist 2/2: Is the remaining follow-up low-risk and appropriate for AI handling?",
-    );
-    if (!lowRiskFollowup) {
-      toast.info((lang === "zh" ? "非低風險跟進請維持真人處理，或將對話結案。" : "Keep Human Control for non-low-risk follow-up, or resolve the ticket."));
-      return;
-    }
-    if (
-      await callEF("return-to-ai", {
-        conversation_id: selectedId,
-        closure_checklist: { issue_resolved: true, low_risk_followup: true },
-      })
-    ) {
-      toast.success((lang === "zh" ? "完成確認，已交回 AI" : "Returned to AI after closure checklist confirmation"));
-      loadConversations();
-      loadMessages(selectedId, false, true);
+    if (returnBusy.current || selectedIdRef.current !== selectedId || liveInboxScopeKey.current !== inboxScopeKey) return;
+    returnBusy.current = true;
+    try {
+      if (!await ask("return", lang === "zh" ? "請確認以下兩項，否則請繼續由真人跟進。" : "Confirm both items or keep a human agent in control.")) return;
+      if (selectedIdRef.current !== selectedId || liveInboxScopeKey.current !== inboxScopeKey) return;
+      if (
+        await callEF("return-to-ai", {
+          conversation_id: selectedId,
+          closure_checklist: { issue_resolved: true, low_risk_followup: true },
+        })
+      ) {
+        toast.success((lang === "zh" ? "完成確認，已交回 AI" : "Returned to AI after closure checklist confirmation"));
+        loadConversations();
+        loadMessages(selectedId, false, true);
+      }
+    } finally {
+      returnBusy.current = false;
     }
   }
 
@@ -944,7 +950,7 @@ function SinglePageInbox() {
     return {
       pending_human: conversations.filter((c) => isHumanNeeded(c) && !c.assigned_agent_id).length,
       high_priority: conversations.filter((c) => c.priority === "high").length,
-      human_control: conversations.filter((c) => c.status === "pending" && Boolean(c.assigned_agent_id)).length,
+      human_control: conversations.filter((c) => ["pending", "unresolved"].includes(c.status) && Boolean(c.assigned_agent_id)).length,
       ai_handling: conversations.filter((c) => c.status === "ai_handling" || (!isHumanNeeded(c) && c.status === "open"))
         .length,
     };
@@ -970,7 +976,7 @@ function SinglePageInbox() {
     if (filter === "waiting_human")
       return list.filter((c) => isHumanNeeded(c) && !c.assigned_agent_id);
     if (filter === "human_control")
-      return list.filter((c) => c.status === "pending" && Boolean(c.assigned_agent_id));
+      return list.filter((c) => ["pending", "unresolved"].includes(c.status) && Boolean(c.assigned_agent_id));
     if (filter === "ai_handling")
       return list.filter((c) => c.status === "ai_handling" || (!isHumanNeeded(c) && c.status === "open"));
     return list.filter((c) => c.status === filter);
@@ -984,9 +990,11 @@ function SinglePageInbox() {
   const assignedName = selectedConv?.assigned_agent_id
     ? agents.find((a) => a.id === selectedConv.assigned_agent_id)?.display_name?.trim() || "Assigned agent (name unavailable)"
     : "Unassigned";
-  const isElevated = myAgent ? ELEVATED.has(myAgent.role) : false;
+  const isElevated = currentRole === "admin" || currentRole === "supervisor";
+  const actions = ticketActions(currentRole, myAgent?.status === "active" ? myAgent.id : undefined, selectedConv?.assigned_agent_id, selectedConv?.status);
   const ownedByOther = Boolean(selectedConv?.assigned_agent_id && selectedConv.assigned_agent_id !== myAgent?.id);
-  const cannotManage = ownedByOther && !isElevated;
+  const returnBusy = useRef(false);
+  const cannotManage = !actions.manage;
   const transferableAgents = agents.filter(a=>a.id!==myAgent?.id && a.id!==selectedConv?.assigned_agent_id && a.status==="active");
   const chipStyle = (active: boolean, special?: boolean): CSSProperties => ({
     fontSize: 10,
@@ -1016,6 +1024,7 @@ function SinglePageInbox() {
   const currentSelectedMessage = selectedMessage && messagesConversationId === selectedId
     ? messages.find(m => m.id === selectedMessage.id && !m.is_recalled) ?? null : null;
   const toolScopeKey = JSON.stringify([user?.id, currentRole, selectedConv?.company_id, selectedConv?.assigned_agent_id]);
+  const { ask, dialog } = useActionConfirmation(JSON.stringify([toolScopeKey, selectedId, selectedConv?.status, myAgent?.id, myAgent?.role, contextRevisionKey]), lang === "zh");
   const draftActionKey = JSON.stringify([selectedId, toolScopeKey, selectedConv?.status, contextRevisionKey,
     currentSelectedMessage?.id, currentSelectedMessage?.content, reply]);
   const liveDraftActionKey = useRef(draftActionKey);
@@ -1043,6 +1052,7 @@ function SinglePageInbox() {
         fontFamily: "-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",
       }}
     >
+      {dialog}
       {/* ── LEFT: QueuePanel ── */}
       <div
         style={{
@@ -1320,6 +1330,8 @@ function SinglePageInbox() {
                   </span>
                 )}
                 <div style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" as const }}>
+                  {!isElevated && !selectedConv?.assigned_agent_id && <small>{lang === "zh" ? "請先接管對話，再結案或標記未解決。" : "Take over before resolving or marking unresolved."}</small>}
+                  {actions.take && isHumanControl && <Button size="sm" onClick={handleTakeOver}>{lang === "zh" ? "接管" : "Take Over"}</Button>}
                   {isHumanControl ? (
                     <button
                       disabled={cannotManage} onClick={handleReturnToAi}
@@ -1336,7 +1348,7 @@ function SinglePageInbox() {
                     >
                       {lang === "zh" ? "↩ 交回 AI" : "↩ Return to AI"}
                     </button>
-                  ) : (
+                  ) : actions.take && (
                     <button
                       onClick={handleTakeOver}
                       disabled={selectedConv?.status === "resolved"}
@@ -1423,7 +1435,7 @@ function SinglePageInbox() {
                 messages={messagesConversationId === selectedId ? messages : []}
                 onResolve={handleResolve}
                 onTakeOver={handleTakeOver}
-                canManage={!cannotManage} onReturnToAi={handleReturnToAi}
+                canTake={actions.take} canManage={!cannotManage} onReturnToAi={handleReturnToAi}
               />
             )}
             <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px" }}>
@@ -1560,7 +1572,7 @@ function SinglePageInbox() {
                         </div>
                       )}
                       {!m.is_recalled &&
-                        (isAgent || isAssistant || (isVisitor && myAgent && ADMIN_ONLY.has(myAgent.role))) && (
+                        actions.recall(m) && (
                           <button
                             type="button"
                             aria-label={lang === "zh" ? "撤回訊息" : "Recall message"}
@@ -1628,6 +1640,8 @@ function SinglePageInbox() {
                   }}
                 />
                 <AttachmentButtons
+                  key={JSON.stringify([selectedId, user?.id, currentRole, selectedConv?.company_id, myAgent?.id])}
+                  controlled={Boolean(myAgent && selectedConv?.status === "pending" && selectedConv.assigned_agent_id === myAgent.id)}
                   conversationId={ownedByOther ? null : selectedConv?.id ?? null}
                   onSent={() => {
                     if (selectedConv?.id) return loadMessages(selectedConv.id, false, true);

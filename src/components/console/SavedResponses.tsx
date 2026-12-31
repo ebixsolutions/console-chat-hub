@@ -133,7 +133,7 @@ export function SavedResponses({
     }
   };
   return (
-    <section aria-label="Saved responses">
+    <section aria-label={zh ? "常用回覆" : "Saved responses"}>
       <button
         type="button"
         disabled={busy}
@@ -142,7 +142,7 @@ export function SavedResponses({
           if (!open) void load();
         }}
       >
-        Saved Responses
+        {zh ? "常用回覆" : "Saved Responses"}
       </button>
       {open && (
         <div className="space-y-2 rounded border p-2">

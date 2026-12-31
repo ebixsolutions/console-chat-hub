@@ -51,6 +51,8 @@ import {
   alignB3EvaluatorOutput,
   bindConversionRealityToBundle,
   loadCeConversionReality,
+  attachHandoffSource,
+  evaluationSource,
   revalidateCeConversionReality,
   type CeConversionReality,
 } from "../_shared/ce-conversion-reality.ts";
@@ -728,7 +730,15 @@ async function handleEvaluate(
   const eligibilityError = await verifyEvaluationEligibility(admin, conversationId);
   if (eligibilityError) return fail("conflict", req, operationId, eligibilityError);
 
-  const { data: msgs, error: msgErr } = await admin
+  // Capture the message revision before reading the transcript, never after inference.
+  let expectedRevision: number | null = null;
+  if (mode === "canonical") {
+    const state = await admin.from("ce_evaluation_state").select("revision")
+      .eq("conversation_id", conversationId).eq("company_id", company!.company_id).maybeSingle();
+    if (state.error) return fail("conflict", req, operationId, "revision_lookup_failed");
+    expectedRevision = state.data?.revision ?? null;
+  }
+  let { data: msgs, error: msgErr } = await admin
     .from("messages")
     .select(
       "id, role, content, created_at, is_recalled, sender_id, sender_identity_verified_at, metadata",
@@ -752,18 +762,16 @@ async function handleEvaluate(
   let evaluatedAssistantMetadata: Record<string, unknown> | null = null;
 
   if (mode === "canonical") {
-    const lastCustomer = [...(msgs as SnapshotMessage[])]
-      .reverse()
-      .find(
-        (m) => !m.is_recalled && ["visitor", "customer", "user"].includes(m.role.toLowerCase()),
-      );
+    msgs = await attachHandoffSource(admin, conversationId, msgs as SnapshotMessage[]) as typeof msgs;
+    const question = evaluationSource(msgs as SnapshotMessage[]);
+    if (!question) return fail("conflict", req, operationId, "ce_b3_assistant_source_stale");
   const groundingEligibilityError = await verifyEvaluationEligibility(admin, conversationId);
   if (groundingEligibilityError) return fail("conflict", req, operationId, groundingEligibilityError);
     const grounding = await fetchGrounding({
       conversationId,
-      messageId: lastCustomer?.id,
+      messageId: question.id,
       company: company!,
-      query: redact(lastCustomer?.content ?? ""),
+      query: redact(question.content ?? ""),
       riskLevel: "high",
       requirePolicyEvidence: true,
     });
@@ -790,6 +798,7 @@ async function handleEvaluate(
           company_id: company!.company_id,
           conversation_status: String(conversation.status ?? ""),
           assigned_agent_id: conversation.assigned_agent_id ?? null,
+          reply_source_id: question.id ?? null,
           evaluated_assistant: {
             id: bundle.evaluated_ai_reply?.id ?? "",
             metadata: evaluatedAssistant?.metadata ?? null,
@@ -856,10 +865,10 @@ async function handleEvaluate(
     const init = (initRaw ?? {}) as Record<string, unknown>;
     const initResult = String(init.result ?? "");
     if (initResult === "already_evaluated") {
-      if (conversionReality) {
+      if (mode === "canonical") {
         const current = await revalidateCeConversionReality(
           admin as unknown as Parameters<typeof revalidateCeConversionReality>[0],
-          conversionReality,
+          conversionReality, conversationId,
         );
         if (!current.ok) return fail("conflict", req, operationId, current.code.toLowerCase());
       }
@@ -1110,6 +1119,7 @@ async function handleEvaluate(
             kb_snapshot_id: kbSnapshotId,
             policy_snapshot_id: policySnapshotId,
             b3_conversion_reality: conversionReality,
+            commerce_applicability: conversionReality ? "applicable" : "not_applicable_no_data",
           },
     truncation_manifest: bundle.truncation,
   };
@@ -1120,10 +1130,16 @@ async function handleEvaluate(
     discrepancies,
   };
 
-  if (conversionReality) {
+  if (mode === "canonical") {
+    const nowScope = await resolveEvaluationScope(admin, conversationId, userId);
+    if (!nowScope.ok || nowScope.ctx.mode !== mode || nowScope.ctx.conversation.company_id !== conversation.company_id || nowScope.ctx.company?.company_id !== company?.company_id ||
+        await verifyEvaluationEligibility(admin, conversationId)) {
+      await terminateAttempt(admin, attemptId, "CE_SCOPE_CHANGED", operationId);
+      return fail("conflict", req, operationId, "scope_changed");
+    }
     const current = await revalidateCeConversionReality(
       admin as unknown as Parameters<typeof revalidateCeConversionReality>[0],
-      conversionReality,
+      conversionReality, conversationId,
     );
     if (!current.ok) {
       await terminateAttempt(admin, attemptId, current.code, operationId);
@@ -1171,7 +1187,10 @@ async function handleEvaluate(
     );
   }
 
-  const { data: doneRaw, error: doneErr } = await admin.rpc("complete_evaluation_v2", {
+  const { data: doneRaw, error: doneErr } = await admin.rpc("complete_evaluation_v2_guarded", {
+    p_revision: expectedRevision,
+    p_conversation: conversationId,
+    p_company: company!.company_id,
     p_attempt_id: attemptId,
     p_scores: scores,
     p_details: details,

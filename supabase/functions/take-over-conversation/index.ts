@@ -14,6 +14,9 @@ Deno.serve(async (req) => {
 
     const scope = await resolveAgentCompanyScope(supabaseAdmin, agent);
     if (scope instanceof Response) return scope;
+    if (!["admin", "supervisor", "agent"].includes(scope.companyRole)) {
+      return json({ error: "Not permitted" }, 403);
+    }
 
     const body = await req.json().catch(() => ({}));
     const conversation_id = body?.conversation_id;

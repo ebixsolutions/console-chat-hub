@@ -986,18 +986,7 @@ export const createCeQaCaseFn = createServerFn({ method: "POST" })
         : { ok: false, error: String(out.result ?? "create_failed") };
     }
 
-    const { data: result, error } = await loose.rpc("ce_create_qa_case", {
-      p_evaluation_id: data.evaluationId,
-      p_expected_conversation_id: data.conversationId,
-      p_title: data.title,
-      p_description: data.description ?? null,
-      p_priority: data.priority,
-    });
-    if (error) return { ok: false, error: error.message };
-    const out = (result ?? {}) as Record<string, unknown>;
-    return ["success", "already_exists"].includes(String(out.result ?? ""))
-      ? { ok: true, data: out }
-      : { ok: false, error: String(out.result ?? "create_failed") };
+    return { ok: false, error: "local_evaluation_required" };
   });
 
 export const recordCeRootCauseFn = createServerFn({ method: "POST" })
@@ -1041,16 +1030,5 @@ export const recordCeRootCauseFn = createServerFn({ method: "POST" })
         : { ok: false, error: String(out.result ?? "record_failed") };
     }
 
-    const { data: result, error } = await loose.rpc("ce_record_root_cause", {
-      p_evaluation_id: data.evaluationId,
-      p_expected_conversation_id: data.conversationId,
-      p_category: data.category,
-      p_summary: data.summary,
-      p_evidence: [],
-    });
-    if (error) return { ok: false, error: error.message };
-    const out = (result ?? {}) as Record<string, unknown>;
-    return String(out.result ?? "") === "success"
-      ? { ok: true, data: out }
-      : { ok: false, error: String(out.result ?? "record_failed") };
+    return { ok: false, error: "local_evaluation_required" };
   });

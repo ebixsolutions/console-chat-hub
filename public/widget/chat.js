@@ -908,6 +908,7 @@
       form.append("conversation_id", cid);
       form.append("session_token", token);
       form.append("client_message_id", id);
+      form.append("original_name", file.name);
       form.append("file", file);
       var controller = new AbortController();
       var timeout = setTimeout(function(){controller.abort();}, 90000);

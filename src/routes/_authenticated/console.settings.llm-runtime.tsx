@@ -273,9 +273,9 @@ function LlmRuntimeTelemetry() {
                           <td className="whitespace-nowrap px-2 py-2">
                             {new Date(row.createdAt).toLocaleString()}
                           </td>
-                          <td className="px-2 py-2">{row.purpose}</td>
+                          <td className="px-2 py-2">{explainCode(row.purpose, lang === "zh", "使用目的", "Purpose")}</td>
                           <td className="max-w-64 truncate px-2 py-2 font-mono">
-                            {row.model}
+                            {explainCode(row.model, lang === "zh", "使用的模型", "Model used")}
                           </td>
                           <td className="px-2 py-2">
                             <Badge
@@ -288,7 +288,7 @@ function LlmRuntimeTelemetry() {
                                     : "border-red-200 bg-red-50 text-red-700"
                               }
                             >
-                              {row.outcome}
+                              {explainCode(row.outcome, lang === "zh", "處理結果", "Result")}
                             </Badge>
                           </td>
                           <td className="px-2 py-2 text-right">
@@ -302,7 +302,7 @@ function LlmRuntimeTelemetry() {
                             {row.latencyMs === null ? "—" : `${row.latencyMs} ms`}
                           </td>
                           <td className="px-2 py-2 font-mono text-[11px] text-muted-foreground">
-                            {row.errorCode ?? "—"}
+                            {explainCode(row.errorCode ?? "—", lang === "zh", "錯誤類別", "Error category")}
                           </td>
                         </tr>
                       ))}
@@ -410,11 +410,12 @@ if(!page.ok){setLoaded(prev=>({...prev,[id]:{
   }catch{setSearchError("evidence_list_unavailable");}
   finally{setSearching(false);}
  };
- const showJson=(value:unknown)=>value==null?"NOT_CAPTURED":typeof value==="string"?value:JSON.stringify(value,null,2);
+ const missing = explainCode("NOT_CAPTURED", lang === "zh", "記錄", "Record");
+ const showJson=(value:unknown)=>value==null?missing:typeof value==="string"?value:JSON.stringify(value,null,2);
  const showSemanticCapture=(label:string,capture:NonNullable<EvidenceTurnsResult["turns"]>[number]["semanticEvidence"][number]["request"])=><div className="mt-2">
-  <p>{label} · {capture.displayState}</p>
-  <div className="break-all text-[10px]">{lang === "zh" ? "來源：" : "Origin:"} {capture.captureOrigin??"NOT_VERIFIED"} {lang === "zh" ? "· 原始紀錄：" : "· Original capture:"} {capture.captureState??"NOT_VERIFIED"}</div>
-  <div className="break-all text-[10px]">SHA256 {capture.sha256??"NOT_CAPTURED"} {lang === "zh" ? "· 位元組" : "· Bytes"} {capture.bytes??"—"}</div>
+  <p>{label} · {explainCode(capture.displayState,lang==="zh","記錄顯示狀態","Record visibility")}</p>
+  <div className="break-all text-[10px]">{lang === "zh" ? "來源：" : "Origin:"} {capture.captureOrigin??explainCode("NOT_VERIFIED",lang==="zh","未能核實","Unverified")} {lang === "zh" ? "· 原始紀錄：" : "· Original capture:"} {capture.captureState??explainCode("NOT_VERIFIED",lang==="zh","未能核實","Unverified")}</div>
+  <div className="break-all text-[10px]">SHA256 {capture.sha256??missing} {lang === "zh" ? "· 位元組" : "· Bytes"} {capture.bytes??"—"}</div>
   <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{capture.body??capture.displayState}</pre>
  </div>;
  const filtered=rows.filter(r=>r.id.toLowerCase().includes(search.trim().toLowerCase()));
@@ -449,56 +450,56 @@ if(!page.ok){setLoaded(prev=>({...prev,[id]:{
         {loaded[c.id]?.ok&&<div className="overflow-x-auto rounded-md border">
          <table className="w-full min-w-[1130px] text-left text-xs">
           <thead className="bg-slate-50"><tr>
-           <th className="p-2">{lang === "zh" ? "輪次" : "Turn"}</th><th className="p-2">客人實際問題</th>
-           <th className="p-2">上下文理解／完整 KB Query</th><th className="p-2">KB 原始返回證據</th>
-           <th className="p-2">主管檢查／拒絕原因</th>
-           <th className="p-2">最終人話回答／Grounding</th></tr></thead>
+           <th className="p-2">{lang === "zh" ? "輪次" : "Turn"}</th><th className="p-2">{lang === "zh" ? "客人實際問題" : "Customer question"}</th>
+           <th className="p-2">{lang === "zh" ? "理解及完整搜尋內容" : "Interpretation and full search"}</th><th className="p-2">{lang === "zh" ? "知識庫原始結果" : "Original knowledge results"}</th>
+           <th className="p-2">{lang === "zh" ? "主管檢查及拒絕原因" : "Review and rejection reasons"}</th>
+           <th className="p-2">{lang === "zh" ? "最終回覆及依據" : "Final answer and supporting evidence"}</th></tr></thead>
           <tbody>{(loaded[c.id].turns??[]).map(t=><tr key={t.messageId} className="border-t align-top">
            <td className="p-2">{t.index}<div className="font-mono text-[10px]">{t.messageId.slice(0,8)}</div></td>
            <td className="max-w-[220px] whitespace-pre-wrap break-words p-2">{t.customerQuestion}</td>
            <td className="max-w-[270px] p-2">
-            {t.pipelineEvidence.map(ev=><details key={ev.id} className="mb-2 rounded border p-2"><summary>{lang === "zh" ? "處理流程 ·" : "Pipeline ·"} {ev.stage} · {ev.linkageStatus}</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{showJson(ev.capture)}</pre></details>)}
+            {t.pipelineEvidence.map(ev=><details key={ev.id} className="mb-2 rounded border p-2"><summary>{lang === "zh" ? "處理流程 ·" : "Pipeline ·"} {explainCode(ev.stage, lang === "zh", "處理步驟", "Processing step")} · {explainCode(ev.linkageStatus, lang === "zh", "來源核對", "Source check")}</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all">{showJson(ev.capture)}</pre></details>)}
             {t.semanticEvidence.map(ev=><details key={ev.id} className="mb-2 rounded border p-2">
-             <summary className="cursor-pointer">語意解析失敗 · {ev.linkageStatus}</summary>
+             <summary className="cursor-pointer">{lang === "zh" ? "未能理解內容 ·" : "Interpretation failed ·"} {explainCode(ev.linkageStatus, lang === "zh", "來源核對", "Source check")}</summary>
              {ev.linkageStatus!=="MATCH"?<p className="text-amber-700">{lang === "zh" ? "原始來源與請求未能核實，語意證據已隱藏。" : "Semantic evidence withheld: exact source/request binding was not verified."}</p>:<>
-              <p className="break-all">{ev.requestDispatchState}</p>
+              <p className="break-all">{explainCode(ev.requestDispatchState, lang === "zh", "發送狀態", "Delivery")}</p>
               <p className="break-all text-[10px]">{lang === "zh" ? "來源：" : "Source:"} {ev.sourceMessageId} {lang === "zh" ? "· 請求：" : "· Request:"} {ev.requestId}</p>
               {showSemanticCapture((lang === "zh" ? "語意請求（路由輸入）" : "Semantic request (router input)"),ev.request)}
               {showSemanticCapture((lang === "zh" ? "語意模型輸出" : "Semantic model output"),ev.response)}
-              <div className="mt-2 break-all text-[10px]">{lang === "zh" ? "使用者輸入 SHA256：" : "Input user SHA256:"} {ev.inputUserSha256??"NOT_CAPTURED"}</div>
-              <div className="break-all text-[10px]">{lang === "zh" ? "系統輸入 SHA256：" : "Input system SHA256:"} {ev.inputSystemSha256??"NOT_CAPTURED"}</div>
-              <p>契約拒絕／Recovery</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.diagnostics)}</pre>
+              <div className="mt-2 break-all text-[10px]">{lang === "zh" ? "使用者輸入 SHA256：" : "Input user SHA256:"} {ev.inputUserSha256??missing}</div>
+              <div className="break-all text-[10px]">{lang === "zh" ? "系統輸入 SHA256：" : "Input system SHA256:"} {ev.inputSystemSha256??missing}</div>
+              <p>{lang==="zh"?"拒絕原因及補救紀錄":"Rejection and recovery"}</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.diagnostics)}</pre>
              </>}
             </details>)}
-            {!t.evidence.length?<span className="text-amber-700">{t.evidenceStatus==="KB_NOT_DISPATCHED_SEMANTIC_FAILURE"?"KB_NOT_DISPATCHED_SEMANTIC_FAILURE":"NOT_CAPTURED"}</span>:
+            {!t.evidence.length?<span className="text-amber-700">{t.evidenceStatus==="KB_NOT_DISPATCHED_SEMANTIC_FAILURE"?explainCode(t.evidenceStatus,lang==="zh","未能理解提問，因此未搜尋知識庫","Question could not be interpreted, so no search was sent"):missing}</span>:
             t.evidence.map((ev,i)=><details key={ev.id} className="mb-2">
-             <summary className="cursor-pointer">{lang === "zh" ? "知識庫調用" : "KB Call"} {i+1} · {String(ev.requestDispatchState)}</summary>
-             <p>完整 Query</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.exactQuery)}</pre>
+             <summary className="cursor-pointer">{lang === "zh" ? "知識庫調用" : "KB Call"} {i+1} · {explainCode(String(ev.requestDispatchState), lang === "zh", "發送狀態", "Delivery")}</summary>
+             <p>{lang === "zh" ? "完整搜尋內容" : "Full search"}</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.exactQuery)}</pre>
              <p>{lang === "zh" ? "HTTP 請求 JSON" : "HTTP Request JSON"}</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.requestJson)}</pre>
-             <p>意圖及上下文</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.sourceContext)}</pre>
+             <p>{lang==="zh"?"提問目的及對話背景":"Intent and context"}</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.sourceContext)}</pre>
             </details>)}</td>
-           <td className="max-w-[340px] p-2">{!t.evidence.length?<span className="text-amber-700">{t.evidenceStatus==="KB_NOT_DISPATCHED_SEMANTIC_FAILURE"?"KB_NOT_DISPATCHED_SEMANTIC_FAILURE":"NOT_CAPTURED"}</span>:
+           <td className="max-w-[340px] p-2">{!t.evidence.length?<span className="text-amber-700">{t.evidenceStatus==="KB_NOT_DISPATCHED_SEMANTIC_FAILURE"?explainCode(t.evidenceStatus,lang==="zh","未能理解提問，因此未搜尋知識庫","Question could not be interpreted, so no search was sent"):missing}</span>:
             t.evidence.map(ev=><details key={ev.id} className="mb-2">
-             <summary className="cursor-pointer">{ev.rawCaptureState} · HTTP {ev.responseStatus??"—"}</summary>
-<div>SHA256 {ev.rawSha256??"NOT_CAPTURED"} {lang === "zh" ? "· 位元組" : "· Bytes"} {ev.responseBytes??"—"}</div>
-             <div className="text-xs text-slate-600">{lang === "zh" ? "來源：" : "Origin:"} {ev.rawCaptureOrigin} {lang === "zh" ? "· 完整：" : "· Complete:"} {ev.bodyComplete?"yes":(lang === "zh" ? "未核實" : "not verified")}
-              {lang === "zh" ? "· 操作：" : "· Operation:"} {ev.operationId??"NOT_CAPTURED"}</div>
-             <div className="text-xs text-slate-600">{lang === "zh" ? "標準化 SHA：" : "Normalized SHA:"} {ev.normalizedSha256??"NOT_CAPTURED"}
+             <summary className="cursor-pointer">{explainCode(ev.rawCaptureState,lang==="zh","原始結果記錄狀態","Original result availability")} · HTTP {ev.responseStatus??"—"}</summary>
+<div>SHA256 {ev.rawSha256??missing} {lang === "zh" ? "· 位元組" : "· Bytes"} {ev.responseBytes??"—"}</div>
+             <div className="text-xs text-slate-600">{lang === "zh" ? "來源：" : "Origin:"} {explainCode(ev.rawCaptureOrigin,lang==="zh","原始資料來源","Source of original record")} {lang === "zh" ? "· 完整：" : "· Complete:"} {ev.bodyComplete?"yes":(lang === "zh" ? "未核實" : "not verified")}
+              {lang === "zh" ? "· 操作：" : "· Operation:"} {ev.operationId??missing}</div>
+             <div className="text-xs text-slate-600">{lang === "zh" ? "標準化 SHA：" : "Normalized SHA:"} {ev.normalizedSha256??missing}
               {lang === "zh" ? "· 標準化位元組：" : "· Normalized bytes:"} {ev.normalizedBytes??"—"}</div>
-             {ev.executionFailure&&<pre className="max-h-24 overflow-auto break-all bg-slate-100 p-2">{ev.executionFailure}</pre>}
-             <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{ev.rawResponse??"NOT_CAPTURED / WITHHELD"}</pre>
+             {ev.executionFailure&&<pre className="max-h-24 overflow-auto break-all bg-slate-100 p-2">{explainCode(ev.executionFailure,lang==="zh","執行失敗原因","Reason for failure")}</pre>}
+             <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{ev.rawResponse??(lang==="zh"?"NOT_CAPTURED / WITHHELD（未記錄或已隱藏）":"NOT_CAPTURED / WITHHELD (not recorded or hidden)")}</pre>
              <p>{lang === "zh" ? "文件與片段來源" : "Document / Chunk lineage"}</p><pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(ev.lineage)}</pre>
             </details>)}</td>
            <td className="max-w-[270px] p-2">
             {t.gateDecisions.length?t.gateDecisions.map(d=><details key={d.id} className="mb-2 rounded border p-2">
-             <summary>{d.gate} · {d.outcome}</summary>
-             <p>觸發規則：{d.firedCondition}</p>
-             <p>錯誤類別：{d.faultClass}</p>
-             <p>後備回覆：{d.selectedFallback??"NOT_CAPTURED"}</p>
+             <summary>{explainCode(d.gate, lang === "zh", "檢查項目", "Check")} · {explainCode(d.outcome, lang === "zh", "判定", "Decision")}</summary>
+             <p>{explainCode(d.firedCondition, lang === "zh", "觸發條件", "Condition met")}</p>
+             <p>{explainCode(d.faultClass, lang === "zh", "問題類別", "Problem type")}</p>
+             <p>{explainCode(d.selectedFallback??missing, lang === "zh", "替代回覆", "Fallback reply")}</p>
              <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-all">{showJson(d.perDemand)}</pre>
-             <small>來源：{d.source} · 未記錄的歷史判決不可還原。</small>
-            </details>):<span className="text-amber-700">逐條判決 NOT_CAPTURED（歷史）</span>}
-            {t.answers.map(a=><details key={a.id} className="my-2"><summary>歷史回覆原因（已存 Metadata）</summary>
+             <small>{explainCode(d.source,lang==="zh","判決來源","Decision source")} {lang==="zh"?"未記錄的歷史判決不可還原。":"Past decisions cannot be recovered if they were not recorded."}</small>
+            </details>):<span className="text-amber-700">{lang==="zh"?"NOT_CAPTURED（歷史判決未記錄）":"NOT_CAPTURED (historical decisions were not recorded)"}</span>}
+            {t.answers.map(a=><details key={a.id} className="my-2"><summary>{lang === "zh" ? "過往回覆的記錄原因" : "Recorded reasons for earlier replies"}</summary>
              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-all">{showJson(a.metadata)}</pre>
             </details>)}
            </td>
@@ -507,7 +508,7 @@ if(!page.ok){setLoaded(prev=>({...prev,[id]:{
             <details><summary className="cursor-pointer text-slate-500">{lang === "zh" ? "證據判定與依據" : "Evidence decision／Grounding"}</summary>
              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-100 p-2">{showJson(a.metadata)}</pre>
             </details>
-           </div>):<span className="text-amber-700">REPLY_NOT_LINKED</span>}</td>
+           </div>):<span className="text-amber-700">{explainCode("REPLY_NOT_LINKED",lang==="zh","未能核實回覆屬於哪一句提問","Reply could not be linked to a question")}</span>}</td>
           </tr>)}</tbody>
          </table>
          {(loaded[c.id].unlinkedReplies?.length??0)>0&&<details className="border-t p-3">
@@ -524,11 +525,31 @@ if(!page.ok){setLoaded(prev=>({...prev,[id]:{
        </div>}
       </td>
       <td className="p-3">{new Date(c.createdAt).toLocaleString()}</td>
-      <td className="p-3">{c.status}</td>
+      <td className="p-3">{explainCode(c.status, lang === "zh", "對話狀態", "Conversation state")}</td>
       <td className="p-3 font-mono">{c.channelId?.slice(0,8)??"—"}</td>
      </tr>)}</tbody>
     </table>
     {filtered.length===0&&<div className="p-6 text-sm text-slate-500">{lang === "zh" ? "本公司沒有符合條件的對話" : "No matching tenant-scoped conversations"}</div>}
    </div>}
  </div>;
+}
+
+function explainCode(value: unknown, zh: boolean, labelZh: string, labelEn: string) {
+  const code = String(value ?? "NOT_CAPTURED");
+  const meanings: Record<string, [string, string]> = {
+    CAPTURED: ["已記錄", "Recorded"], WITHHELD: ["已隱藏", "Hidden"],
+    NOT_VERIFIED: ["未能核實", "Not verified"], DISPATCHED: ["要求已發出", "Request sent"],
+    NOT_DISPATCHED: ["要求未發出", "Request not sent"], NOT_MATCHED: ["來源不符", "Source mismatch"],
+    KB_NOT_DISPATCHED_SEMANTIC_FAILURE: ["未能理解提問，因此未搜尋知識庫", "Unable to interpret question, so no search was sent"],
+    MATCH: ["來源吻合", "Source verified"], MISMATCH: ["來源不符", "Source mismatch"],
+    NOT_CAPTURED: ["沒有記錄", "Not recorded"], UNKNOWN: ["未能確認", "Unknown"],
+    SUCCESS: ["完成", "Completed"], FAILED: ["處理失敗", "Failed"], BLOCKED: ["已攔截", "Blocked"],
+    PASS: ["通過", "Passed"], FAIL: ["不通過", "Failed"], ALLOW: ["允許", "Allowed"],
+    REJECT: ["拒絕", "Rejected"], SENT: ["已送出", "Sent"], NOT_SENT: ["未送出", "Not sent"],
+    OPEN: ["待處理", "Open"], PENDING: ["跟進中", "In progress"], RESOLVED: ["已解決", "Resolved"],
+    CLOSED: ["已結案", "Closed"], GENERATE_REPLY: ["產生回覆", "Write a reply"],
+    AGENT_ASSIST: ["協助客服", "Assist an agent"], "—": ["無錯誤記錄", "No error recorded"],
+  };
+  const pair = meanings[code.toUpperCase().replace(/-/g, "_")];
+  return code + " (" + (pair?.[zh ? 0 : 1] ?? (zh ? labelZh : labelEn)) + ")";
 }

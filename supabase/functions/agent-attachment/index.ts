@@ -200,7 +200,7 @@ export async function send(data: FormData, context: {userId:string}, supabaseAdm
       p_agent_id: scope.agentId,
       p_content_type: contentType,
       p_storage_path: storagePath,
-      p_original_name: file.name.slice(0, 255),
+      p_original_name: displayName(data.get("original_name"), file.name),
       p_mime_type: file.type,
       p_size_bytes: file.size,
       p_agent_name: scope.agentName,
@@ -304,3 +304,11 @@ export async function handle(req:Request, admin:EdgeAdmin) {
   }catch{return json({ok:false,error_type:"temporary"},503)}
 }
 Deno.serve(req=>handle(req,makeClient()));
+
+// Display metadata only. Never use this value for storage keys or type validation.
+function displayName(field: unknown, fallback: string): string {
+  const clean = (s: string) => Array.from(s.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, "")
+    .split(/[\\/]/).pop()?.trim() ?? "").slice(0, 255).join("");
+  const valid = (s: string) => s && s !== "." && s !== ".." ? s : "";
+  return valid(typeof field === "string" ? clean(field) : "") || valid(clean(fallback)) || "file";
+}

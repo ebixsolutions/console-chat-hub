@@ -1,3 +1,4 @@
+import { useActionConfirmation, ticketActions } from "@/lib/useActionConfirmation";
 import {responseValues} from "@/lib/console/saved-response-variables";
 import { ConversationList } from "@/components/console/ConversationList";
 import { SavedResponses } from "@/components/console/SavedResponses";
@@ -71,6 +72,7 @@ const ELEVATED = new Set(["manager", "admin", "super_admin", "supervisor"]);
 const ADMIN_ONLY = new Set(["admin", "super_admin"]);
 
 function ConversationDetailContent() {
+  const controlBusy = useRef(false);
   const recallInFlightRef = useRef(false);
   const [recallPending, setRecallPending] = useState(false);
   const { id } = Route.useParams();
@@ -107,6 +109,7 @@ function ConversationDetailContent() {
   const contextRevisionKey = useMemo(() => computeContextRevisionKey(id, scopedMessages), [id, messages, messagesTicketId]);
 
   const toolScopeKey=JSON.stringify([user?.id,currentRole,conv?.company_id,conv?.assigned_agent_id]);
+  const { ask, dialog } = useActionConfirmation(JSON.stringify([toolScopeKey, id, conv?.status, myAgent?.id, myAgent?.role, contextRevisionKey]), lang === "zh");
   const draftActionKey=JSON.stringify([id,toolScopeKey,conv?.status,contextRevisionKey,currentSelectedMessage?.id,currentSelectedMessage?.content,reply]);
   const liveDraftActionKey=useRef(draftActionKey);liveDraftActionKey.current=draftActionKey;
   const pendingDraftActionKey=useRef<string|null>(null);
@@ -303,6 +306,22 @@ function ConversationDetailContent() {
     void loadConv();
     void loadMessages();
   }
+  async function changeControl(release: boolean) {
+    if (!conv || controlBusy.current || detailScopeRef.current !== detailScopeKey || !(release ? actions.release : actions.take)) return;
+    controlBusy.current = true;
+    try {
+      if (release) {
+        if (!await ask("return", lang === "zh" ? "請確認以下兩項，否則請繼續由真人跟進。" : "Confirm both items or keep a human agent in control.")) return;
+      } else if (actions.rescue && !await ask("takeover", lang === "zh" ? "目前負責人：" + assignedName + " (" + conv.assigned_agent_id + ")。確認由你接管？" : "Current agent: " + assignedName + " (" + conv.assigned_agent_id + "). Take over?")) return;
+      if (detailScopeRef.current !== detailScopeKey) return;
+      const ok = release ? await callEF("return-to-ai", { conversation_id: id, closure_checklist: { issue_resolved: true, low_risk_followup: true } })
+        : await callEF("take-over-conversation", { conversation_id: id });
+      if (detailScopeRef.current !== detailScopeKey) return;
+      if (ok) toast.success(release ? (lang === "zh" ? "已交回 AI" : "Returned to AI") : (lang === "zh" ? "已接管對話" : "Conversation taken over"));
+      void loadConv();
+      void loadMessages();
+    } finally { controlBusy.current = false; }
+  }
   async function handleResolve() {
     if(cannotManage) return;
     if (await callEF("resolve-conversation", { conversation_id: id })) {
@@ -320,6 +339,7 @@ function ConversationDetailContent() {
     }
   }
   async function handleUnresolve() {
+    if (cannotManage) return;
     if (await callEF("mark-unresolved", { conversation_id: id })) {
       toast.success((lang === "zh" ? "已標記為未解決" : "Marked unresolved"));
       loadConv();
@@ -346,18 +366,16 @@ function ConversationDetailContent() {
         detailScopeRef.current !== scope) return;
     const message = messages.find(m => m.id === messageId && m.role === role && !m.is_recalled);
     if (!message || !["visitor", "agent", "assistant"].includes(role)) return;
-    if (role === "visitor" && !ADMIN_ONLY.has(myAgent.role)) {
+    if (!actions.recall(message)) return;
+    if (role === "visitor" && currentRole !== "admin") {
       toast.error((lang === "zh" ? "只有管理員可撤回訪客訊息" : "Only admins can recall visitor messages"));
       return;
     }
     let confirmed = false;
     try {
-      confirmed = window.confirm(
-        (lang === "zh"
-          ? "確定撤回這則訊息？這會更改對話內容，並非查看訊息詳情。"
-          : "Recall this message? This changes the conversation; it is not a message-details action.") +
-        `\n\nTicket: ${ticketId}\nMessage: ${messageId}\n\n${message.content.slice(0, 160)}`,
-      );
+      confirmed = await ask("recall", (lang === "zh" ? "收回後會更改對話內容。" : "Recalling changes the conversation.") +
+        '\n' + (lang === "zh" ? "對話 " : "Ticket ") + ticketId + '\n' + (lang === "zh" ? "訊息 " : "Message ") + messageId +
+        '\n\n' + message.content.slice(0, 160));
     } catch {
       toast.error((lang === "zh" ? "無法確認撤回，未有送出要求。" : "Recall confirmation unavailable. No recall request was sent."));
       return;
@@ -397,14 +415,16 @@ function ConversationDetailContent() {
   const assignedName = conv.assigned_agent_id
     ? agents.find((a) => a.id === conv.assigned_agent_id)?.display_name?.trim() || (lang === "zh" ? "已指派客服（姓名不詳）" : "Assigned agent (name unavailable)")
     : (lang === "zh" ? "未指派" : "Unassigned");
-  const isElevated = myAgent ? ELEVATED.has(myAgent.role) : false;
+  const isElevated = currentRole === "admin" || currentRole === "supervisor";
+  const actions = ticketActions(currentRole, myAgent?.status === "active" ? myAgent.id : undefined, conv?.assigned_agent_id, conv?.status);
   const ownedByOther = Boolean(conv?.assigned_agent_id && conv.assigned_agent_id !== myAgent?.id);
-  const cannotManage = ownedByOther && !isElevated;
+  const cannotManage = !actions.manage;
   const transferableAgents = agents.filter(a=>a.id!==myAgent?.id && a.id!==conv?.assigned_agent_id && a.status==="active");
   const visitorShortId = `Visitor #${(conv.visitor_session?.id || id).slice(0, 8)}`;
 
   return (
     <div style={{ display: "flex", height: "100%", overflow: "hidden", background: "#f5f4f0" }}>
+      {dialog}
       {/* LEFT: Current ticket context and RLS-scoped conversation navigation */}
       <div
         style={{
@@ -552,7 +572,7 @@ function ConversationDetailContent() {
 
                       )}
                       {!m.is_recalled &&
-                        (isAgent || isAssistant || (isVisitor && myAgent && ADMIN_ONLY.has(myAgent.role))) && (
+                        actions.recall(m) && (
                           <button
                             type="button"
                             aria-label={lang === "zh" ? "撤回訊息" : "Recall message"}
@@ -560,7 +580,7 @@ function ConversationDetailContent() {
                             data-recall-message-id={m.id}
                             disabled={recallPending || loading || messagesError || conversationError}
                             onClick={() => handleRecall(m.id, m.role)}
-                            className="mt-1 hidden text-[10px] text-destructive underline group-hover:inline"
+                            className="mt-1 inline text-[10px] text-destructive underline [@media(hover:hover)_and_(pointer:fine)]:opacity-0 group-hover:!opacity-100 focus:!opacity-100"
                           >
                             {lang === "zh" ? "撤回訊息" : "Recall message"}
                           </button>
@@ -612,7 +632,10 @@ function ConversationDetailContent() {
                       });
                     }}
                   />
-                  <AttachmentButtons conversationId={ownedByOther ? null : id} onSent={() => loadMessages()} />
+                  <AttachmentButtons
+                  key={JSON.stringify([id, user?.id, currentRole, conv?.company_id, myAgent?.id])}
+                  controlled={Boolean(myAgent && conv?.status === "pending" && conv.assigned_agent_id === myAgent.id)}
+                  conversationId={ownedByOther ? null : id} onSent={() => loadMessages()} />
                 </div>
                 <Button onClick={handleSendClick} disabled={ownedByOther || replyDraft.blocked || !reply.trim()} className="w-full">
                   {sending ? (lang === "zh" ? "發送中…" : "Sending…") : (lang === "zh" ? "發送回覆" : "Send reply")}
@@ -621,6 +644,9 @@ function ConversationDetailContent() {
 
 
               <div className="flex flex-col gap-2">
+                {!isElevated && !conv?.assigned_agent_id && <small>{lang === "zh" ? "請先接管對話，再結案或標記未解決。" : "Take over before resolving or marking unresolved."}</small>}
+                {actions.take && <Button variant="outline" onClick={() => changeControl(false)}>{lang === "zh" ? "接管" : "Take Over"}</Button>}
+                {actions.release && <Button variant="outline" onClick={() => changeControl(true)}>{lang === "zh" ? "交回 AI" : "Return to AI"}</Button>}
                 {conv.status !== "resolved" && (
                   <Button variant="outline" disabled={cannotManage} onClick={handleResolve}>
                     {lang === "zh" ? "結案" : "Resolve"}

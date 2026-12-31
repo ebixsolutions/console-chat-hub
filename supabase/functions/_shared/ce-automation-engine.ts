@@ -44,6 +44,8 @@ import {
   alignB3EvaluatorOutput,
   bindConversionRealityToBundle,
   loadCeConversionReality,
+  attachHandoffSource,
+  evaluationSource,
   revalidateCeConversionReality,
   type CeConversionReality,
 } from "./ce-conversion-reality.ts";
@@ -425,7 +427,7 @@ export async function processEvaluationJob(
     }
     if ((job.company_id ?? null) !== (companyId ?? null)) throw new Error("tenant_job_mismatch");
 
-    const { data: messages, error: msgErr } = await admin
+    let { data: messages, error: msgErr } = await admin
       .from("messages")
       .select(
         "id, role, content, created_at, is_recalled, sender_id, sender_identity_verified_at, metadata",
@@ -463,22 +465,20 @@ export async function processEvaluationJob(
         .maybeSingle();
       if (companyErr || !company || !company.is_active) throw new Error("company_unavailable");
 
-      const lastCustomer = [...(messages as SnapshotMessage[])]
-        .reverse()
-        .find(
-          (m) => !m.is_recalled && ["visitor", "customer", "user"].includes(m.role.toLowerCase()),
-        );
+      messages = await attachHandoffSource(admin, job.conversation_id, messages as SnapshotMessage[]) as typeof messages;
+      const question = evaluationSource(messages as SnapshotMessage[]);
+      if (!question) throw new Error("CE_B3_ASSISTANT_SOURCE_STALE");
     const boundaryScope=await verifyEvaluationJobScope(admin,job);
     if(boundaryScope) return {ok:false,code:boundaryScope};
       const grounding = await fetchGrounding({
         conversationId: job.conversation_id,
-        messageId: lastCustomer?.id,
+        messageId: question.id,
         company: {
           company_id: String(company.id),
           external_workspace_id: String(company.external_workspace_id),
           external_tenant_id: String(company.external_tenant_id),
         },
-        query: redact(lastCustomer?.content ?? ""),
+        query: redact(question.content ?? ""),
         // Missing applicable policy evidence is a governed policy-gap signal,
         // not a reason to suppress the other realtime CE dimensions. The
         // grounding manifest preserves policy_gap=true for the policy evaluator.
@@ -504,6 +504,7 @@ export async function processEvaluationJob(
           company_id: canonicalCompanyId,
           conversation_status: String(conv.status ?? ""),
           assigned_agent_id: conv.assigned_agent_id ? String(conv.assigned_agent_id) : null,
+          reply_source_id: question.id ?? null,
           evaluated_assistant: {
             id: bundle.evaluated_ai_reply?.id ?? "",
             metadata: evaluatedAssistant?.metadata ?? null,
@@ -549,10 +550,10 @@ export async function processEvaluationJob(
     const initResult = String(initData.result ?? "");
     if (initResult === "already_evaluated") {
       const evaluationId = String(initData.evaluation_id ?? "");
-      if (conversionReality) {
+      if (!local) {
         const current = await revalidateCeConversionReality(
           admin as unknown as Parameters<typeof revalidateCeConversionReality>[0],
-          conversionReality,
+          conversionReality, job.conversation_id,
         );
         if (!current.ok) throw new Error(current.code);
       }
@@ -575,9 +576,22 @@ export async function processEvaluationJob(
     if (initResult === "already_in_progress") throw new Error("already_in_progress");
     if (initResult !== "initiated") throw new Error(initResult || "initiate_rejected");
     const attemptId = String(initData.attempt_id);
+    // Only terminate the lease acquired by this invocation. Never mutate a
+    // rejected job on initial admission or fall back to an unscoped retry.
+    const stopInvalidated = async (code: string) => {
+      if (local) await failAttempt(admin, true, attemptId, code);
+      const stopped = await admin.rpc("ce_stop_invalidated_job_v1", {
+        p_job: job.id, p_attempt: attemptId, p_company: job.company_id,
+        p_conversation: job.conversation_id, p_generation: job.attempts,
+        p_revision: job.expected_revision, p_hash: job.snapshot_hash,
+        p_bundle: bundle.bundle_hash, p_error: code,
+      });
+      return { ok: false, code: stopped.error || stopped.data?.result !== "failed"
+        ? "CE_INVALIDATION_NOT_CONFIRMED" : code };
+    };
 
     const boundaryScope=await verifyEvaluationJobScope(admin,job);
-    if(boundaryScope) return {ok:false,code:boundaryScope};
+    if (boundaryScope) return stopInvalidated(boundaryScope);
     const settled = await uatMap(job.company_id,
       CE_DIMENSIONS.map((d) => () =>
         runEvaluator(
@@ -692,6 +706,7 @@ export async function processEvaluationJob(
             kb_snapshot_id: kbSnapshotId,
             policy_snapshot_id: policySnapshotId,
             b3_conversion_reality: conversionReality,
+            commerce_applicability: conversionReality ? "applicable" : "not_applicable_no_data",
           },
       truncation_manifest: bundle.truncation,
     };
@@ -701,10 +716,10 @@ export async function processEvaluationJob(
       discrepancies,
     };
 
-    if (conversionReality) {
+    if (!local) {
       const current = await revalidateCeConversionReality(
         admin as unknown as Parameters<typeof revalidateCeConversionReality>[0],
-        conversionReality,
+        conversionReality, job.conversation_id,
       );
       if (!current.ok) {
         await failAttempt(admin, local, attemptId, current.code);
@@ -713,7 +728,7 @@ export async function processEvaluationJob(
     }
 
     const completionScope=await verifyEvaluationJobScope(admin,job);
-    if(completionScope) return {ok:false,code:completionScope};
+    if (completionScope) return stopInvalidated(completionScope);
     const complete = local
       ? await admin.rpc("complete_local_evaluation_v1", {
           p_attempt_id: attemptId,
@@ -723,7 +738,10 @@ export async function processEvaluationJob(
           p_snapshot: snapshot,
           p_derived: derived,
         })
-      : await admin.rpc("complete_evaluation_v2", {
+      : await admin.rpc("complete_evaluation_v2_guarded", {
+          p_revision: job.expected_revision,
+          p_conversation: job.conversation_id,
+          p_company: job.company_id,
           p_attempt_id: attemptId,
           p_scores: scores,
           p_details: details,
@@ -731,6 +749,7 @@ export async function processEvaluationJob(
           p_snapshot: snapshot,
           p_derived: derived,
         });
+    if (complete.data?.result === "evaluation_stale") return stopInvalidated("CE_EVALUATION_STALE");
     if (
       complete.error ||
       String((complete.data as Record<string, unknown> | null)?.result ?? "") !== "success"

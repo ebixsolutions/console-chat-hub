@@ -68,6 +68,7 @@ Deno.serve(async (req) => {
     let session_token: unknown;
     let content: unknown = null;
     let client_message_id: unknown = req.headers.get("idempotency-key");
+    let originalName: unknown;
     let attachment: File | null = null;
 
     if (isMultipart) {
@@ -75,6 +76,7 @@ Deno.serve(async (req) => {
       conversation_id = form.get("conversation_id");
       session_token = form.get("session_token");
       client_message_id = form.get("client_message_id") ?? client_message_id;
+      originalName = form.get("original_name");
       const candidate = form.get("file");
       if (candidate instanceof File) attachment = candidate;
     } else {
@@ -153,7 +155,7 @@ Deno.serve(async (req) => {
         p_session_token: session_token,
         p_content_type: attachmentType(attachment.type),
         p_storage_path: storagePath,
-        p_original_name: attachment.name.slice(0, 255),
+        p_original_name: displayName(originalName, attachment.name),
         p_mime_type: attachment.type,
         p_size_bytes: attachment.size,
         p_client_message_id: attachmentClientId,
@@ -235,3 +237,11 @@ Deno.serve(async (req) => {
     return json({ success: false, error: "internal_error" }, 500);
   }
 });
+
+// Display metadata only. Never use this value for storage keys or type validation.
+function displayName(field: unknown, fallback: string): string {
+  const clean = (s: string) => Array.from(s.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, "")
+    .split(/[\\/]/).pop()?.trim() ?? "").slice(0, 255).join("");
+  const valid = (s: string) => s && s !== "." && s !== ".." ? s : "";
+  return valid(typeof field === "string" ? clean(field) : "") || valid(clean(fallback)) || "file";
+}

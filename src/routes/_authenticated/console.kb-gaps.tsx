@@ -215,12 +215,12 @@ function KbGapsContent() {
       <label style={{display:"block",fontSize:12,marginBottom:10}}>
         <input type="checkbox" checked={standalone} disabled={status === "searching"}
           onChange={e => { setStandalone(e.target.checked); setTicket(""); setResults([]); setStatus("idle"); }} />
-        {lang === "zh" ? "僅限已獲授權的啟用前搜尋（未加入公司）" : "Authorized pre-activation search only (no company membership)"}
+        {lang === "zh" ? "我尚未加入公司，已獲准試用搜尋。" : "I have permission to try search before joining a company."}
       </label>
       {!standalone && <label style={{display:"block",fontSize:13,marginBottom:16}}>
-        {lang === "zh" ? "從收件箱客服工具複製獲授權的對話 ID，指定本次搜尋範圍。" : "Paste an authorized ticket ID from Inbox tools to scope this search."}
+        {lang === "zh" ? "在收件箱打開你可查看的對話，從客服工具複製對話編號並貼在下方。" : "Open a conversation you can access in Inbox. Copy its number from agent tools and paste it below."}
         <input value={ticket} disabled={status === "searching"} autoComplete="off"
-          placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellCheck={false}
+          placeholder={lang === "zh" ? "貼上對話編號" : "Paste conversation number"} spellCheck={false}
           aria-invalid={!!ticket && !ticketValid}
           style={{display:"block",width:"100%",border:"1px solid #cbd5e1",borderRadius:6,padding:10,marginTop:6}}
           onChange={e => { setTicket(e.target.value); setResults([]); setStatus("idle"); }} />

@@ -1,3 +1,34 @@
+import { compareMessageOrder, THINKING_SENTINEL, type SnapshotMessage } from "./ce-contract.ts";
+
+// The caller scopes the ordered transcript to one conversation. Later turns are
+// context, never the KB question for an earlier assistant response.
+export function evaluationSource(messages: SnapshotMessage[]) {
+  const turns = messages.filter(m => !m.is_recalled && m.content !== THINKING_SENTINEL)
+    .sort(compareMessageOrder);
+  const reply = turns.slice().reverse().find(m => ["assistant","ai","bot"].includes(m.role.toLowerCase()));
+  const source = reply?.metadata?.source_message_id;
+  if (!reply || !source) return null;
+  return turns.find(m => m.id === source && ["visitor","user","customer"].includes(m.role.toLowerCase())
+    && compareMessageOrder(m, reply) < 0) ?? null;
+}
+
+// Handoff replies are committed without message metadata. The handoff event of the
+// same transaction holds their source; anything but one exact match stays unlinked.
+export async function attachHandoffSource(admin: unknown, conversationId: string, messages: SnapshotMessage[]) {
+  const reply = messages.filter(m => !m.is_recalled && m.content !== THINKING_SENTINEL
+    && ["assistant","ai","bot"].includes(m.role.toLowerCase())).sort(compareMessageOrder).at(-1);
+  if (!reply || reply.metadata?.source_message_id) return messages;
+  // deno-lint-ignore no-explicit-any
+  const { data, error } = await (admin as any).from("handoff_event")
+    .select("source_message_id, safe_reply_content, created_at")
+    .eq("conversation_id", conversationId).eq("created_at", reply.created_at);
+  const rows = (error || !Array.isArray(data) ? [] : data).filter((h: Record<string, unknown>) =>
+    h.safe_reply_content === reply.content);
+  if (rows.length !== 1 || !rows[0].source_message_id) return messages;
+  return messages.map(m => m.id === reply.id
+    ? { ...m, metadata: { ...(m.metadata ?? {}), source_message_id: String(rows[0].source_message_id) } } : m);
+}
+
 /**
  * AI-ABC-B3 — CE Sales / Context conversion-reality binding.
  *
@@ -94,6 +125,8 @@ export type CeConversionRealityLoadResult =
       code:
         | "CE_B3_COMMERCE_STATE_LOOKUP_FAILED"
         | "CE_B3_COMMERCE_STATE_MISSING"
+        | "CE_B3_FRESHNESS_READ_FAILED"
+        | "CE_B3_COMMERCE_REALITY_STALE"
         | "CE_B3_COMMERCE_STATE_TENANT_MISMATCH"
         | "CE_B3_COMMERCE_STATE_INVALID"
         | "CE_B3_ASSISTANT_LINEAGE_MISSING"
@@ -145,16 +178,20 @@ function boundedState(state: ConversationCommerceState): ConversationCommerceSta
   return clone;
 }
 
-export async function loadCeConversionReality(
-  db: CeConversionRealityDb,
-  input: {
-    conversation_id: string;
-    company_id: string;
-    conversation_status: string;
-    assigned_agent_id?: string | null;
-    evaluated_assistant: CeEvaluatedAssistant;
-  },
-): Promise<CeConversionRealityLoadResult> {
+type RealityInput = {
+  conversation_id: string;
+  company_id: string;
+  conversation_status: string;
+  assigned_agent_id?: string | null;
+  evaluated_assistant: CeEvaluatedAssistant;
+};
+type OptionalResult = CeConversionRealityLoadResult | { ok: true; reality: null };
+export function loadCeConversionReality(db: CeConversionRealityDb,
+  input: RealityInput & { reply_source_id: string | null }): Promise<OptionalResult>;
+export function loadCeConversionReality(db: CeConversionRealityDb,
+  input: RealityInput): Promise<CeConversionRealityLoadResult>;
+export async function loadCeConversionReality(db: CeConversionRealityDb,
+  input: RealityInput & { reply_source_id?: string | null }): Promise<OptionalResult> {
   const { data, error } = await db
     .from("conversation_commerce_state")
     .select("company_id, revision, source_message_id, state_hash, state, updated_at")
@@ -162,6 +199,16 @@ export async function loadCeConversionReality(
     .eq("company_id", input.company_id)
     .maybeSingle();
   if (error) return { ok: false, code: "CE_B3_COMMERCE_STATE_LOOKUP_FAILED" };
+  if (input.reply_source_id !== undefined) {
+    const source = clean(input.evaluated_assistant.metadata?.source_message_id, 160);
+    if (!input.evaluated_assistant.id || !source) return { ok: false, code: "CE_B3_ASSISTANT_LINEAGE_MISSING" };
+    if (source !== input.reply_source_id) return { ok: false, code: "CE_B3_ASSISTANT_SOURCE_STALE" };
+    if (data === null && error === null) {
+      // A tenant filter must not disguise an inconsistent row as absence.
+      const check = await revalidateCeConversionReality(db, null, input.conversation_id);
+      return check.ok ? { ok: true, reality: null } : check;
+    }
+  }
   if (!isRecord(data)) return { ok: false, code: "CE_B3_COMMERCE_STATE_MISSING" };
   if (clean(data.company_id, 160) !== input.company_id) {
     return { ok: false, code: "CE_B3_COMMERCE_STATE_TENANT_MISMATCH" };
@@ -246,20 +293,25 @@ export function conversionRealityFingerprint(reality: CeConversionReality): stri
 
 export async function bindConversionRealityToBundle<T extends B3Bundle>(
   bundle: T,
-  reality: CeConversionReality,
+  reality: CeConversionReality | null,
 ): Promise<T> {
-  if (bundle.evaluated_ai_reply?.id !== reality.evaluated_assistant_message_id) {
+  if (!bundle.evaluated_ai_reply?.id || (reality && bundle.evaluated_ai_reply.id !== reality.evaluated_assistant_message_id)) {
     throw new Error("CE_B3_ASSISTANT_BUNDLE_MISMATCH");
   }
-  const section = [
+  const section = reality ? [
     "## conversion_reality",
     "authority_priority=canonical_commerce_state>latest_correction>transaction_state>industry_profile>authority_route>grounded_kb>assistant_reply>history",
     stable(reality),
+  ].join("\n") : [
+    "## conversion_reality",
+    "commerce_state=not_applicable_no_data",
+    "Commerce state is unavailable. Do not deduct points for missing commerce data.",
+    "Do not infer prices, inventory or purchase stage. Score only observable evidence.",
   ].join("\n");
   const marker = "## end\n";
   if (!bundle.text.endsWith(marker)) throw new Error("CE_B3_BUNDLE_END_MISSING");
   const text = `${bundle.text.slice(0, -marker.length)}${section}\n${marker}`;
-  const fingerprint = conversionRealityFingerprint(reality);
+  const fingerprint = reality ? conversionRealityFingerprint(reality) : section;
   return {
     ...bundle,
     text,
@@ -273,8 +325,16 @@ export async function bindConversionRealityToBundle<T extends B3Bundle>(
 
 export async function revalidateCeConversionReality(
   db: CeConversionRealityDb,
-  reality: CeConversionReality,
-): Promise<{ ok: true } | { ok: false; code: string }> {
+  reality: CeConversionReality | null,
+  conversationId?: string,
+): Promise<{ ok: true } | { ok: false; code: "CE_B3_FRESHNESS_READ_FAILED" | "CE_B3_COMMERCE_REALITY_STALE" }> {
+  if (reality === null) {
+    if (!conversationId) return { ok: false, code: "CE_B3_FRESHNESS_READ_FAILED" };
+    const check = await db.from("conversation_commerce_state").select("company_id")
+      .eq("conversation_id", conversationId).maybeSingle();
+    if (check.error !== null) return { ok: false, code: "CE_B3_FRESHNESS_READ_FAILED" };
+    return check.data === null ? { ok: true } : { ok: false, code: "CE_B3_COMMERCE_REALITY_STALE" };
+  }
   const { data, error } = await db
     .from("conversation_commerce_state")
     .select("company_id, revision, source_message_id, state_hash")

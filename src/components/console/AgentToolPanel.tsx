@@ -307,16 +307,16 @@ export function AgentToolPanel({
       >
         {tc("panelTitle")}
         <details style={{fontWeight:400, fontSize:11}}>
-          <summary>{lang === "zh" ? "知識庫搜尋用對話 ID" : "Ticket ID for Knowledge Helper"}</summary>
+          <summary>{lang === "zh" ? "搜尋知識庫用的對話編號" : "Conversation number for knowledge search"}</summary>
           <code style={{userSelect:"all",overflowWrap:"anywhere"}}>{conversationId}</code>
         </details>
       </div>
       <button type="button" role="switch" aria-checked={boundedToolMode}
-        disabled={tl} aria-label="One provider attempt per C4 tool call"
+        disabled={tl} aria-label={lang === "zh" ? "同意使用 AI 一次" : "Allow one AI request"}
         onClick={() => setBoundedToolMode(value => !value)}
         className="flex items-center gap-2 px-3 py-2 text-left text-[11px] disabled:opacity-60">
         <span aria-hidden="true">{boundedToolMode ? "☑" : "□"}</span>
-        {lang === "zh" ? "每個模型呼叫只嘗試一次（不能視為遠端帳單封頂）" : "One provider attempt per model call (not a remote billing hard cap)"}
+        {lang === "zh" ? "每次只請 AI 處理一次，費用按實際用量計算。" : "Each AI request runs once. Charges depend on usage."}
       </button>
       {isResolved ? (
         <div style={{ padding: "20px 10px", textAlign: "center", color: "#9ca3af", fontSize: 11.5 }}>

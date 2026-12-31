@@ -601,11 +601,11 @@ export function CRMPanel({
                 }} style={btnSm}>↻</button>
               </div>
               <button type="button" role="switch" aria-checked={boundedKbSearch}
-                disabled={kbConnState === "loading"} aria-label="Single verified KB lookup"
+                disabled={kbConnState === "loading"} aria-label={lang === "zh" ? "搜尋一次" : "Search once"}
                 onClick={() => { if (!boundedKbSearch) setBoundedKbSearch(true); else setShowExtendedKbNotice(true); }}
                 className="mb-2 flex items-center gap-2 text-left text-[11px] disabled:opacity-60">
                 <span aria-hidden="true">{boundedKbSearch ? "☑" : "□"}</span>
-                {lang === "zh" ? "單次有據檢索（不擴展查詢，證據不足不顯示結果）" : "Single verified KB lookup (no query expansions; insufficient evidence is not a match)"}
+                {lang === "zh" ? "只搜尋一次，有可靠資料才顯示結果。" : "Search once and show only results supported by reliable information."}
               </button>
               {showExtendedKbNotice && (
                 <div role="alert" className="mb-2 rounded border border-amber-400 p-2 text-[11px]">
