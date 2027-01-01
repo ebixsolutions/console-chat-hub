@@ -214,7 +214,7 @@ export function CeDetailPanel({
     }
   };
   const createQaCase = async () => {
-    if (!ev || !qaTitle.trim()) return;
+    if (!ev || ev.evaluation_source !== "conversation_local" || !qaTitle.trim()) return;
     setSubmitting(true);
     try {
       const res = await createCeQaCaseFn({ data: { evaluationId: ev.id, conversationId, title: qaTitle.trim() } });
@@ -227,7 +227,7 @@ export function CeDetailPanel({
     }
   };
   const recordRootCause = async () => {
-    if (!ev || !rcSummary.trim()) return;
+    if (!ev || ev.evaluation_source !== "conversation_local" || !rcSummary.trim()) return;
     setSubmitting(true);
     try {
       const res = await recordCeRootCauseFn({
@@ -458,7 +458,7 @@ export function CeDetailPanel({
                   ))}
                 </div>
               )}
-              {canReview && hasEval && (
+              {canReview && hasEval && ev?.evaluation_source === "conversation_local" && (
                 <div className="mt-2 flex items-center gap-2">
                   <Input
                     value={qaTitle}
@@ -537,7 +537,7 @@ export function CeDetailPanel({
                   ))}
                 </div>
               )}
-              {canReview && hasEval && (
+              {canReview && hasEval && ev?.evaluation_source === "conversation_local" && (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <Select value={rcCategory} onValueChange={setRcCategory}>
                     <SelectTrigger className="h-8 w-44 text-xs">

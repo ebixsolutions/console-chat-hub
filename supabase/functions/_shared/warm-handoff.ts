@@ -13,7 +13,6 @@ export type WarmHandoffPackage = {
 };
 type Row = { role?: string; content?: string | null; metadata?: unknown };
 const REGION = /(香港|台灣|台湾|澳門|澳门|Hong Kong|Taiwan|Macau)/i;
-const PRODUCT = /(冷氣|空調|空调|洗衣機|洗衣机|雪櫃|冰箱|電視|电视|產品|产品|product)/i;
 const PRODUCT_SUPPORT = /(維修|维修|保養|保修|故障|唔凍|不冷|不能運作|无法运行|repair|warranty|broken|not working)/i;
 const ORDER_SUPPORT = /(訂單|订单|送貨|送货|退款|退貨|退货|order|delivery|refund|return)/i;
 const MODEL_VALUE = /(?:型號|型号|model(?: number)?)[\s:：#-]*([A-Za-z0-9][A-Za-z0-9._\/-]{1,60})/i;
@@ -26,16 +25,29 @@ function clean(v: unknown, max = 500): string {
 function meta(v: unknown): Record<string, unknown> | null {
   return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
 }
-export function buildWarmHandoffPackage(rows: Row[], reason = "human_handoff"): WarmHandoffPackage {
-  const usable = rows.filter((r) => clean(r.content) && clean(r.content) !== "__THINKING__");
+export function buildWarmHandoffPackage(
+  rows: Row[],
+  reason = "human_handoff",
+  historyOrder: "oldest_first" | "newest_first" = "oldest_first",
+): WarmHandoffPackage {
+  const chronological = historyOrder === "newest_first" ? [...rows].reverse() : rows;
+  const usable = chronological.filter((r) => clean(r.content) && clean(r.content) !== "__THINKING__");
   const visitors = usable.filter((r) => ["visitor", "customer", "user"].includes(String(r.role || "").toLowerCase()));
   const transcript = visitors.map((r) => clean(r.content)).join(" ");
+  const latestLiteral = (pattern: RegExp, capture = 0): string | undefined => {
+    for (const row of [...visitors].reverse()) {
+      const value = clean(row.content).match(pattern)?.[capture];
+      if (value) return value;
+    }
+    return undefined;
+  };
   const last = clean(visitors.at(-1)?.content);
   const known: WarmHandoffKnownFact[] = [];
-  const region = transcript.match(REGION)?.[0]; if (region) known.push({ label: "Region", value: region });
-  const product = transcript.match(PRODUCT)?.[0]; if (product) known.push({ label: "Product", value: product });
-  const model = transcript.match(MODEL_VALUE)?.[1]; if (model) known.push({ label: "Model", value: model });
-  const order = transcript.match(ORDER_VALUE)?.[1]; if (order) known.push({ label: "Order reference", value: order });
+  const region = latestLiteral(REGION); if (region) known.push({ label: "Region", value: region });
+  // Topic and goal remain customer-authored statements in the summary below;
+  // a product-category word list must not manufacture a structured product fact.
+  const model = latestLiteral(MODEL_VALUE, 1); if (model) known.push({ label: "Model", value: model });
+  const order = latestLiteral(ORDER_VALUE, 1); if (order) known.push({ label: "Order reference", value: order });
   const unavailable: string[] = [];
   if (NO_MODEL.test(transcript)) unavailable.push("model");
   if (NO_ORDER.test(transcript)) unavailable.push("order_reference");

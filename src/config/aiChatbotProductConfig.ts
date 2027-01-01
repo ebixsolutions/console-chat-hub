@@ -26,7 +26,7 @@ export interface MessageTemplate {
 
 export interface FeedbackAutomationConfig {
   is_enabled: boolean;
-  send_after_days: 1 | 3 | 7;
+  send_after_days: 0 | 1 | 3 | 7;
   channels_enabled: string[];
   rating_type: RatingType;
   message_template_zh: string;
@@ -34,6 +34,8 @@ export interface FeedbackAutomationConfig {
   skip_if_negative_sentiment: boolean;
   updated_by: string;
   updated_at: string;
+  revision?: number;
+  survey_questions?: SurveyQuestion[];
   message_templates?: Record<RatingType, MessageTemplate>;
 }
 
@@ -130,8 +132,8 @@ export const DEFAULT_TEMPLATES: Record<RatingType, MessageTemplate> = {
   },
   ces: {
     subject: "How easy was it to resolve your issue?",
-    bodyEn: "Rate the effort required to resolve your issue: 1 (Very Easy) — 7 (Very Difficult).",
-    bodyZh: "請評估解決問題所需的努力程度：1（非常容易）— 7（非常困難）。",
+    bodyEn: "How easy was it to resolve your issue? 1 (Very Difficult) — 7 (Very Easy).",
+    bodyZh: "請評估解決問題的容易程度：1（非常困難）— 7（非常容易）。",
     ctaEn: "Rate Now",
     thankEn: "Thank you for your CES feedback!",
     thankZh: "感謝您的 CES 評分！",

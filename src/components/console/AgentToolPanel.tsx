@@ -57,6 +57,8 @@ export function AgentToolPanel({
   onClearSelection,
   onUseDraft,
   autoLoadHandoffContext,
+  toolScopeKey = "",
+  contextRevisionKey = "",
 }: {
   conversationId: string;
   convStatus: string;
@@ -65,24 +67,36 @@ export function AgentToolPanel({
   onClearSelection: () => void;
   onUseDraft: (t: string) => void;
   autoLoadHandoffContext?: boolean;
+  toolScopeKey?: string;
+  contextRevisionKey?: string;
 }) {
   const lang = useConsoleLang();
   const tc = (k: TCK) => TOOL_COPY[k]?.[lang] ?? TOOL_COPY[k]?.en ?? k;
   const [cs, setCs] = useState<"draft" | "selected" | "custom">("custom");
+  const [targetChoice, setTargetChoice] = useState<"auto" | "en" | "zh-TW">("auto");
   const [ci, setCi] = useState("");
   const [tr, setTr] = useState<{ type: string; data: Record<string, unknown> } | null>(null);
   const [tl, setTl] = useState(false);
+  const [boundedToolMode, setBoundedToolMode] = useState(false);
   const [te, setTe] = useState("");
   const [handoffContext, setHandoffContext] = useState<Record<string, any> | null>(null);
   const [handoffLoading, setHandoffLoading] = useState(false);
   const toolReqIdRef = useRef(0);
+  const toolPending=useRef(false);
+  const handoffReqIdRef = useRef(0);
+  const handoffPendingRef = useRef(false);
+  const handoffSnapshot=useRef<{key:string;draft:string}|null>(null);
 
   // Conversation changes must invalidate every visible/pending tool result.
   // This prevents a slow response from conversation A being rendered after
   // the operator has already switched to conversation B.
   useEffect(() => {
     toolReqIdRef.current += 1;
+    handoffReqIdRef.current += 1;
+    handoffPendingRef.current = false;
     setCs("custom");
+    setTargetChoice("auto");
+    setBoundedToolMode(false);
     setCi("");
     setTr(null);
     setTl(false);
@@ -93,7 +107,7 @@ export function AgentToolPanel({
   // onClearSelection is intentionally excluded: conversationId is the
   // authoritative context boundary and parent callback identity may change.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [conversationId]);
+  }, [conversationId,toolScopeKey]);
 
   // AUTO-HEIGHT: textarea ref + resize logic
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -110,16 +124,28 @@ export function AgentToolPanel({
     if (cs === "custom") adjustHeight();
   }, [ci, cs, adjustHeight]);
 
-  useEffect(() => {
-    if (!autoLoadHandoffContext || convStatus === "resolved") return;
-    let cancelled = false;
+  async function prepareHandoffContext() {
+    if (!autoLoadHandoffContext || convStatus === "resolved" || handoffPendingRef.current) return;
+    const key=JSON.stringify([latestInputs.current.scope,latestInputs.current.revision]);
+    handoffSnapshot.current={key,draft:draftText};
+    const valid=()=>handoffReqIdRef.current===reqId && handoffSnapshot.current?.key===JSON.stringify([latestInputs.current.scope,latestInputs.current.revision]);
+    const reqId = ++handoffReqIdRef.current;
+    handoffPendingRef.current = true;
     setHandoffLoading(true);
-    void supabase.functions.invoke("agent-assist", { body: { tool_type: "handoff_context", conversation_id: conversationId, content: "handoff" } }).then(({ data, error }) => {
-      if (cancelled) return;
+    setTe("");
+    try {
+      const { data, error } = await supabase.functions.invoke("agent-assist", {
+        body: { tool_type: "handoff_context", conversation_id: conversationId, content: "handoff" },
+      });
+      if (!valid()) return;
       if (!error && data?.success) setHandoffContext(data as Record<string, any>);
-    }).finally(() => { if (!cancelled) setHandoffLoading(false); });
-    return () => { cancelled = true; };
-  }, [autoLoadHandoffContext, conversationId, convStatus]);
+      else setTe(lang === "zh" ? "未能準備交接內容，請重試。" : "Could not prepare handoff context. Please retry.");
+    } catch {
+      if (valid()) setTe(lang === "zh" ? "未能準備交接內容，請重試。" : "Could not prepare handoff context. Please retry.");
+    } finally {
+      if (valid()) { handoffPendingRef.current = false; setHandoffLoading(false); }
+    }
+  }
 
   const gc = (): string => {
     if (cs === "draft") return draftText.trim();
@@ -127,41 +153,100 @@ export function AgentToolPanel({
     return ci.trim();
   };
   const ac = gc();
+  const autoTarget = /\p{Script=Han}/u.test(ac) ? "en" : "zh-TW";
+  const targetLanguage = targetChoice === "auto" ? autoTarget : targetChoice;
   const hc = ac.length > 0 && ac.length <= AGENT_ASSIST_MAX_CONTENT;
   const tooLong = ac.length > AGENT_ASSIST_MAX_CONTENT;
+  const latestInputs = useRef({scope:[] as unknown[],language:targetLanguage,mode:cs,content:ac,selectedId:selectedMessage?.id,revision:contextRevisionKey,draft:draftText,boundedToolMode});
+  latestInputs.current={scope:[conversationId,convStatus,toolScopeKey],language:targetLanguage,mode:cs,content:ac,selectedId:cs==="selected"?selectedMessage?.id:undefined,revision:contextRevisionKey,draft:draftText,boundedToolMode};
+  const resultSnapshot=useRef<{key:string;type:string;draft:string}|null>(null);
+  const keyFor=(type:string,v=latestInputs.current)=>{return JSON.stringify([v.scope,type,type==="translate"?v.language:null,v.mode,v.content,v.selectedId,["suggest_reply","knowledge_helper","check_policy"].includes(type)?v.revision:null,["suggest_reply","knowledge_helper","check_policy"].includes(type)?v.boundedToolMode:null]);};
+  const renderedInputs=latestInputs.current;
+  const displayedResultSnapshot=resultSnapshot.current;
+  const validResult=()=>!!resultSnapshot.current && resultSnapshot.current.key===keyFor(resultSnapshot.current.type);
+  const useResult=(content:string)=>{if(resultSnapshot.current===displayedResultSnapshot && validResult() && resultSnapshot.current?.draft===latestInputs.current.draft && convStatus!=="resolved")onUseDraft(content);};
+  useEffect(()=>{
+    if(resultSnapshot.current && !validResult()){toolReqIdRef.current++;resultSnapshot.current=null;toolPending.current=false;setTr(null);setTl(false);setTe("");}
+  },[conversationId,convStatus,toolScopeKey,lang,targetLanguage,cs,ac,selectedMessage?.id,contextRevisionKey]);
+
+  useEffect(()=>{handoffReqIdRef.current++;handoffPendingRef.current=false;handoffSnapshot.current=null;setHandoffContext(null);setHandoffLoading(false);},[toolScopeKey,convStatus,contextRevisionKey]);
+  useEffect(()=>()=>{toolReqIdRef.current++;handoffReqIdRef.current++;toolPending.current=false;handoffPendingRef.current=false;resultSnapshot.current=null;handoffSnapshot.current=null;},[]);
   const isResolved = convStatus === "resolved";
 
   async function runTool(tt: string, extra?: Record<string, unknown>) {
-    if (!hc || isResolved) return;
+    if (!hc || isResolved || toolPending.current || keyFor(tt,renderedInputs)!==keyFor(tt)) return;
+    toolPending.current=true;
+    const key=keyFor(tt);resultSnapshot.current={key,type:tt,draft:draftText};
+    const valid=()=>toolReqIdRef.current===reqId && key===keyFor(tt);
     const reqId = ++toolReqIdRef.current;
     setTl(true);
     setTe("");
     setTr(null);
     try {
-      const { data, error } = await supabase.functions.invoke("agent-assist", {
-        body: { tool_type: tt, conversation_id: conversationId, content: ac, ...((["suggest_reply", "knowledge_helper", "check_policy"].includes(tt)) ? { context_mode: cs === "custom" ? "manual" : "conversation" } : {}), ...extra },
+      const { data: raw, error } = await supabase.functions.invoke("agent-assist", {
+        body: { tool_type: tt, conversation_id: conversationId, content: ac, ...((["suggest_reply", "knowledge_helper", "check_policy"].includes(tt)) ? { context_mode: cs === "custom" ? "manual" : cs === "draft" ? "draft" : "conversation", bounded_mode:boundedToolMode } : {}), ...extra },
       });
-      if (toolReqIdRef.current !== reqId) return;
+      if (!valid()) return;
+      let data = raw;
+      if (tt === "grammar" && !error) {
+        // Decode at most one JSON text layer. Never accept an HTTP/error wrapper as a correction.
+        if (typeof raw === "string") {
+          try { data = raw.length <= 32768 ? JSON.parse(raw) : null; } catch { data = null; }
+        }
+        const result = data?.result;
+        if (data?.success !== true || (data.tool_type !== undefined && data.tool_type !== "grammar") ||
+            typeof result?.corrected_text !== "string" || !result.corrected_text.trim() ||
+            result.corrected_text.length > AGENT_ASSIST_MAX_CONTENT ||
+            [result.summary, result.tone_assessment].some(v => v !== undefined && typeof v !== "string")) {
+          setTe(lang === "zh" ? "文法結果格式不符，未套用修正。 (G-FORMAT)" : "Invalid grammar response. No correction applied. (G-FORMAT)");
+          setTl(false); toolPending.current=false;
+          return;
+        }
+      }
       if (error || !data?.success) {
-        if (data?.result?.status === "insufficient_evidence") {
+        let failure = data;
+        if (error?.context instanceof Response) {
+          try { failure = await error.context.clone().json(); } catch { /* non-JSON gateway error */ }
+        }
+        if (!valid()) return;
+        if (failure?.error === "translation_unchanged") {
+          setTe(lang === "zh" ? "結果同原文相同，請確認目標語言。" : "Text unchanged. Check the target language.");
+        } else if (failure?.failure?.code === "INBOX_PAID_SCOPE_DENIED" || error?.context?.status === 403) {
+          setTe(lang === "zh" ? "此對話未獲授權使用這項工具。" : "This tool is not authorized for this ticket.");
+        } else if (error?.context?.status === 504) {
+          setTe(lang === "zh" ? "知識庫查詢逾時，未能確認結果。" : "Knowledge search timed out. No result was verified.");
+        } else if (tt === "grammar") {
+          const code = failure?.error==="grammar_parse_failed" ? "G-DECODE" :
+            failure?.error==="grammar_failed" ? "G-MODEL" : "G-TRANSPORT";
+          setTe((lang === "zh" ? "未收到可用的文法結果。" : "No grammar result received.")+" ("+code+")");
+        } else if (data?.result?.status === "insufficient_evidence") {
           setTr({ type: tt, data: data.result });
-        } else if (String(data?.error ?? "").endsWith("_kb_tenant_unresolved")) {
+        } else if (String(failure?.error ?? "").endsWith("_kb_tenant_unresolved")) {
           setTe(tc("kbTenantUnresolved"));
-        } else if (String(data?.error ?? "").includes("insufficient_evidence")) {
+        } else if (String(failure?.error ?? "").includes("insufficient_evidence")) {
           setTe(tc("kbInsufficientEvidence"));
-        } else if (String(data?.error ?? "").endsWith("_kb_unavailable")) {
+        } else if (String(failure?.error ?? "").endsWith("_kb_unavailable")) {
           setTe(tc("kbUnavailable"));
         } else {
           setTe(tc("reqFailed"));
         }
+      } else if (tt === "grammar") {
+        const receipt=typeof data.receipt==="string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(data.receipt)
+          ? data.receipt : undefined;
+        setTr({type:tt,data:{corrected_text:data.result.corrected_text,summary:data.result.summary,
+          tone_assessment:data.result.tone_assessment,receipt}});
+      } else if (tt === "translate" && ((data.result?.target_language !== undefined && data.result.target_language !== targetLanguage) ||
+        typeof data.result?.translated_text !== "string" || !data.result.translated_text.trim() ||
+        data.result.translated_text.trim() === ac)) {
+        setTe(lang === "zh" ? "未取得有效翻譯，請確認目標語言。" : "No verified translation. Check the target language.");
       } else {
         setTr({ type: tt, data: data.result });
       }
     } catch {
-      if (toolReqIdRef.current !== reqId) return;
+      if (!valid()) return;
       setTe(tc("netError"));
     }
-    if (toolReqIdRef.current === reqId) setTl(false);
+    if (valid()) {toolPending.current=false;setTl(false); }
   }
 
   const dis = tl || !hc || isResolved;
@@ -170,7 +255,7 @@ export function AgentToolPanel({
       k: "translate",
       l: tc("translate"),
       i: "🌐",
-      a: () => runTool("translate", { target_language: lang === "zh" ? "en" : "zh-TW" }),
+      a: () => runTool("translate", { target_language: targetLanguage }),
     },
     { k: "grammar", l: tc("grammar"), i: "✏️", a: () => runTool("grammar") },
     { k: "suggest_reply", l: tc("suggestReply"), i: "💬", a: () => runTool("suggest_reply") },
@@ -178,6 +263,25 @@ export function AgentToolPanel({
     { k: "check_policy", l: tc("policyCheck"), i: "🛡️", a: () => runTool("check_policy") },
   ];
 
+  const visibleResult=validResult()?tr:null;
+  // Only verified, tenant-scoped full-content evidence can be copied into a
+  // human-reviewed draft. The source IDs travel with the excerpt; no automatic
+  // customer send, model call, or claim that historical content is current.
+  const helperEvidence = visibleResult?.type === "knowledge_helper" &&
+    visibleResult.data.status === "available" && Array.isArray(visibleResult.data.evidence)
+      ? (visibleResult.data.evidence as Array<{label?:unknown;source_type?:unknown;chunk_type?:unknown;content?:unknown;document_id?:unknown;chunk_id?:unknown}>)
+          .find(e => e.chunk_type === "full_content" &&
+            typeof e.document_id === "string" && e.document_id.length > 0 &&
+            typeof e.chunk_id === "string" && e.chunk_id.length > 0 &&
+            typeof e.content === "string" && e.content.trim().length > 0)
+      : undefined;
+  const helperEvidenceDraft = helperEvidence
+    ? (lang === "zh" ? "【知識庫資料草稿 — 發送前請由真人核實】\n" : "[Knowledge evidence draft — human review required before sending]\n") +
+      (helperEvidence.content as string).trim().slice(0, 1200) +
+      (lang === "zh" ? "\n\n資料來源：" : "\n\nSource: ") +
+      String(helperEvidence.label ?? "Knowledge Base").slice(0, 100) +
+      " (Document: " + helperEvidence.document_id + " · Chunk: " + helperEvidence.chunk_id + ")"
+    : null;
   return (
     <div
       style={{
@@ -202,7 +306,18 @@ export function AgentToolPanel({
         }}
       >
         {tc("panelTitle")}
+        <details style={{fontWeight:400, fontSize:11}}>
+          <summary>{lang === "zh" ? "搜尋知識庫用的對話編號" : "Conversation number for knowledge search"}</summary>
+          <code style={{userSelect:"all",overflowWrap:"anywhere"}}>{conversationId}</code>
+        </details>
       </div>
+      <button type="button" role="switch" aria-checked={boundedToolMode}
+        disabled={tl} aria-label={lang === "zh" ? "同意使用 AI 一次" : "Allow one AI request"}
+        onClick={() => setBoundedToolMode(value => !value)}
+        className="flex items-center gap-2 px-3 py-2 text-left text-[11px] disabled:opacity-60">
+        <span aria-hidden="true">{boundedToolMode ? "☑" : "□"}</span>
+        {lang === "zh" ? "每次只請 AI 處理一次，費用按實際用量計算。" : "Each AI request runs once. Charges depend on usage."}
+      </button>
       {isResolved ? (
         <div style={{ padding: "20px 10px", textAlign: "center", color: "#9ca3af", fontSize: 11.5 }}>
           {tc("resolved")}
@@ -318,6 +433,15 @@ export function AgentToolPanel({
               flexShrink: 0,
             }}
           >
+            <label style={{width:"100%",fontSize:12}}>
+              {lang === "zh" ? "翻譯至 " : "Translate to "}
+              <select value={targetChoice} disabled={tl}
+                onChange={e => setTargetChoice(e.target.value === "en" ? "en" : e.target.value === "zh-TW" ? "zh-TW" : "auto")}>
+                <option value="auto">{lang === "zh" ? "自動" : "Auto"} → {autoTarget === "en" ? "English" : "繁體中文"}</option>
+                <option value="en">English</option>
+                <option value="zh-TW">繁體中文</option>
+              </select>
+            </label>
             {TOOLS.map((t) => (
               <button
                 key={t.k}
@@ -345,6 +469,9 @@ export function AgentToolPanel({
         </>
       )}
       <div style={{ flex: 1, overflowY: "auto", padding: "8px 12px", fontSize: 11 }}>
+        {autoLoadHandoffContext && <button type="button" disabled={handoffLoading || convStatus === "resolved"} onClick={() => void prepareHandoffContext()}>
+          {lang === "zh" ? "AI 準備交接內容" : "Prepare handoff context with AI"}
+        </button>}
         {autoLoadHandoffContext && (handoffLoading || handoffContext) && (
           <div style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 10, marginBottom: 10, background: "#fafafa" }}>
             <div style={{ fontWeight: 700, marginBottom: 6 }}>Warm Handoff Context / 真人接手摘要</div>
@@ -362,12 +489,12 @@ export function AgentToolPanel({
             <div style={{ marginTop: 8, fontWeight: 600 }}>Relevant Policy</div>
             {(handoffContext?.policy?.evidence || []).length ? ((handoffContext?.policy?.evidence ?? []) as any[]).map((x: any, i: number) => <div key={`hp-${i}`} style={{ marginTop: 4, padding: 6, background: "#fff", borderRadius: 5 }}>{x.content}</div>) : <div style={{ color: "#888" }}>No matching verified policy evidence.</div>}
             <div style={{ marginTop: 8, fontWeight: 600 }}>Suggested Replies</div>
-            {(handoffContext?.suggested_replies || []).length ? ((handoffContext?.suggested_replies ?? []) as any[]).map((x: any, i: number) => <div key={`hs-${i}`} style={{ marginTop: 5, padding: 6, background: "#fff", borderRadius: 5 }}><div>{x.content}</div><button onClick={() => onUseDraft(String(x.content))} style={{ marginTop: 4, fontSize: 10, padding: "3px 7px" }}>Use in Draft</button></div>) : <div style={{ color: "#888" }}>No grounded draft available.</div>}
+            {(handoffContext?.suggested_replies || []).length ? ((handoffContext?.suggested_replies ?? []) as any[]).map((x: any, i: number) => <div key={`hs-${i}`} style={{ marginTop: 5, padding: 6, background: "#fff", borderRadius: 5 }}><div>{x.content}</div><button onClick={() => {if(handoffSnapshot.current?.key===JSON.stringify([latestInputs.current.scope,latestInputs.current.revision]) && handoffSnapshot.current?.draft===latestInputs.current.draft && convStatus!=="resolved")onUseDraft(String(x.content));}} style={{ marginTop: 4, fontSize: 10, padding: "3px 7px" }}>Use in Draft</button></div>) : <div style={{ color: "#888" }}>No grounded draft available.</div>}
           </div>
         )}
         {tl && <div style={{ textAlign: "center", color: "#888", padding: 14 }}>{tc("processing")}</div>}
         {te && <div style={{ color: "#ef4444", padding: "4px 0" }}>{te}</div>}
-        {tr?.type === "translate" && (
+        {visibleResult?.type === "translate" && (
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 600, color: "#2563eb", marginBottom: 4 }}>
               {tc("transResult")}
@@ -381,10 +508,10 @@ export function AgentToolPanel({
                 lineHeight: 1.5,
               }}
             >
-              {String(tr.data.translated_text)}
+              {String(visibleResult.data.translated_text)}
             </div>
             <button
-              onClick={() => onUseDraft(String(tr.data.translated_text))}
+              onClick={() => useResult(String(visibleResult.data.translated_text))}
               style={{
                 marginTop: 4,
                 fontSize: 10.5,
@@ -401,9 +528,11 @@ export function AgentToolPanel({
             </button>
           </div>
         )}
-        {tr?.type === "grammar" && (
+        {visibleResult?.type === "grammar" && (
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 600, color: "#16a34a", marginBottom: 4 }}>{tc("gramResult")}</div>
+            {typeof visibleResult.data.receipt === "string" &&
+              <small style={{userSelect:"all"}}>Ref {visibleResult.data.receipt.slice(0,12)}</small>}
             <div
               style={{
                 background: "#f0fdf4",
@@ -413,13 +542,13 @@ export function AgentToolPanel({
                 lineHeight: 1.5,
               }}
             >
-              {String(tr.data.corrected_text)}
+              {String(visibleResult.data.corrected_text)}
             </div>
             <div style={{ fontSize: 10, color: "#888", marginTop: 3 }}>
-              {String(tr.data.summary)} · {String(tr.data.tone_assessment)}
+              {String(visibleResult.data.summary)} · {String(visibleResult.data.tone_assessment)}
             </div>
             <button
-              onClick={() => onUseDraft(String(tr.data.corrected_text))}
+              onClick={() => useResult(String(visibleResult.data.corrected_text))}
               style={{
                 marginTop: 4,
                 fontSize: 10.5,
@@ -436,42 +565,51 @@ export function AgentToolPanel({
             </button>
           </div>
         )}
-        {tr?.type === "suggest_reply" && (
+        {visibleResult?.type === "suggest_reply" && (
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 600, color: "#7c3aed", marginBottom: 4 }}>{tc("suggestResult")}</div>
-            {Array.isArray(tr.data.suggestions) && (tr.data.suggestions as Array<{ content: string; tone_label: string }>).map((s, i) => (
+            {Array.isArray(visibleResult.data.suggestions) && (visibleResult.data.suggestions as Array<{ content: string; tone_label: string }>).map((s, i) => (
               <div key={i} style={{ background: "#faf5ff", border: "1px solid #e9d5ff", borderRadius: 5, padding: 6, marginBottom: 5 }}>
                 <div style={{ fontSize: 9.5, fontWeight: 700, color: "#7c3aed", marginBottom: 3 }}>{s.tone_label}</div>
                 <div style={{ fontSize: 10.5, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{s.content}</div>
-                <button onClick={() => onUseDraft(s.content)} style={{ marginTop: 4, fontSize: 10.5, padding: "3px 9px", borderRadius: 4, border: "1px solid #7c3aed", background: "#faf5ff", color: "#7c3aed", cursor: "pointer", fontWeight: 600 }}>{tc("useInDraft")}</button>
+                <button onClick={() => useResult(s.content)} style={{ marginTop: 4, fontSize: 10.5, padding: "3px 9px", borderRadius: 4, border: "1px solid #7c3aed", background: "#faf5ff", color: "#7c3aed", cursor: "pointer", fontWeight: 600 }}>{tc("useInDraft")}</button>
               </div>
             ))}
           </div>
         )}
-        {tr?.type === "knowledge_helper" && (
+        {visibleResult?.type === "knowledge_helper" && (
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 600, color: "#7c3aed", marginBottom: 4 }}>{tc("knowledgeResult")}</div>
-            {String(tr.data.orientation_summary ?? "") && (
+            {String(visibleResult.data.orientation_summary ?? "") && (
               <div style={{ background: "#faf5ff", border: "1px solid #e9d5ff", borderRadius: 5, padding: 6, marginBottom: 5, lineHeight: 1.5 }}>
-                {String(tr.data.orientation_summary)}
+                {String(visibleResult.data.orientation_summary)}
               </div>
             )}
-            {Array.isArray(tr.data.evidence) && (tr.data.evidence as Array<{ label: string; source_type: string; chunk_type: string; content: string }>).map((e, i) => (
-              <div key={i} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 5, padding: 6, marginBottom: 4 }}>
+            {Array.isArray(visibleResult.data.evidence) && (visibleResult.data.evidence as Array<{ label: string; source_type: string; chunk_type: string; content: string; document_id?: string | null; chunk_id?: string | null }>).map((e, i) => (
+              <div key={i} data-document-id={e.document_id ?? undefined} data-chunk-id={e.chunk_id ?? undefined} style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 5, padding: 6, marginBottom: 4 }}>
                 <div style={{ fontSize: 9.5, fontWeight: 700, color: "#64748b", marginBottom: 3 }}>{e.label} · {e.source_type} · {e.chunk_type}</div>
+                <div role="status" style={{ fontSize: 9, overflowWrap: "anywhere", color: "#475569", marginBottom: 3 }}>{e.document_id && e.chunk_id ? `Document: ${e.document_id} · Chunk: ${e.chunk_id}` : "Source identifiers unavailable — verify citation lineage before use."}</div>
                 <div style={{ fontSize: 10.5, lineHeight: 1.5, whiteSpace: "pre-wrap" }}>{e.content}</div>
               </div>
             ))}
-            {String(tr.data.status ?? "") === "insufficient_evidence" && <div style={{ color: "#92400e" }}>{tc("kbInsufficientEvidence")}</div>}
+            {String(visibleResult.data.status ?? "") === "insufficient_evidence" && <div style={{ color: "#92400e" }}>{tc("kbInsufficientEvidence")}</div>}
+            {helperEvidenceDraft && (
+              <button type="button" disabled={isResolved} onClick={() => useResult(helperEvidenceDraft)}
+                style={{ marginTop: 6, fontSize: 10.5, padding: "4px 9px", borderRadius: 4,
+                  border: "1px solid #7c3aed", background: "#faf5ff",
+                  color: "#7c3aed", cursor: "pointer", fontWeight: 600 }}>
+                {tc("useInDraft")}
+              </button>
+            )}
           </div>
         )}
-        {tr?.type === "check_policy" && (
+        {visibleResult?.type === "check_policy" && (
           <div>
             <div style={{ fontSize: 10.5, fontWeight: 600, color: "#0f766e", marginBottom: 4 }}>{tc("policyResult")}</div>
             <div style={{ background: "#f0fdfa", border: "1px solid #99f6e4", borderRadius: 5, padding: 6, lineHeight: 1.5 }}>
-              <strong>{String(tr.data.status ?? "unknown")}</strong> — {String(tr.data.summary ?? "")}
+              <strong>{String(visibleResult.data.status ?? "unknown")}</strong> — {String(visibleResult.data.summary ?? "")}
             </div>
-            {Array.isArray(tr.data.issues) && (tr.data.issues as Array<{ excerpt: string; policy_label: string; severity: string }>).map((i, n) => (
+            {Array.isArray(visibleResult.data.issues) && (visibleResult.data.issues as Array<{ excerpt: string; policy_label: string; severity: string }>).map((i, n) => (
               <div key={n} style={{ marginTop: 4, background: "#fff7ed", border: "1px solid #fed7aa", borderRadius: 5, padding: 6 }}>
                 <div style={{ fontSize: 9.5, fontWeight: 700 }}>{i.severity} · {i.policy_label}</div>
                 <div style={{ fontSize: 10.5, marginTop: 2 }}>{i.excerpt}</div>

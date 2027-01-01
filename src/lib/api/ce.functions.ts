@@ -1,3 +1,4 @@
+import {hkBoundary} from "@/lib/console/hk-day";
 /**
  * Conversation Evaluation server functions — Task 1 Conversation-First Core.
  *
@@ -285,8 +286,8 @@ const listConvInput = z.object({
   pill: z.enum(["all", "evaluated", "not_evaluated", "needs_review"]).default("all"),
   search: z.string().trim().max(200).optional(),
   severity: z.enum(["critical", "high", "medium", "low"]).optional(),
-  fromDate: z.string().optional(),
-  toDate: z.string().optional(),
+  fromDate: z.string().date().optional(),
+  toDate: z.string().date().optional(),
   limit: z.number().int().min(1).max(500).optional(),
 });
 
@@ -306,8 +307,8 @@ export const listConversationsForCeFn = createServerFn({ method: "GET" })
         )
         .order("updated_at", { ascending: false })
         .range(from, to);
-      if (data.fromDate) q = q.gte("created_at", data.fromDate);
-      if (data.toDate) q = q.lte("created_at", data.toDate);
+      if (data.fromDate) q = q.gte("created_at", hkBoundary(data.fromDate));
+      if (data.toDate) q = q.lt("created_at", hkBoundary(data.toDate,true));
       return q;
     }, "conversations");
     if (!convResult.ok) return { ok: false, error: convResult.error };
@@ -752,8 +753,8 @@ export const listCeEvaluationsFn = createServerFn({ method: "GET" })
       tab: z.enum(["all", "needs_review", "training_ready", "trained"]).default("all"),
       search: z.string().trim().max(200).optional(),
       severity: z.enum(["critical", "high", "medium", "low"]).optional(),
-      fromDate: z.string().optional(),
-      toDate: z.string().optional(),
+      fromDate: z.string().date().optional(),
+      toDate: z.string().date().optional(),
       limit: z.number().int().min(1).max(200).default(50),
     }),
   )
@@ -985,18 +986,7 @@ export const createCeQaCaseFn = createServerFn({ method: "POST" })
         : { ok: false, error: String(out.result ?? "create_failed") };
     }
 
-    const { data: result, error } = await loose.rpc("ce_create_qa_case", {
-      p_evaluation_id: data.evaluationId,
-      p_expected_conversation_id: data.conversationId,
-      p_title: data.title,
-      p_description: data.description ?? null,
-      p_priority: data.priority,
-    });
-    if (error) return { ok: false, error: error.message };
-    const out = (result ?? {}) as Record<string, unknown>;
-    return ["success", "already_exists"].includes(String(out.result ?? ""))
-      ? { ok: true, data: out }
-      : { ok: false, error: String(out.result ?? "create_failed") };
+    return { ok: false, error: "local_evaluation_required" };
   });
 
 export const recordCeRootCauseFn = createServerFn({ method: "POST" })
@@ -1040,16 +1030,5 @@ export const recordCeRootCauseFn = createServerFn({ method: "POST" })
         : { ok: false, error: String(out.result ?? "record_failed") };
     }
 
-    const { data: result, error } = await loose.rpc("ce_record_root_cause", {
-      p_evaluation_id: data.evaluationId,
-      p_expected_conversation_id: data.conversationId,
-      p_category: data.category,
-      p_summary: data.summary,
-      p_evidence: [],
-    });
-    if (error) return { ok: false, error: error.message };
-    const out = (result ?? {}) as Record<string, unknown>;
-    return String(out.result ?? "") === "success"
-      ? { ok: true, data: out }
-      : { ok: false, error: String(out.result ?? "record_failed") };
+    return { ok: false, error: "local_evaluation_required" };
   });

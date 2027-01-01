@@ -1,0 +1,1785 @@
+[
+ {
+  "name": "_ce_enforce_conversation_company",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "_ce_exists",
+  "args": [
+   "p_kind",
+   "p_ident"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "_ce_facl",
+  "args": [
+   "p_sig"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "_ce_ledger",
+  "args": [
+   "p_kind",
+   "p_ident",
+   "p_disp",
+   "p_def",
+   "p_owner",
+   "p_acl",
+   "p_rls"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "_ce_rls",
+  "args": [
+   "p_table"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "_ce_snapshot_immutable",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "agent_send_attachment_tx",
+  "args": [
+   "p_conversation_id",
+   "p_agent_id",
+   "p_content_type",
+   "p_storage_path",
+   "p_original_name",
+   "p_mime_type",
+   "p_size_bytes",
+   "p_agent_name"
+  ],
+  "required": 7,
+  "status": "live"
+ },
+ {
+  "name": "agent_send_reply_tx",
+  "args": [
+   "p_conversation_id",
+   "p_agent_id",
+   "p_content",
+   "p_agent_name"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "agent_send_reply_tx",
+  "args": [
+   "p_conversation_id",
+   "p_agent_id",
+   "p_content",
+   "p_agent_name",
+   "p_client_request_id"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "assign_conversation_tx",
+  "args": [
+   "p_conversation_id",
+   "p_target_agent_id",
+   "p_actor_agent_id",
+   "p_expected_status",
+   "p_expected_owner"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "c2_commit_closure_tx",
+  "args": [
+   "p_conversation_id",
+   "p_company_id",
+   "p_source_message_id",
+   "p_expected_commerce_revision",
+   "p_content",
+   "p_metadata"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "c2_populate_handoff_package_tg",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_commit_conversation_memory_tx",
+  "args": [
+   "p_conversation_id",
+   "p_company_id",
+   "p_source_message_id",
+   "p_expected_commerce_revision",
+   "p_expected_memory_revision",
+   "p_memory",
+   "p_markdown_projection",
+   "p_updated_from_turn"
+  ],
+  "required": 8,
+  "status": "live"
+ },
+ {
+  "name": "c3_deterministic_kb_search",
+  "args": [
+   "p_company_id",
+   "p_tenant_id",
+   "p_market",
+   "p_locale",
+   "p_query",
+   "p_limit"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "c3_enforce_conversation_memory_lineage_tg",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_enrich_handoff_from_memory_tg",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_finalize_memory_reply_tx",
+  "args": [
+   "p_conversation_id",
+   "p_company_id",
+   "p_source_message_id",
+   "p_reply_message_id",
+   "p_expected_memory_revision",
+   "p_expected_memory_hash",
+   "p_memory",
+   "p_markdown_projection"
+  ],
+  "required": 8,
+  "status": "live"
+ },
+ {
+  "name": "c3_saved_response_revision",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_bind_conversation",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_claim_feedback_delivery",
+  "args": [
+   "p_company_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_evaluation_learning_guard",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_execution_status",
+  "args": [
+   "p_run_id",
+   "p_revision",
+   "p_company_id"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_feedback_company",
+  "args": [
+   "p_roles"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_feedback_config_context",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_feedback_request_guard",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_finalize_dispatch",
+  "args": [
+   "p_run_id",
+   "p_company_id",
+   "p_identity",
+   "p_state",
+   "p_status",
+   "p_input",
+   "p_output"
+  ],
+  "required": 7,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_isolation_fingerprint",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_learning_excluded",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_learning_sink_guard",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_lease_authority",
+  "args": [
+   "p_company_id",
+   "p_revision",
+   "p_lease",
+   "p_conversation_id"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_register_channel_guard",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_reserve_dispatch",
+  "args": [
+   "p_run_id",
+   "p_revision",
+   "p_company_id",
+   "p_conversation_id",
+   "p_operation",
+   "p_slot",
+   "p_identity",
+   "p_request_hash",
+   "p_provider",
+   "p_purpose",
+   "p_model",
+   "p_attempt",
+   "p_input_ceiling",
+   "p_output_ceiling",
+   "p_cost_microusd"
+  ],
+  "required": 15,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_save_feedback_config",
+  "args": [
+   "p_patch"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "c3_uat_schedule_feedback",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_activate_evaluation_methodology_v1",
+  "args": [
+   "p_contract_version",
+   "p_prompt_version",
+   "p_prompt_hash",
+   "p_scoring_config_hash",
+   "p_evaluator_schema_hash",
+   "p_mark_existing_stale"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "ce_activate_scheduler_v1",
+  "args": [
+   "p_worker_url"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_automation_initiate_canonical_v1",
+  "args": [
+   "p_job_id",
+   "p_contract_version",
+   "p_input_snapshot_hash",
+   "p_bundle_hash",
+   "p_kb_snapshot_id",
+   "p_policy_snapshot_id",
+   "p_grounding_manifest",
+   "p_model_version",
+   "p_prompt_version",
+   "p_source_deployment"
+  ],
+  "required": 10,
+  "status": "live"
+ },
+ {
+  "name": "ce_automation_initiate_local_v1",
+  "args": [
+   "p_job_id",
+   "p_contract_version",
+   "p_input_snapshot_hash",
+   "p_bundle_hash",
+   "p_model_version",
+   "p_prompt_version",
+   "p_source_deployment"
+  ],
+  "required": 7,
+  "status": "live"
+ },
+ {
+  "name": "ce_claim_evaluation_jobs_v1",
+  "args": [
+   "p_worker_id",
+   "p_limit"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_claim_specific_job_v1",
+  "args": [
+   "p_job_id",
+   "p_worker_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "ce_company_elevated",
+  "args": [
+   "p_company_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_company_read",
+  "args": [
+   "p_company_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_complete_job_v1",
+  "args": [
+   "p_job_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_conversation_evaluable_v1",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_copy_evaluation_fingerprint_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_create_local_qa_case_v1",
+  "args": [
+   "p_evaluation_id",
+   "p_expected_conversation_id",
+   "p_title",
+   "p_description",
+   "p_priority"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "ce_current_evaluation_fingerprint",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_deactivate_scheduler_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_dispatch_realtime_evaluation_v1",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_enqueue_current_snapshot_v1",
+  "args": [
+   "p_conversation_id",
+   "p_source",
+   "p_available_at"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "ce_enqueue_evaluation_v1",
+  "args": [
+   "p_conversation_id",
+   "p_snapshot_hash",
+   "p_evaluation_fingerprint",
+   "p_expected_revision",
+   "p_source",
+   "p_available_at"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "ce_fail_job_v1",
+  "args": [
+   "p_job_id",
+   "p_error_code"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "ce_finalize_evaluation_freshness_v1",
+  "args": [
+   "p_conversation_id",
+   "p_evaluation_id",
+   "p_evaluation_source",
+   "p_snapshot_hash",
+   "p_evaluation_fingerprint",
+   "p_expected_revision",
+   "p_success_at"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "ce_is_flag_enabled",
+  "args": [
+   "p_key"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_legacy_qa_company_guard",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_local_actor_can_evaluate",
+  "args": [
+   "p_user_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_local_actor_can_review",
+  "args": [
+   "p_user_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_mark_evaluation_dirty",
+  "args": [
+   "p_conversation_id",
+   "p_activity_at"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_message_evaluation_dirty_trigger",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_purge_expired_snapshots",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_realtime_assistant_message_trigger_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_reap_expired_jobs_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_record_local_root_cause_v1",
+  "args": [
+   "p_evaluation_id",
+   "p_expected_conversation_id",
+   "p_category",
+   "p_summary",
+   "p_evidence"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "ce_resolved_priority_trigger_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_runtime_conversation_company",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_scheduler_enqueue_due_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_scheduler_http_tick_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_trigger_snapshot_hash_v1",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "ce_verified_correction_priority_trigger_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "ce_verify_worker_token_v1",
+  "args": [
+   "p_token"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "check_conv_assignment_invariant",
+  "args": [
+   "p_conv_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "claim_feedback_delivery_tx",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "claim_pr6b_kb_finalize_tx",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "claim_pr6b_kb_sync_tx",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "commit_ai_reply_tx",
+  "args": [
+   "p_conversation_id",
+   "p_source_message_id",
+   "p_content",
+   "p_metadata"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "complete_evaluation",
+  "args": [
+   "p_attempt_id",
+   "p_scores"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "complete_evaluation_v2",
+  "args": [
+   "p_attempt_id",
+   "p_scores",
+   "p_details",
+   "p_bundle_hash",
+   "p_snapshot",
+   "p_derived"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "complete_local_evaluation_v1",
+  "args": [
+   "p_attempt_id",
+   "p_scores",
+   "p_details",
+   "p_bundle_hash",
+   "p_snapshot",
+   "p_derived"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "complete_widget_feedback_delivery_tx",
+  "args": [
+   "p_feedback_request_id",
+   "p_conversation_id",
+   "p_company_id",
+   "p_token_hash",
+   "p_token_created_at",
+   "p_token_expires_at",
+   "p_sent_at",
+   "p_feedback_link",
+   "p_rating_type",
+   "p_contract_version"
+  ],
+  "required": 10,
+  "status": "live"
+ },
+ {
+  "name": "create_widget_session_tx",
+  "args": [
+   "p_channel_id",
+   "p_session_token",
+   "p_visitor_fingerprint",
+   "p_visitor_metadata",
+   "p_page_url"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "enforce_agent_sender_identity",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "enforce_conversation_commerce_state_lineage_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "enqueue_attachment_delete_before_locator_delete",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "explicit_handoff_tx",
+  "args": [
+   "p_conversation_id",
+   "p_safe_reply_content",
+   "p_source_message_id"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "fail_evaluation",
+  "args": [
+   "p_attempt_id",
+   "p_error"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "fail_local_evaluation_v1",
+  "args": [
+   "p_attempt_id",
+   "p_error"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "finalize_local_evaluation_tenant_scope_v1",
+  "args": [
+   "p_company_id",
+   "p_actor_user_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "find_auth_user_by_email",
+  "args": [
+   "p_email"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "finish_feedback_delivery_tx",
+  "args": [
+   "p_feedback_request_id",
+   "p_outcome",
+   "p_delivery_error_type",
+   "p_token_hash",
+   "p_token_created_at",
+   "p_token_expires_at",
+   "p_sent_at"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "finish_pr6b_kb_finalize_tx",
+  "args": [
+   "p_publish_state_id",
+   "p_outcome",
+   "p_error"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "finish_pr6b_kb_sync_tx",
+  "args": [
+   "p_training_link_id",
+   "p_success",
+   "p_remote_ref",
+   "p_error"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "get_human_support_queue_snapshot",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "has_company_role",
+  "args": [
+   "p_company_id",
+   "p_user_id",
+   "p_role"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "has_role",
+  "args": [
+   "_user_id",
+   "_role"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "hf3_capture_workload_snapshot_tx",
+  "args": [
+   "p_company_id",
+   "p_intent_key",
+   "p_period_start",
+   "p_period_end",
+   "p_snapshot_label"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "hf3_claim_training_outbox_tx",
+  "args": [
+   "p_max_batch"
+  ],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "hf3_compare_workload_snapshots_tx",
+  "args": [
+   "p_before_id",
+   "p_after_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "hf3_discrepancy_refresh_trigger",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "hf3_evaluation_refresh_trigger",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "hf3_feedback_quality_score",
+  "args": [
+   "p_rating_type",
+   "p_rating"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "hf3_feedback_refresh_trigger",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "hf3_finish_training_outbox_tx",
+  "args": [
+   "p_outbox_id",
+   "p_success",
+   "p_error"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "hf3_handoff_refresh_trigger",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "hf3_record_closed_loop_proof_tx",
+  "args": [
+   "p_learning_case_id",
+   "p_after_conversation_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "hf3_refresh_learning_case_legacy_tx",
+  "args": [
+   "p_evaluation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "hf3_refresh_learning_case_tx",
+  "args": [
+   "p_evaluation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "hf3_training_link_refresh_trigger",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "initiate_evaluation",
+  "args": [
+   "p_conversation_id",
+   "p_contract_version",
+   "p_kb_snapshot_id",
+   "p_policy_snapshot_id",
+   "p_model_version",
+   "p_prompt_version",
+   "p_input_snapshot_hash",
+   "p_initiated_by",
+   "p_source_deployment"
+  ],
+  "required": 9,
+  "status": "live"
+ },
+ {
+  "name": "initiate_evaluation_v2",
+  "args": [
+   "p_conversation_id",
+   "p_contract_version",
+   "p_kb_snapshot_id",
+   "p_policy_snapshot_id",
+   "p_model_version",
+   "p_prompt_version",
+   "p_input_snapshot_hash",
+   "p_bundle_hash",
+   "p_grounding_manifest",
+   "p_initiated_by",
+   "p_source_deployment"
+  ],
+  "required": 11,
+  "status": "live"
+ },
+ {
+  "name": "initiate_local_evaluation_v1",
+  "args": [
+   "p_conversation_id",
+   "p_contract_version",
+   "p_input_snapshot_hash",
+   "p_bundle_hash",
+   "p_model_version",
+   "p_prompt_version",
+   "p_initiated_by",
+   "p_source_deployment"
+  ],
+  "required": 8,
+  "status": "live"
+ },
+ {
+  "name": "is_company_member",
+  "args": [
+   "p_company_id",
+   "p_user_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "is_staff",
+  "args": [
+   "_user_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "kb_binding_dev_bootstrap_v1",
+  "args": [
+   "p_actor",
+   "p_target",
+   "p_tenant",
+   "p_display_name",
+   "p_new_key",
+   "p_request_id"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "kb_binding_invite_grant_v1",
+  "args": [
+   "p_actor",
+   "p_company",
+   "p_invited_user",
+   "p_role"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "kb_binding_secret_v1",
+  "args": [
+   "p_company",
+   "p_tenant"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "kb_binding_write_self_v1",
+  "args": [
+   "p_company",
+   "p_tenant",
+   "p_kb_company",
+   "p_active",
+   "p_expected_revision",
+   "p_new_key",
+   "p_probe"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "kb_binding_write_v1",
+  "args": [
+   "p_actor",
+   "p_company",
+   "p_tenant",
+   "p_kb_company",
+   "p_active",
+   "p_expected_revision",
+   "p_new_key"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "kb_fallback_handoff_tx",
+  "args": [
+   "p_conversation_id",
+   "p_safe_reply_content",
+   "p_branch_tag",
+   "p_source_message_id"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "pr6_enqueue_canonical_evaluation",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "pr7_ce_canonical_company",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "pr7_ce_guard_evaluation_lineage",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "pr7_ce_guard_outbox_lineage",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "pr7_ce_guard_snapshot_lineage",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "process_feedback_delivery_batch_tx",
+  "args": [
+   "p_max_batch"
+  ],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "r5_agent_directory",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "r5_feedback_response",
+  "args": [
+   "p_token_hash",
+   "p_describe",
+   "p_rating",
+   "p_feedback_text",
+   "p_answers"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "r5_feedback_settings",
+  "args": [
+   "p_company",
+   "p_patch"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "r5_feedback_state",
+  "args": [
+   "p_ticket"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "r6_setting_audit",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "r6_ticket_channel",
+  "args": [
+   "p_ticket"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "reap_stale_evaluation_attempts",
+  "args": [
+   "p_older_than"
+  ],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "rebind_local_evaluations_v1",
+  "args": [
+   "p_company_id",
+   "p_actor_user_id",
+   "p_rebind_run_id"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "receive_widget_attachment_tx",
+  "args": [
+   "p_conversation_id",
+   "p_session_token",
+   "p_content_type",
+   "p_storage_path",
+   "p_original_name",
+   "p_mime_type",
+   "p_size_bytes"
+  ],
+  "required": 7,
+  "status": "live"
+ },
+ {
+  "name": "receive_widget_attachment_tx",
+  "args": [
+   "p_conversation_id",
+   "p_session_token",
+   "p_content_type",
+   "p_storage_path",
+   "p_original_name",
+   "p_mime_type",
+   "p_size_bytes",
+   "p_client_message_id"
+  ],
+  "required": 8,
+  "status": "live"
+ },
+ {
+  "name": "receive_widget_message_tx",
+  "args": [
+   "p_conversation_id",
+   "p_session_token",
+   "p_content"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "receive_widget_message_tx",
+  "args": [
+   "p_conversation_id",
+   "p_session_token",
+   "p_content",
+   "p_client_message_id"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "record_coachai_training_result_tx",
+  "args": [
+   "p_contract_version",
+   "p_evaluation_id",
+   "p_company_id",
+   "p_idempotency_key",
+   "p_decision",
+   "p_remote_ref",
+   "p_result"
+  ],
+  "required": 7,
+  "status": "live"
+ },
+ {
+  "name": "required_escalation_clarification_tx",
+  "args": [
+   "p_conversation_id",
+   "p_source_message_id",
+   "p_escalation_rule",
+   "p_clarification_content",
+   "p_reason_code"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "required_escalation_clarification_tx",
+  "args": [
+   "p_conversation_id",
+   "p_source_message_id",
+   "p_escalation_rule",
+   "p_clarification_content",
+   "p_reason_code",
+   "p_metadata"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "required_escalation_handoff_tx",
+  "args": [
+   "p_conversation_id",
+   "p_source_message_id",
+   "p_escalation_rule",
+   "p_priority",
+   "p_safe_reply_content",
+   "p_reason_code"
+  ],
+  "required": 6,
+  "status": "live"
+ },
+ {
+  "name": "return_to_ai_tx",
+  "args": [
+   "p_conversation_id",
+   "p_actor_agent_id",
+   "p_expected_status",
+   "p_expected_owner"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "review_evaluation",
+  "args": [
+   "p_evaluation_id",
+   "p_expected_conversation_id",
+   "p_decision",
+   "p_note"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "review_local_evaluation_v1",
+  "args": [
+   "p_evaluation_id",
+   "p_expected_conversation_id",
+   "p_decision",
+   "p_note"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_agent_profile",
+  "args": [
+   "p_agent_id",
+   "p_changes"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_agent_profile",
+  "args": [
+   "p_agent_id",
+   "p_display_name",
+   "p_avatar_url"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_channel_config",
+  "args": [
+   "p_channel_config_id",
+   "p_is_active",
+   "p_allowed_origins"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_channel_config",
+  "args": [
+   "p_channel_id",
+   "p_changes"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_feedback_config",
+  "args": [
+   "p_feedback_config_id",
+   "p_is_active",
+   "p_delay_minutes",
+   "p_config"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_widget_config",
+  "args": [
+   "p_widget_config_id",
+   "p_name",
+   "p_header_title",
+   "p_welcome_message",
+   "p_placeholder_text",
+   "p_primary_color",
+   "p_logo_url",
+   "p_is_active"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "rpc_update_widget_config",
+  "args": [
+   "p_widget_id",
+   "p_changes"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "s0_handoff_tx",
+  "args": [
+   "p_conversation_id",
+   "p_safe_reply_content",
+   "p_source_message_id",
+   "p_failure_type"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "safe_add_agent",
+  "args": [
+   "p_caller_id",
+   "p_target_user_id",
+   "p_app_role",
+   "p_display_name"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "safe_change_role",
+  "args": [
+   "p_caller_id",
+   "p_target_user_id",
+   "p_new_app_role"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "safe_deactivate_agent",
+  "args": [
+   "p_caller_id",
+   "p_target_agent_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "safe_reactivate_agent",
+  "args": [
+   "p_caller_id",
+   "p_target_agent_id",
+   "p_app_role"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "set_conversation_resolution_tx",
+  "args": [
+   "p_conversation_id",
+   "p_company_id",
+   "p_actor_user_id",
+   "p_actor_agent_id",
+   "p_target_state",
+   "p_reason"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "submit_feedback_response_tx",
+  "args": [
+   "p_token_hash",
+   "p_rating",
+   "p_feedback_text"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "sync_human_support_queue_from_conversation",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "takeover_conversation_tx",
+  "args": [
+   "p_conversation_id",
+   "p_agent_id",
+   "p_expected_status",
+   "p_expected_owner"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "task22_fill_hallucination_quality_v1",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "tenant_find_auth_user_by_email",
+  "args": [
+   "p_caller_id",
+   "p_company_id",
+   "p_email"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "tenant_safe_add_agent",
+  "args": [
+   "p_caller_id",
+   "p_company_id",
+   "p_target_user_id",
+   "p_app_role",
+   "p_display_name"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "tenant_safe_change_role",
+  "args": [
+   "p_caller_id",
+   "p_company_id",
+   "p_target_user_id",
+   "p_new_app_role"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "tenant_safe_deactivate_agent",
+  "args": [
+   "p_caller_id",
+   "p_company_id",
+   "p_target_agent_id"
+  ],
+  "required": 3,
+  "status": "live"
+ },
+ {
+  "name": "tenant_safe_reactivate_agent",
+  "args": [
+   "p_caller_id",
+   "p_company_id",
+   "p_target_agent_id",
+   "p_app_role"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "transfer_conversation_tx",
+  "args": [
+   "p_conversation_id",
+   "p_from_agent_id",
+   "p_to_agent_id",
+   "p_expected_assigned_agent_id",
+   "p_reason"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "trg_check_assignment_side",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "trg_check_conversation_side",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "upsert_conversation_commerce_state_v1",
+  "args": [
+   "p_conversation_id",
+   "p_company_id",
+   "p_expected_revision",
+   "p_source_message_id",
+   "p_state"
+  ],
+  "required": 5,
+  "status": "live"
+ },
+ {
+  "name": "verified_human_response",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_authorize",
+  "args": [
+   "p_conversation_id",
+   "p_session_token"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_bootstrap",
+  "args": [
+   "p_channel_id",
+   "p_request_id"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_context",
+  "args": [
+   "p_conversation_id",
+   "p_session_token"
+  ],
+  "required": 2,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_excluded",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_message_tx",
+  "args": [
+   "p_conversation_id",
+   "p_session_token",
+   "p_content",
+   "p_client_message_id"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_receive_base",
+  "args": [
+   "p_conversation_id",
+   "p_session_token",
+   "p_content",
+   "p_client_message_id"
+  ],
+  "required": 4,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_seal",
+  "args": [],
+  "required": 0,
+  "status": "live"
+ },
+ {
+  "name": "widget_control_preview_trigger_excluded",
+  "args": [
+   "p_conversation_id"
+  ],
+  "required": 1,
+  "status": "live"
+ },
+ {
+  "name": "recall_message_tx",
+  "args": [
+   "p_message_id",
+   "p_company_id",
+   "p_actor_user_id",
+   "p_actor_agent_id",
+   "p_reason"
+  ],
+  "required": 4,
+  "status": "requires candidate SQL"
+ },
+ {
+  "name": "complete_evaluation_v2_guarded",
+  "args": [
+   "p_attempt_id",
+   "p_scores",
+   "p_details",
+   "p_bundle_hash",
+   "p_snapshot",
+   "p_derived",
+   "p_conversation",
+   "p_company",
+   "p_revision"
+  ],
+  "required": 9,
+  "status": "requires candidate SQL"
+ },
+ {
+  "name": "ce_stop_invalidated_job_v1",
+  "args": [
+   "p_job",
+   "p_attempt",
+   "p_company",
+   "p_conversation",
+   "p_generation",
+   "p_revision",
+   "p_hash",
+   "p_bundle",
+   "p_error"
+  ],
+  "required": 9,
+  "status": "requires candidate SQL"
+ },
+ {
+  "name": "c3_reserve_model_attempt",
+  "args": [
+   "p_company_id",
+   "p_conversation_id",
+   "p_identity",
+   "p_operation_id",
+   "p_provider",
+   "p_purpose",
+   "p_request_sha256"
+  ],
+  "required": 7,
+  "files": [
+   "supabase/functions/_shared/model-attempt-accounting.ts"
+  ],
+  "status": "exception: deferred fetch / isolated accounting endpoint, deployment not verified"
+ },
+ {
+  "name": "c3_finalize_model_attempt",
+  "args": [
+   "p_company_id",
+   "p_run_id",
+   "p_identity",
+   "p_state",
+   "p_http_status"
+  ],
+  "required": 5,
+  "files": [
+   "supabase/functions/_shared/model-attempt-accounting.ts",
+   "supabase/functions/_shared/remote-model-accounting.ts"
+  ],
+  "status": "exception: deferred fetch / isolated accounting endpoint, deployment not verified"
+ },
+ {
+  "name": "c3_nonprod_resolve_secret",
+  "args": [
+   "p_name"
+  ],
+  "required": 1,
+  "files": [
+   "supabase/functions/_shared/nonproduction-secret.ts"
+  ],
+  "status": "exception: restricted to nonproduction host"
+ },
+ {
+  "name": "c3_reserve_model_attempt",
+  "args": [
+   "p_company_id",
+   "p_conversation_id",
+   "p_identity",
+   "p_operation_id",
+   "p_provider",
+   "p_purpose",
+   "p_request_sha256",
+   "p_run_id"
+  ],
+  "required": 8,
+  "files": [
+   "supabase/functions/_shared/remote-model-accounting.ts"
+  ],
+  "status": "exception: deferred fetch / isolated accounting endpoint, deployment not verified"
+ }
+]

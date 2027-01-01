@@ -2,6 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { authorizeChannelConfigScope } from "@/integrations/supabase/channel-config-scope";
+import { withConfigSession } from "@/integrations/supabase/config-session-transport";
 import type { TablesUpdate } from "@/integrations/supabase/types";
 
 export interface LiveChannelConfigRow {
@@ -38,12 +40,7 @@ export interface LiveFeedbackConfigRow {
   delay_minutes: number | null;
   trigger_event: string;
   config: JsonRecord | null;
-  /**
-   * feedback_automation_config is a pre-canonical, company-unbound table: it has
-   * no company_id column. Scope is therefore always null-company until the real
-   * platform binding introduces one.
-   */
-  company_id: null;
+  company_id: string;
 }
 
 
@@ -86,16 +83,10 @@ async function resolveCompanyScope(context: {
   if (companyErr) return { ok: false, error: "company_lookup_failed" };
   if (!company || company.is_active !== true) return { ok: false, error: "company_inactive" };
 
-  const valid = new Set<AppRole>(ROLE_PRECEDENCE);
-  const roles: AppRole[] = [
-    ...new Set<AppRole>(
-      (memberships ?? [])
-        .map((m: any) => String(m.role) as AppRole)
-        .filter((r: AppRole) => valid.has(r)),
-    ),
-  ];
-
-  return { ok: true, data: { companyId, roles } };
+  const authorization = authorizeChannelConfigScope(memberships ?? [], company, ROLE_PRECEDENCE);
+  return authorization.ok
+    ? { ok: true, data: { companyId: authorization.companyId, roles: authorization.roles } }
+    : { ok: false, error: authorization.error };
 }
 
 function requireRole(
@@ -490,14 +481,8 @@ async function resolveConfigScope(
   return { ok: true, data: { mode: "pre_activation", companyId: null, roles } };
 }
 
-/**
- * feedback_automation_config has no company_id column: it is a single
- * pre-canonical configuration row. Authorization is therefore role-based via
- * resolveConfigScope (canonical membership role first, pre-activation role only
- * when canonical identity is genuinely absent) and reads/writes are never
- * filtered on a company column that does not exist.
- */
-const FEEDBACK_SELECT = "id, name, is_active, delay_minutes, trigger_event, config";
+// Settings RPC rechecks membership and revision under lock.
+
 
 function normalizeFeedbackRow(row: any): LiveFeedbackConfigRow {
   return {
@@ -507,7 +492,7 @@ function normalizeFeedbackRow(row: any): LiveFeedbackConfigRow {
     delay_minutes: row.delay_minutes ?? null,
     trigger_event: String(row.trigger_event),
     config: (row.config ?? null) as JsonRecord | null,
-    company_id: null,
+    company_id: String(row.company_id),
   };
 }
 
@@ -516,22 +501,19 @@ export const getFeedbackConfigFn = createServerFn({ method: "GET" })
   .handler(async ({ context }): Promise<ServerResult<LiveFeedbackConfigRow | null>> => {
     const scope = await resolveConfigScope(
       { supabase: context.supabase, userId: String(context.userId) },
-      ["admin", "supervisor", "qa"],
+      ["admin", "supervisor"],
     );
     if (!scope.ok || !scope.data) return { ok: false, error: scope.error };
 
-    const { data, error } = await context.supabase
-      .from("feedback_automation_config")
-      .select(FEEDBACK_SELECT)
-      .eq("trigger_event", "conversation_resolved")
-      .maybeSingle();
+    if(scope.data.mode!=="canonical") return {ok:false,error:"company_membership_required"};
+    const {data,error}=await (context.supabase as any).rpc("r5_feedback_settings",{p_company:scope.data.companyId});
     if (error) return { ok: false, error: error.message };
     return { ok: true, data: data ? normalizeFeedbackRow(data) : null };
   });
 
 const updateFeedbackInput = z.object({
   is_active: z.boolean().optional(),
-  delay_minutes: z.number().int().min(1440).max(43200).optional(),
+  delay_minutes: z.union([z.literal(0), z.number().int().min(1440).max(43200)]).optional(),
   config: z.record(z.string(), z.any()).optional(),
 });
 
@@ -545,69 +527,30 @@ export const updateFeedbackConfigFn = createServerFn({ method: "POST" })
     );
     if (!scope.ok || !scope.data) return { ok: false, error: scope.error };
 
-    const { data: existing, error: readErr } = await context.supabase
-      .from("feedback_automation_config")
-      .select("id")
-      .eq("trigger_event", "conversation_resolved")
-      .maybeSingle();
-    if (readErr) return { ok: false, error: `read_before_write_failed: ${readErr.message}` };
-
-    let targetId: string;
-    if (!existing) {
-      const { data: inserted, error } = await context.supabase
-        .from("feedback_automation_config")
-        .insert({
-          name: "Default Feedback Automation",
-          trigger_event: "conversation_resolved",
-          is_active: data.is_active ?? false,
-          delay_minutes: data.delay_minutes ?? 1440,
-          config: (data.config ?? {}) as never,
-        } as never)
-        .select("id")
-        .single();
-      if (error) return { ok: false, error: `insert_failed: ${error.message}` };
-      targetId = String(inserted.id);
-    } else {
-      const patch: Record<string, any> = { updated_at: new Date().toISOString() };
-      if (data.is_active !== undefined) patch.is_active = data.is_active;
-      if (data.delay_minutes !== undefined) patch.delay_minutes = data.delay_minutes;
-      if (data.config !== undefined) patch.config = data.config;
-      const { data: updated, error } = await context.supabase
-        .from("feedback_automation_config")
-        .update(patch as never)
-        .eq("id", existing.id)
-        .select("id")
-        .maybeSingle();
-      if (error) return { ok: false, error: `update_failed: ${error.message}` };
-      if (!updated) return { ok: false, error: "update_failed: row not updated" };
-      targetId = String(existing.id);
-    }
-
-    const { data: verified, error: verifyErr } = await context.supabase
-      .from("feedback_automation_config")
-      .select(FEEDBACK_SELECT)
-      .eq("id", targetId)
-      .maybeSingle();
-    if (verifyErr || !verified) return { ok: false, error: "verify_read_failed" };
-    return { ok: true, data: normalizeFeedbackRow(verified) };
+    if(scope.data.mode!=="canonical") return {ok:false,error:"company_membership_required"};
+    const {data:verified,error}=await (context.supabase as any).rpc("r5_feedback_settings",{
+      p_company:scope.data.companyId,p_patch:data
+    });
+    if(error||!verified) return {ok:false,error:error?.message??"verify_read_failed"};
+    return {ok:true,data:normalizeFeedbackRow(verified)};
   });
 
 
 export const configService = {
-  listChannelConfigs: () => listChannelConfigsFn(),
+  listChannelConfigs: () => withConfigSession(supabase.auth, (headers) => listChannelConfigsFn({ headers })),
   bindChannelToCurrentCompany: (channelId: string) =>
-    bindChannelToCurrentCompanyFn({ data: { channel_id: channelId } }),
+    withConfigSession(supabase.auth, (headers) => bindChannelToCurrentCompanyFn({ data: { channel_id: channelId }, headers })),
   updateChannelConfig: (params: z.infer<typeof updateChannelInput>) =>
-    updateChannelConfigFn({ data: params }),
+    withConfigSession(supabase.auth, (headers) => updateChannelConfigFn({ data: params, headers })),
   getWidgetConfig: (channelId: string) =>
-    getWidgetConfigFn({ data: { channel_id: channelId } }),
+    withConfigSession(supabase.auth, (headers) => getWidgetConfigFn({ data: { channel_id: channelId }, headers })),
   updateWidgetConfig: (params: z.infer<typeof updateWidgetInput>) =>
-    updateWidgetConfigFn({ data: params }),
+    withConfigSession(supabase.auth, (headers) => updateWidgetConfigFn({ data: params, headers })),
   updateAgentProfile: (params: z.infer<typeof updateSelfProfileInput>) =>
-    updateAgentProfileFn({ data: params }),
-  getFeedbackConfig: () => getFeedbackConfigFn(),
+    withConfigSession(supabase.auth, (headers) => updateAgentProfileFn({ data: params, headers })),
+  getFeedbackConfig: () => withConfigSession(supabase.auth, (headers) => getFeedbackConfigFn({ headers })),
   updateFeedbackConfig: (params: z.infer<typeof updateFeedbackInput>) =>
-    updateFeedbackConfigFn({ data: params }),
+    withConfigSession(supabase.auth, (headers) => updateFeedbackConfigFn({ data: params, headers })),
 };
 
 const PREVIEW_ADMIN_EMAILS = new Set([
@@ -674,52 +617,58 @@ async function resolvePreviewAcceptanceRole(): Promise<AppRole | null> {
   return PREVIEW_ADMIN_EMAILS.has(email) ? "admin" : null;
 }
 
-async function getCurrentCompanyRoles(): Promise<AppRole[]> {
-  const { data: sessionData } = await supabase.auth.getSession();
+async function getCurrentCompanyRoles(): Promise<{ roles: AppRole[]; canonical: boolean }> {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) throw new Error("session_lookup_failed");
   const userId = sessionData.session?.user?.id;
-  if (!userId) return [];
+  if (!userId) return { roles: [], canonical: false };
 
+  // Read all own memberships so inactive or ambiguous canonical identity never
+  // falls through to the legacy frontend acceptance bridge.
   const { data: memberships, error } = await supabase
     .from("company_membership")
-    .select("company_id, role")
-    .eq("user_id", userId)
-    .eq("is_active", true);
-  if (error || !memberships?.length) return [];
+    .select("company_id, role, is_active")
+    .eq("user_id", userId);
+  if (error) throw new Error("company_membership_lookup_failed");
+  if (!memberships?.length) return { roles: [], canonical: false };
 
-  const companyIds = [...new Set(memberships.map((m) => String(m.company_id)))];
-  if (companyIds.length !== 1) return [];
+  const denied = { roles: [] as AppRole[], canonical: true };
+  const activeMemberships = memberships.filter((m) => m.is_active === true);
+  const companyIds = [...new Set(activeMemberships.map((m) => String(m.company_id)))];
+  if (companyIds.length !== 1) return denied;
 
   const { data: company, error: companyErr } = await supabase
     .from("company")
     .select("id, is_active")
     .eq("id", companyIds[0])
     .maybeSingle();
-  if (companyErr || !company || company.is_active !== true) return [];
+  if (companyErr) throw new Error("company_lookup_failed");
+  if (!company || company.is_active !== true) return denied;
 
   const valid = new Set<AppRole>(ROLE_PRECEDENCE);
-  return [
-    ...new Set(
-      memberships
-        .map((m) => String(m.role) as AppRole)
-        .filter((r): r is AppRole => valid.has(r)),
-    ),
-  ];
+  return {
+    canonical: true,
+    roles: [...new Set(activeMemberships.map((m) => String(m.role) as AppRole))]
+      .filter((r): r is AppRole => valid.has(r)),
+  };
 }
 
 export const authService = {
   getCurrentUserRole: async (): Promise<AppRole | null> => {
-    const roles = await getCurrentCompanyRoles();
+    const { roles, canonical } = await getCurrentCompanyRoles();
     for (const candidate of ROLE_PRECEDENCE) {
       if (roles.includes(candidate)) return candidate;
     }
+
+    if (canonical) return null;
 
     // Frontend acceptance bridge only. Never use this result for server writes,
     // RLS, tenant resolution, or production authorization.
     return await resolvePreviewAcceptanceRole();
   },
   getCurrentUserRoles: async (): Promise<AppRole[]> => {
-    const roles = await getCurrentCompanyRoles();
-    if (roles.length > 0) return roles;
+    const { roles, canonical } = await getCurrentCompanyRoles();
+    if (canonical) return roles;
     const previewRole = await resolvePreviewAcceptanceRole();
     return previewRole ? [previewRole] : [];
   },

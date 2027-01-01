@@ -1,7 +1,9 @@
+import { uatMap } from "./uat-execution-contract.ts";
+import { verifyEvaluationEligibility } from "./ce-evaluation-scope.ts";
 /**
  * PR29 Task 2 — shared automatic Conversation Evaluation engine.
  *
- * All model calls still go through _shared/llm-router.ts. This engine exists so
+ * All scoring helpers are network-free deterministic compatibility outputs. This engine exists so
  * cron and authenticated CE dwell/manual requests execute the same queue job.
  * It never accepts a browser-supplied company id.
  */
@@ -42,6 +44,8 @@ import {
   alignB3EvaluatorOutput,
   bindConversionRealityToBundle,
   loadCeConversionReality,
+  attachHandoffSource,
+  evaluationSource,
   revalidateCeConversionReality,
   type CeConversionReality,
 } from "./ce-conversion-reality.ts";
@@ -358,16 +362,42 @@ export interface AutomationJob {
   max_attempts: number;
 }
 
+/** Server-derived scope gate. Never invoke failure/status mutation for rejected work. */
+export async function verifyEvaluationJobScope(admin: Db, job: AutomationJob): Promise<string | null> {
+  try {
+    const saved = await admin.from("ce_evaluation_job").select("id,conversation_id,company_id,snapshot_hash,evaluation_fingerprint,expected_revision").eq("id",job.id).maybeSingle();
+    if(saved.error || !saved.data) return "EVALUATION_JOB_SCOPE_UNAVAILABLE";
+    if(saved.data.conversation_id!==job.conversation_id || (saved.data.company_id??null)!==(job.company_id??null)) return "EVALUATION_JOB_TENANT_MISMATCH";
+    if(saved.data.snapshot_hash!==job.snapshot_hash || saved.data.evaluation_fingerprint!==job.evaluation_fingerprint || saved.data.expected_revision!==job.expected_revision) return "EVALUATION_JOB_REVISION_MISMATCH";
+    const conv = await admin.from("conversations").select("company_id,channel_config_id").eq("id",job.conversation_id).maybeSingle();
+    if(conv.error || !conv.data) return "EVALUATION_CONVERSATION_SCOPE_UNAVAILABLE";
+    let channelCompany=null;
+    if(conv.data.channel_config_id){
+      const ch=await admin.from("channel_config").select("company_id").eq("id",conv.data.channel_config_id).maybeSingle();
+      if(ch.error || !ch.data) return "EVALUATION_CHANNEL_SCOPE_UNAVAILABLE";
+      channelCompany=ch.data.company_id;
+    }
+    const company=conv.data.company_id??channelCompany;
+    if((conv.data.company_id && channelCompany && conv.data.company_id!==channelCompany) || (company??null)!==(job.company_id??null)) return "EVALUATION_JOB_TENANT_MISMATCH";
+    // Existing service-role-only SECURITY DEFINER RPC evaluates the authoritative
+    // registry; service clients have no direct permission to inspect that registry.
+    return await verifyEvaluationEligibility(admin,job.conversation_id);
+  } catch { return "EVALUATION_SCOPE_UNAVAILABLE"; }
+}
+
 export async function processEvaluationJob(
   admin: Db,
   job: AutomationJob,
 ): Promise<{ ok: boolean; code?: string; evaluationId?: string; freshness?: string }> {
+  const scopeError=await verifyEvaluationJobScope(admin,job);
+  if(scopeError) return {ok:false,code:scopeError};
   const operationId = `auto:${job.id}:${crypto.randomUUID()}`;
   const contractVersion = Deno.env.get("CE_CONTRACT_VERSION") ?? "";
   const sourceDeployment = Deno.env.get("CE_SOURCE_DEPLOYMENT") ?? AUTOMATION_SOURCE_DEPLOYMENT;
   const model = Deno.env.get("LLM_MODEL_EVALUATION") ?? "";
 
   try {
+    await ensureCurrentMethodology(admin);
     const { data: conv, error: convErr } = await admin
       .from("conversations")
       .select(
@@ -397,7 +427,7 @@ export async function processEvaluationJob(
     }
     if ((job.company_id ?? null) !== (companyId ?? null)) throw new Error("tenant_job_mismatch");
 
-    const { data: messages, error: msgErr } = await admin
+    let { data: messages, error: msgErr } = await admin
       .from("messages")
       .select(
         "id, role, content, created_at, is_recalled, sender_id, sender_identity_verified_at, metadata",
@@ -435,20 +465,20 @@ export async function processEvaluationJob(
         .maybeSingle();
       if (companyErr || !company || !company.is_active) throw new Error("company_unavailable");
 
-      const lastCustomer = [...(messages as SnapshotMessage[])]
-        .reverse()
-        .find(
-          (m) => !m.is_recalled && ["visitor", "customer", "user"].includes(m.role.toLowerCase()),
-        );
+      messages = await attachHandoffSource(admin, job.conversation_id, messages as SnapshotMessage[]) as typeof messages;
+      const question = evaluationSource(messages as SnapshotMessage[]);
+      if (!question) throw new Error("CE_B3_ASSISTANT_SOURCE_STALE");
+    const boundaryScope=await verifyEvaluationJobScope(admin,job);
+    if(boundaryScope) return {ok:false,code:boundaryScope};
       const grounding = await fetchGrounding({
         conversationId: job.conversation_id,
-        messageId: lastCustomer?.id,
+        messageId: question.id,
         company: {
           company_id: String(company.id),
           external_workspace_id: String(company.external_workspace_id),
           external_tenant_id: String(company.external_tenant_id),
         },
-        query: redact(lastCustomer?.content ?? ""),
+        query: redact(question.content ?? ""),
         // Missing applicable policy evidence is a governed policy-gap signal,
         // not a reason to suppress the other realtime CE dimensions. The
         // grounding manifest preserves policy_gap=true for the policy evaluator.
@@ -474,6 +504,7 @@ export async function processEvaluationJob(
           company_id: canonicalCompanyId,
           conversation_status: String(conv.status ?? ""),
           assigned_agent_id: conv.assigned_agent_id ? String(conv.assigned_agent_id) : null,
+          reply_source_id: question.id ?? null,
           evaluated_assistant: {
             id: bundle.evaluated_ai_reply?.id ?? "",
             metadata: evaluatedAssistant?.metadata ?? null,
@@ -519,10 +550,10 @@ export async function processEvaluationJob(
     const initResult = String(initData.result ?? "");
     if (initResult === "already_evaluated") {
       const evaluationId = String(initData.evaluation_id ?? "");
-      if (conversionReality) {
+      if (!local) {
         const current = await revalidateCeConversionReality(
           admin as unknown as Parameters<typeof revalidateCeConversionReality>[0],
-          conversionReality,
+          conversionReality, job.conversation_id,
         );
         if (!current.ok) throw new Error(current.code);
       }
@@ -545,9 +576,24 @@ export async function processEvaluationJob(
     if (initResult === "already_in_progress") throw new Error("already_in_progress");
     if (initResult !== "initiated") throw new Error(initResult || "initiate_rejected");
     const attemptId = String(initData.attempt_id);
+    // Only terminate the lease acquired by this invocation. Never mutate a
+    // rejected job on initial admission or fall back to an unscoped retry.
+    const stopInvalidated = async (code: string) => {
+      if (local) await failAttempt(admin, true, attemptId, code);
+      const stopped = await admin.rpc("ce_stop_invalidated_job_v1", {
+        p_job: job.id, p_attempt: attemptId, p_company: job.company_id,
+        p_conversation: job.conversation_id, p_generation: job.attempts,
+        p_revision: job.expected_revision, p_hash: job.snapshot_hash,
+        p_bundle: bundle.bundle_hash, p_error: code,
+      });
+      return { ok: false, code: stopped.error || stopped.data?.result !== "failed"
+        ? "CE_INVALIDATION_NOT_CONFIRMED" : code };
+    };
 
-    const settled = await Promise.all(
-      CE_DIMENSIONS.map((d) =>
+    const boundaryScope=await verifyEvaluationJobScope(admin,job);
+    if (boundaryScope) return stopInvalidated(boundaryScope);
+    const settled = await uatMap(job.company_id,
+      CE_DIMENSIONS.map((d) => () =>
         runEvaluator(
           d,
           bundle.text,
@@ -660,6 +706,7 @@ export async function processEvaluationJob(
             kb_snapshot_id: kbSnapshotId,
             policy_snapshot_id: policySnapshotId,
             b3_conversion_reality: conversionReality,
+            commerce_applicability: conversionReality ? "applicable" : "not_applicable_no_data",
           },
       truncation_manifest: bundle.truncation,
     };
@@ -669,10 +716,10 @@ export async function processEvaluationJob(
       discrepancies,
     };
 
-    if (conversionReality) {
+    if (!local) {
       const current = await revalidateCeConversionReality(
         admin as unknown as Parameters<typeof revalidateCeConversionReality>[0],
-        conversionReality,
+        conversionReality, job.conversation_id,
       );
       if (!current.ok) {
         await failAttempt(admin, local, attemptId, current.code);
@@ -680,6 +727,8 @@ export async function processEvaluationJob(
       }
     }
 
+    const completionScope=await verifyEvaluationJobScope(admin,job);
+    if (completionScope) return stopInvalidated(completionScope);
     const complete = local
       ? await admin.rpc("complete_local_evaluation_v1", {
           p_attempt_id: attemptId,
@@ -689,7 +738,10 @@ export async function processEvaluationJob(
           p_snapshot: snapshot,
           p_derived: derived,
         })
-      : await admin.rpc("complete_evaluation_v2", {
+      : await admin.rpc("complete_evaluation_v2_guarded", {
+          p_revision: job.expected_revision,
+          p_conversation: job.conversation_id,
+          p_company: job.company_id,
           p_attempt_id: attemptId,
           p_scores: scores,
           p_details: details,
@@ -697,6 +749,7 @@ export async function processEvaluationJob(
           p_snapshot: snapshot,
           p_derived: derived,
         });
+    if (complete.data?.result === "evaluation_stale") return stopInvalidated("CE_EVALUATION_STALE");
     if (
       complete.error ||
       String((complete.data as Record<string, unknown> | null)?.result ?? "") !== "success"
